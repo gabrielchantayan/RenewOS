@@ -1,0 +1,779 @@
+diff --git a/extensions/appearance/Makefile b/extensions/appearance/Makefile
+index 7d9a0d6..a15f097 100644
+--- a/extensions/appearance/Makefile
++++ b/extensions/appearance/Makefile
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: GPL-3.0-only
+ main_SOURCES := main.c look.c style.c render.c catalog.c crc.c tint.c selection_bar.c \
+-    menu_covers.c flat_cover.c latch.c theme.c theme_picker.c lz.c assets.c dark_mode.c \
++    menu_covers.c flat_cover.c renew_backdrop.c renew_layout.c latch.c theme.c theme_picker.c \
++    lz.c assets.c dark_mode.c \
+     ../shared/schedule.c ../shared/sun.c
+ switch_SOURCES := switch.c pack.c derive.c stock.c
+ OUT ?= build
+diff --git a/extensions/appearance/ext.h b/extensions/appearance/ext.h
+index 0dd6385..b3c754b 100644
+--- a/extensions/appearance/ext.h
++++ b/extensions/appearance/ext.h
+@@ -17,6 +17,7 @@ enum {
+     KEY_MENU_COVERS,       /* choice: Theme, On, Off */
+     KEY_AVAILABLE,         /* bool without a row */
+     KEY_NOW_PLAYING_COVER, /* choice: Theme, Tilted, Flat */
++    KEY_NOW_PLAYING_BLUR = 7,
+ };
+ 
+ /* The manual module that streams a switch, by its index in the manifest. */
+diff --git a/extensions/appearance/flat_cover.c b/extensions/appearance/flat_cover.c
+index 8a1e40b..0740ff5 100644
+--- a/extensions/appearance/flat_cover.c
++++ b/extensions/appearance/flat_cover.c
+@@ -9,13 +9,16 @@
+ #include "flat_cover.h"
+ #include "ext.h"
+ #include "osos-2.0.5.h"
++#include "renew_backdrop.h"
++#include "renew_layout.h"
++#include "rv_media.h"
+ #include "rvt.h"
+ #include "style.h"
+ #include <stddef.h>
+ 
+ enum {
+-    TARGET_WIDTH = 320,
+-    ART_SIZE = 128,
++    TARGET_WIDTH = RENEW_WIDTH,
++    ART_SIZE = RENEW_ART_EDGE,
+     ART_STRIDE = ART_SIZE * 2,
+     FLAT_X = 18,
+     FLAT_Y = 38
+@@ -45,9 +48,10 @@ int flat_cover_flat(void)
+ uint32_t flat_cover_view_draw(uint32_t view, uint32_t argument, uint32_t clip,
+                               const void *next)
+ {
++    void *previous = drawing_view;
+     drawing_view = (void *)view;
+     uint32_t result = rv_hook_next(next, view, argument, clip, 0, 0, 0);
+-    drawing_view = NULL;
++    drawing_view = previous;
+     return result;
+ }
+ 
+@@ -61,17 +65,53 @@ static int copyable(const uint8_t *image)
+            bounds[2] - bounds[0] == ART_SIZE && bounds[3] - bounds[1] == ART_SIZE;
+ }
+ 
++/* A record's native artwork id is positive evidence of album art. Do not
++ * blur the renderer's proxy just because it has the same RGB565 dimensions. */
++static struct renew_art current_art(const void *image)
++{
++    uint32_t storage[MediaItem_bytes / 4];
++    struct MediaItem *item = rv_media_item(storage);
++    struct renew_art art = {.image = image};
++    void *player = rv_player_lock();
++    rv_player_current(player, item);
++    if (rv_item_valid(item)) {
++        const void *record = RV_FIELD(item, MediaItem_record, const void *);
++        if (RV_FIELD(record, MediaRecord_media_kind, uint32_t) == MediaKind_Music) {
++            art.record = record;
++            art.generation = RV_FIELD(item, MediaItem_generation, uint32_t);
++            art.id = RV_FIELD(record, MediaRecord_artwork_id, uint32_t);
++        }
++    }
++    MediaItem_Destroy(item);
++    rv_player_unlock(player);
++    return art;
++}
++
+ uint32_t flat_cover_renderer_draw(uint32_t renderer, const void *next)
+ {
+-    if (!flat_cover_flat() || !drawing_view)
++    int flat = flat_cover_flat();
++    int renew = drawing_view && renew_layout_owns_cover(drawing_view);
++    if (!drawing_view || (!flat && !renew))
+         return rv_hook_next(next, renderer, 0, 0, 0, 0, 0);
+     const uint8_t *image = GLAlbumArtView_GetImage(drawing_view);
+     void *buffer = NULL;
+-    if (image)
++    if (image || renew)
+         GameGraphics_GetCurrentPixelBuffer(&buffer);
+-    if (!image || !buffer || !copyable(image))
++    const uint16_t *pixels = image && copyable(image)
++                                 ? RV_FIELD(image, Bitmap_pixels, const uint16_t *)
++                                 : NULL;
++    if (renew && buffer) {
++        struct renew_art art = {0};
++        if (pixels && renew_backdrop_enabled())
++            art = current_art(image);
++        renew_backdrop_paint(buffer, art.id ? pixels : NULL, art);
++        if (flat && pixels) {
++            renew_cover_paint(buffer, pixels);
++            return 0;
++        }
++    }
++    if (!flat || !pixels || !buffer)
+         return rv_hook_next(next, renderer, 0, 0, 0, 0, 0);
+-    const uint16_t *pixels = RV_FIELD(image, Bitmap_pixels, const uint16_t *);
+     uint16_t *target = (uint16_t *)buffer + FLAT_Y * TARGET_WIDTH + FLAT_X;
+     for (int row = 0; row < ART_SIZE; row++, target += TARGET_WIDTH)
+         for (int column = 0; column < ART_SIZE; column++)
+diff --git a/extensions/appearance/look.c b/extensions/appearance/look.c
+index bf4d09a..3103d3c 100644
+--- a/extensions/appearance/look.c
++++ b/extensions/appearance/look.c
+@@ -6,6 +6,7 @@
+ #include "assets.h"
+ #include "dark_mode.h"
+ #include "latch.h"
++#include "renew_layout.h"
+ #include "render.h"
+ #include "rv_libc.h"
+ #include "selection_bar.h"
+@@ -185,6 +186,8 @@ static void finish(enum switch_result result, int asked, int accent,
+         problem_at = pane;
+     }
+     selection_bar_apply();
++    if (!renew_dark_active())
++        renew_layout_clear();
+     rv_ui_refresh(self, "theme");
+     rv_ui_redraw(self);
+     latch_finish();
+@@ -285,6 +288,7 @@ void look_accent(unsigned accent)
+ 
+ void look_unload(void)
+ {
++    renew_layout_clear();
+     const struct switch_service *switcher = switcher_load();
+     if (switcher)
+         switcher->restore_all();
+diff --git a/extensions/appearance/main.c b/extensions/appearance/main.c
+index cc27345..94bf56c 100644
+--- a/extensions/appearance/main.c
++++ b/extensions/appearance/main.c
+@@ -28,6 +28,8 @@
+ #include "look.h"
+ #include "lz.h"
+ #include "menu_covers.h"
++#include "renew_backdrop.h"
++#include "renew_layout.h"
+ #include "rv_api.h"
+ #include "rv_libc.h"
+ #include "rv_menus.h"
+@@ -59,6 +61,7 @@ static const struct rv_setting settings[] = {
+                       menu_covers_labels, .captions = menu_covers_captions),
+     RV_SETTING_CHOICE(KEY_NOW_PLAYING_COVER, RV_TEXT(now_playing_cover), NP_COVER_THEME,
+                       now_playing_cover_labels, .captions = now_playing_cover_captions),
++    RV_SETTING_BOOL(KEY_NOW_PLAYING_BLUR, RV_TEXT(now_playing_blur), 0),
+     RV_SETTING_BOOL(KEY_AVAILABLE, RV_TEXT(appearance), 1),
+ };
+ 
+@@ -136,6 +139,12 @@ static void setting_changed(uint16_t key)
+     }
+     if (key == RV_SETTING_KEY_ALL || key == KEY_DARK)
+         dark_mode_set(rv_setting_get_int(self, KEY_DARK));
++    if (key == RV_SETTING_KEY_ALL || key == KEY_NOW_PLAYING_BLUR)
++        renew_backdrop_set(rv_setting_get_int(self, KEY_NOW_PLAYING_BLUR));
++    if (key == KEY_NOW_PLAYING_BLUR) {
++        rv_ui_redraw(self);
++        return;
++    }
+     watch(dark_mode_auto());
+     if (look_busy())
+         return;
+@@ -215,6 +224,8 @@ static const struct rv_row rows[] = {
+     RV_ROW_SETTING(RV_TEXT(menu_covers), KEY_MENU_COVERS, .id = "menu-covers"),
+     RV_ROW_SETTING(RV_TEXT(now_playing_cover), KEY_NOW_PLAYING_COVER,
+                    .id = "now-playing-cover"),
++    RV_ROW_SETTING(RV_TEXT(now_playing_blur), KEY_NOW_PLAYING_BLUR,
++                   .id = "now-playing-blur"),
+ };
+ static const struct rv_pane panes[] = {
+     {.caption_text = theme_caption, .bitmap = RV_BITMAP("settings-theme")},
+@@ -222,6 +233,7 @@ static const struct rv_pane panes[] = {
+     {.caption_text = dark_pane, .bitmap = RV_BITMAP("settings-moon")},
+     {.caption_setting = KEY_MENU_COVERS, .bitmap = RV_BITMAP("settings-covers")},
+     {.caption_setting = KEY_NOW_PLAYING_COVER, .bitmap = RV_BITMAP("settings-cover")},
++    {.caption_setting = KEY_NOW_PLAYING_BLUR, .bitmap = RV_BITMAP("settings-cover")},
+ };
+ static const struct rv_screen screens[] = {
+     RV_SCREEN_LIST_PANES("appearance", RV_TEXT(appearance), rows, panes),
+@@ -250,6 +262,7 @@ static const struct rv_hook hooks[] = {
+     RV_HOOK_FILTER(RV_SITE_MediaArtworkProvider_GetSlotArtwork_entry,
+                    menu_covers_query),
+     RV_HOOK_FILTER(RV_SITE_MediaArtworkProvider_LoadShowcases_entry, menu_covers_load),
++    RV_HOOK_FILTER(RV_SITE_UI_DisplayPreparedLayout_call, renew_layout_prepare),
+     RV_HOOK_FILTER(RV_SITE_GLAlbumArtView_Draw_slot, flat_cover_view_draw),
+     RV_HOOK_FILTER(RV_SITE_AlbumArt_RendererDraw_call, flat_cover_renderer_draw),
+     RV_HOOK_FILTER(RV_SITE_AlbumArt_EdgeLines_call, flat_cover_edge_lines),
+diff --git a/extensions/appearance/manifest.toml b/extensions/appearance/manifest.toml
+index d33d469..46dd232 100644
+--- a/extensions/appearance/manifest.toml
++++ b/extensions/appearance/manifest.toml
+@@ -51,6 +51,11 @@ name = "settings-cover"
+ file = "assets/settings-cover.png"
+ kind = "icon"
+ 
++[[asset]]
++name = "lossless-mark"
++file = "assets/lossless-mark.png"
++kind = "indicator"
++
+ [[asset]]
+ name = "classic"
+ file = "build/classic.rvt"
+diff --git a/extensions/appearance/renew_backdrop.c b/extensions/appearance/renew_backdrop.c
+new file mode 100644
+index 0000000..1373283
+--- /dev/null
++++ b/extensions/appearance/renew_backdrop.c
+@@ -0,0 +1,175 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++
++#include "renew_backdrop.h"
++#include "ext.h"
++#include <stddef.h>
++
++#define SOLID 0x1082u /* #121212 */
++#define COVER_EDGE 129
++#define COVER_RADIUS 10
++#define REDUCED_W (RENEW_WIDTH / 4)
++#define REDUCED_H (RENEW_HEIGHT / 4)
++#define PLANE_PIXELS (REDUCED_W * REDUCED_H)
++#define RADIUS 3
++#define DIAMETER (2 * RADIUS + 1)
++
++static uint16_t *planes;
++static struct renew_art cached;
++static uint32_t artwork_hash;
++static int blur_on, attempted;
++
++void renew_backdrop_drop(void)
++{
++    if (planes)
++        rv_free(self, planes);
++    planes = NULL;
++    attempted = 0;
++}
++
++void renew_backdrop_set(int on)
++{
++    blur_on = on;
++    if (!on)
++        renew_backdrop_drop();
++}
++
++int renew_backdrop_enabled(void)
++{
++    return blur_on;
++}
++
++static int edge_index(int i, int size)
++{
++    return i < 0 ? 0 : i >= size ? size - 1 : i;
++}
++
++/* Separating components by ten bits allows a sum of sixteen RGB565 colors
++ * without carrying into an adjacent component. */
++static inline uint32_t split(uint16_t rgb)
++{
++    return ((uint32_t)(rgb & 0xf800) << 9) | ((uint32_t)(rgb & 0x07e0) << 5) |
++           (rgb & 31);
++}
++
++static inline uint16_t average(uint32_t sum, uint32_t n)
++{
++    const unsigned r = (sum >> 20) & 1023, g = (sum >> 10) & 1023, b = sum & 1023;
++    return (uint16_t)(((r + n / 2) / n << 11) | ((g + n / 2) / n << 5) |
++                      ((b + n / 2) / n));
++}
++
++static inline uint16_t scrim(uint32_t sum)
++{
++    const unsigned r = (sum >> 20) & 1023, g = (sum >> 10) & 1023, b = sum & 1023;
++    const unsigned n = DIAMETER * 100;
++    return (uint16_t)(((r * 55 + n / 2) / n << 11) | ((g * 55 + n / 2) / n << 5) |
++                      ((b * 55 + n / 2) / n));
++}
++
++static void downsample(const uint16_t *source, uint16_t *out)
++{
++    for (int y = 0; y < REDUCED_H; y++) {
++        /* The centered 96-pixel band of a square 128-pixel cover. */
++        int sy = 16 + (2 * y + 1) * 96 / (2 * REDUCED_H);
++        const uint16_t *row = source + (sy - 1) * RENEW_ART_EDGE;
++        for (int x = 0; x < REDUCED_W; x++) {
++            int sx = (2 * x + 1) * RENEW_ART_EDGE / (2 * REDUCED_W);
++            int left = edge_index(sx - 1, RENEW_ART_EDGE);
++            int right = edge_index(sx, RENEW_ART_EDGE);
++            *out++ = average(split(row[left]) + split(row[right]) +
++                             split(row[RENEW_ART_EDGE + left]) +
++                             split(row[RENEW_ART_EDGE + right]), 4);
++        }
++    }
++}
++
++static void reduce(const uint16_t *source)
++{
++    uint16_t *first = planes, *second = planes + PLANE_PIXELS;
++    downsample(source, first);
++    for (int y = 0; y < REDUCED_H; y++) {
++        const uint16_t *in = first + y * REDUCED_W;
++        uint16_t *out = second + y * REDUCED_W;
++        uint32_t sum = 0;
++        for (int i = -RADIUS; i <= RADIUS; i++)
++            sum += split(in[edge_index(i, REDUCED_W)]);
++        for (int x = 0; x < REDUCED_W; x++) {
++            out[x] = average(sum, DIAMETER);
++            sum += split(in[edge_index(x + RADIUS + 1, REDUCED_W)]);
++            sum -= split(in[edge_index(x - RADIUS, REDUCED_W)]);
++        }
++    }
++    for (int x = 0; x < REDUCED_W; x++) {
++        uint32_t sum = 0;
++        for (int i = -RADIUS; i <= RADIUS; i++)
++            sum += split(second[edge_index(i, REDUCED_H) * REDUCED_W + x]);
++        for (int y = 0; y < REDUCED_H; y++) {
++            first[y * REDUCED_W + x] = scrim(sum);
++            sum += split(second[edge_index(y + RADIUS + 1, REDUCED_H) * REDUCED_W + x]);
++            sum -= split(second[edge_index(y - RADIUS, REDUCED_H) * REDUCED_W + x]);
++        }
++    }
++}
++
++static void upscale(uint16_t *out)
++{
++    for (int y = 0; y < RENEW_HEIGHT; y++) {
++        const uint16_t *top = planes + (y / 4) * REDUCED_W;
++        const uint16_t *bottom = planes + edge_index(y / 4 + 1, REDUCED_H) * REDUCED_W;
++        unsigned f = (unsigned)y & 3;
++        uint32_t a = split(*top) * (4 - f) + split(*bottom) * f;
++        for (int x = 0; x < REDUCED_W; x++) {
++            int right = edge_index(x + 1, REDUCED_W);
++            uint32_t b = split(top[right]) * (4 - f) + split(bottom[right]) * f;
++            *out++ = average(a * 4, 16);
++            *out++ = average(a * 3 + b, 16);
++            *out++ = average((a + b) * 2, 16);
++            *out++ = average(a + b * 3, 16);
++            a = b;
++        }
++    }
++}
++
++void renew_backdrop_paint(uint16_t *target, const uint16_t *pixels, struct renew_art art)
++{
++    if (!blur_on || !pixels)
++        renew_backdrop_drop();
++    else if (!attempted) {
++        attempted = 1;
++        planes = rv_alloc(self, 2 * PLANE_PIXELS * sizeof *planes);
++        cached = (struct renew_art){0};
++    }
++    if (!planes) {
++        for (int i = 0; i < RENEW_WIDTH * RENEW_HEIGHT; i++)
++            target[i] = SOLID;
++        return;
++    }
++    /* A native Bitmap can keep its pointer when the binding updates its pixels.
++     * Fingerprint the RGB565 words, but only resample/blur a changed image. */
++    uint32_t hash = 2166136261u;
++    for (int i = 0; i < RENEW_ART_EDGE * RENEW_ART_EDGE; i++)
++        hash = (hash ^ pixels[i]) * 16777619u;
++    if (art.record != cached.record || art.generation != cached.generation ||
++        art.id != cached.id || art.image != cached.image || hash != artwork_hash) {
++        reduce(pixels);
++        cached = art;
++        artwork_hash = hash;
++    }
++    upscale(target);
++}
++
++void renew_cover_paint(uint16_t *target, const uint16_t *pixels)
++{
++    target += 49 * RENEW_WIDTH + 17;
++    for (int y = 0; y < COVER_EDGE; y++, target += RENEW_WIDTH) {
++        const uint16_t *row = pixels + (y * RENEW_ART_EDGE / COVER_EDGE) * RENEW_ART_EDGE;
++        int dy = y < COVER_RADIUS ? COVER_RADIUS - 1 - y : y - (COVER_EDGE - COVER_RADIUS);
++        int inset = 0;
++        if (dy >= 0)
++            while ((2 * (COVER_RADIUS - inset) - 1) * (2 * (COVER_RADIUS - inset) - 1) +
++                       (2 * dy + 1) * (2 * dy + 1) > 4 * COVER_RADIUS * COVER_RADIUS)
++                inset++;
++        for (int x = inset; x < COVER_EDGE - inset; x++)
++            target[x] = row[x * RENEW_ART_EDGE / COVER_EDGE];
++    }
++}
+diff --git a/extensions/appearance/renew_backdrop.h b/extensions/appearance/renew_backdrop.h
+new file mode 100644
+index 0000000..c54cf62
+--- /dev/null
++++ b/extensions/appearance/renew_backdrop.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++#ifndef RENEW_BACKDROP_H
++#define RENEW_BACKDROP_H
++#include <stdint.h>
++
++#define RENEW_WIDTH 320
++#define RENEW_HEIGHT 240
++#define RENEW_ART_EDGE 128
++
++struct renew_art {
++    const void *record, *image;
++    uint32_t generation, id;
++};
++
++void renew_backdrop_set(int on);
++int renew_backdrop_enabled(void);
++void renew_backdrop_drop(void);
++void renew_backdrop_paint(uint16_t *target, const uint16_t *pixels, struct renew_art art);
++void renew_cover_paint(uint16_t *target, const uint16_t *pixels);
++#endif
+diff --git a/extensions/appearance/renew_layout.c b/extensions/appearance/renew_layout.c
+new file mode 100644
+index 0000000..5676215
+--- /dev/null
++++ b/extensions/appearance/renew_layout.c
+@@ -0,0 +1,103 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++#include "renew_layout.h"
++#include "look.h"
++#include "osos-2.0.5.h"
++#include "renew_backdrop.h"
++#include "rv_libc.h"
++#include "style.h"
++#include <stddef.h>
++
++static const void *music_template;
++
++int renew_dark_active(void)
++{
++    return style_dark() && !strcmp(look_active()->id, "renew-dark");
++}
++
++void renew_layout_clear(void)
++{
++    music_template = NULL;
++    renew_backdrop_drop();
++}
++
++static uint32_t word(const uint8_t *bytes)
++{
++    return bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 |
++           (uint32_t)bytes[3] << 24;
++}
++
++/* A size-checked cursor for the same block lists used by native_layout.c. */
++struct blocks {
++    const uint8_t *next;
++    uint32_t rest, count;
++};
++
++static struct blocks blocks_open(void *bank, uint32_t type, uint32_t id)
++{
++    uint32_t bytes = 0;
++    const uint8_t *data = ResourceBank_GetResource(bank, type, id, &bytes);
++    return data && bytes >= 4 ? (struct blocks){data + 4, bytes - 4, word(data)}
++                             : (struct blocks){0};
++}
++
++static const uint8_t *block_next(struct blocks *list, uint32_t *bytes)
++{
++    if (!list->count || list->rest < 8)
++        return NULL;
++    const uint8_t *data = list->next + 8;
++    *bytes = word(list->next);
++    if (*bytes > list->rest - 8)
++        return NULL;
++    uint32_t size = (*bytes + 3) & ~3u;
++    if (size > list->rest - 8)
++        return NULL;
++    list->count--;
++    list->rest -= size + 8;
++    list->next = data + size;
++    return data;
++}
++
++static int music_layout(const void *layout)
++{
++    const void *screen = RV_FIELD(layout, Layout_screen, const void *);
++    if (!screen || RV_FIELD(screen, LayoutScreen_id, uint32_t) != RES_NowPlaying_Screen)
++        return 0;
++    void *bank = UI_GetResourceBank();
++    struct blocks groups = blocks_open(bank, Resource_SLyt, RV_FIELD(layout, Layout_id, uint32_t));
++    uint32_t bytes;
++    const uint8_t *group;
++    while ((group = block_next(&groups, &bytes))) {
++        if (bytes < 4)
++            continue;
++        struct blocks instances = blocks_open(bank, Resource_SSin, word(group));
++        const uint8_t *instance;
++        while ((instance = block_next(&instances, &bytes))) {
++            if (bytes >= SsinInstance_template + 4 &&
++                word(instance + SsinInstance_template) == RES_NowPlaying_Music_Background_Template &&
++                word(instance + SsinInstance_view_bindings) == RES_NowPlaying_Music_Background_Template_Default)
++                return 1;
++        }
++    }
++    return 0;
++}
++
++uint32_t renew_layout_prepare(uint32_t manager, uint32_t layout, const void *next)
++{
++    const void *music = NULL;
++    if (renew_dark_active() && layout && music_layout((const void *)layout))
++        music = UI_ResolveTemplateView((void *)manager, RES_NowPlaying_Music_Background_Template, NULL);
++    if (music != music_template)
++        renew_layout_clear();
++    music_template = music;
++    return rv_hook_next(next, manager, layout, 0, 0, 0, 0);
++}
++
++int renew_layout_owns_cover(const void *view)
++{
++    if (!music_template || !renew_dark_active())
++        return 0;
++    for (; view; view = RV_FIELD(view, View_parent, const void *))
++        if (view == music_template)
++            return 1;
++    return 0;
++}
+diff --git a/extensions/appearance/renew_layout.h b/extensions/appearance/renew_layout.h
+new file mode 100644
+index 0000000..87ec4e6
+--- /dev/null
++++ b/extensions/appearance/renew_layout.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++#ifndef RENEW_LAYOUT_H
++#define RENEW_LAYOUT_H
++#include <stdint.h>
++
++int renew_dark_active(void);
++void renew_layout_clear(void);
++uint32_t renew_layout_prepare(uint32_t manager, uint32_t layout, const void *next);
++int renew_layout_owns_cover(const void *view);
++#endif
+diff --git a/extensions/appearance/switch.c b/extensions/appearance/switch.c
+index 907c686..a50124a 100644
+--- a/extensions/appearance/switch.c
++++ b/extensions/appearance/switch.c
+@@ -72,8 +72,9 @@ static enum switch_result switch_apply(struct rv_file *file, const struct look *
+     memset(target, 0, sizeof target);
+     if (!stock_usable(s) || !pack_open(file, look->header_crc, place, &pack))
+         return SWITCH_LOAD_FAILED;
+-    /* Classic's packs carry colours and art only. */
+-    if (!look->id[0] && !pack_plain(&pack))
++    /* RenewOS light renders as Classic but keeps its id for Dark Mode Auto. */
++    int classic = !look->id[0] || (!look->dark && !strcmp(look->id, "renew-dark"));
++    if (classic && !pack_plain(&pack))
+         return SWITCH_LOAD_FAILED;
+     if (!stock_open())
+         return SWITCH_LOAD_FAILED;
+@@ -94,7 +95,7 @@ static enum switch_result switch_apply(struct rv_file *file, const struct look *
+     s->active = *look;
+     memcpy(s->assets, target, sizeof s->assets);
+     main_module->assets_commit();
+-    main_module->style_set((const uint8_t *)pack.style, look->id[0] != 0);
++    main_module->style_set((const uint8_t *)pack.style, !classic);
+     main_module->style_set_dark(look->dark);
+     main_module->style_set_accent(look->accent);
+     main_module->tint_refresh();
+diff --git a/extensions/appearance/tests/contracts.c b/extensions/appearance/tests/contracts.c
+index dcdac4b..8ce9002 100644
+--- a/extensions/appearance/tests/contracts.c
++++ b/extensions/appearance/tests/contracts.c
+@@ -60,6 +60,8 @@ uint8_t Palette_White[4] = {255, 255, 255, 255};
+ #include "../catalog.c"
+ #include "../crc.c"
+ #include "../flat_cover.c"
++#include "../renew_backdrop.c"
++#include "../renew_layout.c"
+ #include "../assets.c"
+ #include "../latch.c"
+ #include "../look.c"
+@@ -188,6 +190,74 @@ int MediaPlayer_IsPlaying(void *player)
+     return ((uint8_t *)player)[MediaPlayer_play_state] == 1;
+ }
+ 
++int Mutex_Lock(void *mutex)
++{
++    assert(mutex == host_player + MediaPlayer_mutex);
++    return 0;
++}
++
++int Mutex_Unlock(void *mutex)
++{
++    assert(mutex == host_player + MediaPlayer_mutex);
++    return 0;
++}
++
++struct MediaItem *MediaItem_InitFromRecord(struct MediaItem *item, void *record,
++                                           uint8_t flags)
++{
++    (void)flags;
++    memset(item, 0, MediaItem_bytes);
++    RV_FIELD(item, MediaItem_record, void *) = record;
++    return item;
++}
++
++int MediaPlayer_GetCurrentItem(void *player, struct MediaItem *item)
++{
++    assert(player == host_player);
++    return RV_FIELD(item, MediaItem_record, void *) != NULL;
++}
++
++int MediaItem_IsValid(struct MediaItem *item)
++{
++    return RV_FIELD(item, MediaItem_record, void *) != NULL;
++}
++
++void MediaItem_Destroy(struct MediaItem *item)
++{
++    (void)item;
++}
++
++static uint32_t test_layout[4] = {1, 4, 0, 1};
++static uint32_t test_instances[5] = {
++    1, 8, 0, RES_NowPlaying_Music_Background_Template_Default,
++    RES_NowPlaying_Music_Background_Template,
++};
++static uint8_t music_root[0x100];
++
++void *UI_GetResourceBank(void)
++{
++    return test_layout;
++}
++
++void *ResourceBank_GetResource(void *bank, uint32_t type, uint32_t id, uint32_t *bytes)
++{
++    assert(bank == test_layout && id == 1);
++    if (type == Resource_SLyt) {
++        *bytes = sizeof test_layout;
++        return test_layout;
++    }
++    assert(type == Resource_SSin);
++    *bytes = sizeof test_instances;
++    return test_instances;
++}
++
++void *UI_ResolveTemplateView(void *manager, uint32_t template, uint8_t *out_from_root)
++{
++    (void)manager;
++    assert(template == RES_NowPlaying_Music_Background_Template && !out_from_root);
++    return music_root;
++}
++
+ /* A backlight timer that last restarted at 0: the clock reads `idle_ms` later. */
+ static uint8_t host_power[PowerController_backlight_timer + EventTimer_deadline_us + 4];
+ void *PowerController_Instance = host_power;
+@@ -282,7 +352,7 @@ void Model_Notify(void *model, uint32_t type, uint32_t property)
+ /* The album art view and the GLES buffer behind the flat cover. */
+ static uint8_t cover_image[0x100];
+ static uint16_t render_target[320 * 240];
+-static int cover_view;
++static uint8_t cover_view[0x100];
+ 
+ void *GLAlbumArtView_GetImage(void *view)
+ {
+@@ -2920,6 +2990,68 @@ static void cover_contracts(void)
+     assert(!flat_cover_flat());
+ }
+ 
++static void backdrop_contracts(void)
++{
++    static uint16_t artwork[RENEW_ART_EDGE * RENEW_ART_EDGE];
++    struct renew_art art = {.image = artwork, .record = artwork, .generation = 1, .id = 2};
++    int before = allocations;
++    for (unsigned i = 0; i < sizeof artwork / sizeof artwork[0]; i++)
++        artwork[i] = i % RENEW_ART_EDGE < RENEW_ART_EDGE / 2 ? 0xf800 : 0x001f;
++    renew_backdrop_set(1);
++    renew_backdrop_paint(render_target, artwork, art);
++    assert(allocations == before + 1);
++    uint16_t mixed = render_target[160];
++    assert((mixed & 0xf800) && (mixed & 31) && !(mixed & 0x07e0));
++    assert(render_target[0] == 0x8800 && render_target[RENEW_WIDTH - 1] == 0x0011);
++    uint16_t corner = render_target[49 * RENEW_WIDTH + 17];
++    renew_cover_paint(render_target, artwork);
++    assert(render_target[49 * RENEW_WIDTH + 17] == corner);
++    assert(render_target[80 * RENEW_WIDTH + 40] == 0xf800);
++    assert(render_target[80 * RENEW_WIDTH + 120] == 0x001f);
++    memset(render_target, 0, sizeof render_target);
++    renew_backdrop_paint(render_target, artwork, art);
++    assert(allocations == before + 1 && render_target[160] == mixed);
++    for (unsigned i = 0; i < sizeof artwork / sizeof artwork[0]; i++)
++        artwork[i] = 0x07e0;
++    renew_backdrop_paint(render_target, artwork, art);
++    assert(render_target[160] == (35 << 5));
++    renew_backdrop_paint(render_target, NULL, art);
++    assert(allocations == before && render_target[160] == SOLID);
++    alloc_fails = 1;
++    renew_backdrop_paint(render_target, artwork, art);
++    assert(allocations == before && !alloc_fails && render_target[160] == SOLID);
++    renew_backdrop_set(0);
++    renew_backdrop_paint(render_target, artwork, art);
++    assert(allocations == before && render_target[160] == SOLID);
++
++    uint8_t screen[16] = {0}, layout[Layout_bytes + 8] = {0}, outside[0x100] = {0};
++    RV_FIELD(layout, Layout_screen, void *) = screen;
++    RV_FIELD(layout, Layout_id, uint32_t) = 1;
++    RV_FIELD(screen, LayoutScreen_id, uint32_t) = RES_NowPlaying_Screen;
++    assert(music_layout(layout));
++    test_instances[3]++;
++    assert(!music_layout(layout));
++    test_instances[3]--;
++    RV_FIELD(screen, LayoutScreen_id, uint32_t) = RES_MediaLists_Albums_Screen;
++    assert(!music_layout(layout));
++    memcpy(look_state.active.id, "renew-dark", sizeof "renew-dark");
++    music_template = music_root;
++    RV_FIELD(cover_view, View_parent, const void *) = music_root;
++    style_set_dark(1);
++    assert(renew_layout_owns_cover(cover_view) && !renew_layout_owns_cover(outside));
++    drawing_view = cover_view;
++    renew_backdrop_set(1);
++    render_target[0] = 0xffff;
++    assert(flat_cover_renderer_draw(1, NULL) == 0x600d);
++    assert(render_target[0] == SOLID && allocations == before);
++    renew_backdrop_set(0);
++    drawing_view = NULL;
++    style_set_dark(0);
++    assert(!renew_layout_owns_cover(cover_view));
++    renew_layout_clear();
++    memset(&look_state.active, 0, sizeof look_state.active);
++}
++
+ /* The latch: the first action binds the watch and holds presses off until
+  * the message loop runs dry after the switch, which also ends the watch; a
+  * watch still bound goes at unload; without memory for the watch the switch
+@@ -3474,6 +3606,8 @@ int main(void)
+     tint_contracts();
+     retint_contracts();
+     cover_contracts();
++    backdrop_contracts();
++    puts("PASS: rounded cover, cached backdrop, layout and theme scope");
+     latch_contracts();
+     picker_contracts();
+     bind_contracts();
+diff --git a/extensions/appearance/translations/en.toml b/extensions/appearance/translations/en.toml
+index 50aae9f..2ee5ce9 100644
+--- a/extensions/appearance/translations/en.toml
++++ b/extensions/appearance/translations/en.toml
+@@ -4,6 +4,7 @@ customize_your_ipod = "Customize Your iPod"
+ theme = "Theme"
+ menu_covers = "Menu Covers"
+ now_playing_cover = "Now Playing Cover"
++now_playing_blur = "Blur Album Art"
+ theme_default = "Theme Default"
+ sunset_to_sunrise = "Sunset to Sunrise"
+ classic = "Classic"
+diff --git a/extensions/library-sorting/main.c b/extensions/library-sorting/main.c
+index 332b1c4..8bb3440 100644
+--- a/extensions/library-sorting/main.c
++++ b/extensions/library-sorting/main.c
+@@ -196,7 +196,7 @@ static const struct rv_setting settings[] = {
+     RV_SETTING_CHOICE(KEY_COVER_FLOW, RV_TEXT(cover_flow), 0, cover_flow_labels,
+                       .captions = cover_flow_captions, .label_text = cover_flow_label,
+                       .caption_text = cover_flow_caption),
+-    RV_SETTING_CHOICE(KEY_ALBUMS, RV_TEXT(albums), 0, albums_labels,
++    RV_SETTING_CHOICE(KEY_ALBUMS, RV_TEXT(albums), ALBUMS_ARTIST, albums_labels,
+                       .captions = albums_captions, .label_text = albums_label,
+                       .caption_text = albums_caption),
+     RV_SETTING_CHOICE(KEY_ARTIST_ALBUMS, RV_TEXT(artists_albums), 0,

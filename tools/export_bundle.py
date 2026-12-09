@@ -18,6 +18,22 @@ from patching.recipes import INTERFACE, fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM_INSTALLER_VERSION = "0.3.4"
+RENEW_MINIMUM_INSTALLER_VERSION = "0.3.5"
+PUBLIC_RENEW_UI = ROOT / "build/renew-ui/Reprise"
+
+
+def public_ui_dir(path):
+    if path.resolve() != PUBLIC_RENEW_UI:
+        raise ValueError(f"--renew-ui-dir must resolve to {PUBLIC_RENEW_UI}")
+    return PUBLIC_RENEW_UI
+
+
+def minimum_installer_version(requested, renew_ui_dir):
+    if requested is not None:
+        return requested
+    return (
+        RENEW_MINIMUM_INSTALLER_VERSION if renew_ui_dir else MINIMUM_INSTALLER_VERSION
+    )
 
 
 def nor_descriptor(build_dir, image):
@@ -46,7 +62,11 @@ def nor_descriptor(build_dir, image):
     }
 
 
-def export(build_dir, helper, version, minimum, out, *, extension_dir=None):
+def export(
+    build_dir, helper, version, minimum, out, *, extension_dir=None, renew_ui_dir=None
+):
+    if renew_ui_dir is not None:
+        renew_ui_dir = public_ui_dir(renew_ui_dir)
     nor = bundle.read(build_dir / "install-rockbox-cfw.dfu", 0x20000)
     nor_spec = nor_descriptor(build_dir, nor)
     spec = bundle.helper_spec(helper, version, minimum)
@@ -54,8 +74,25 @@ def export(build_dir, helper, version, minimum, out, *, extension_dir=None):
     with tempfile.TemporaryDirectory(prefix="reprise-recipes-") as temporary:
         directory = Path(temporary)
         spec["components"]["extensions"] = core_extensions.resolve(
-            directory, extension_dir
+            directory, extension_dir, renew_ui_dir=renew_ui_dir
         )
+        if renew_ui_dir is not None:
+            spec["components"]["renewos_assets"] = {
+                "format": "renewos-assets-v1",
+                "files": {
+                    "library_sorting": str(
+                        core_extensions.local_rvx(renew_ui_dir, "library-sorting")
+                    ),
+                    "playback_log": str(
+                        core_extensions.local_rvx(renew_ui_dir, "playback-log")
+                    ),
+                    "theme": str(
+                        core_extensions.public_asset(
+                            renew_ui_dir, "Themes/renew-dark.rvt"
+                        )
+                    ),
+                },
+            }
         for name in ("osos", "companion"):
             spec["components"][name] = {
                 "format": f"reprise-{name}-recipe-v2",
@@ -86,17 +123,19 @@ def main():
         "--extension-dir", type=Path, help="Local copies of the pinned RVX packages"
     )
     parser.add_argument(
-        "--minimum-installer-version", default=MINIMUM_INSTALLER_VERSION
+        "--renew-ui-dir", type=Path, help="Public build/renew-ui/Reprise directory"
     )
+    parser.add_argument("--minimum-installer-version")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     export(
         args.build,
         args.helper,
         args.version,
-        args.minimum_installer_version,
+        minimum_installer_version(args.minimum_installer_version, args.renew_ui_dir),
         args.out,
         extension_dir=args.extension_dir,
+        renew_ui_dir=args.renew_ui_dir,
     )
     print(f"Exported firmware bundle: {args.out}")
 

@@ -81,6 +81,70 @@ fn tampered_manifest_signature_and_assets_are_rejected() {
 }
 
 #[test]
+fn renewos_assets_validate_exact_set_and_installer_floor() {
+    let fixture = Fixture::new();
+    let mut manifest = fixture.load().unwrap().manifest().clone();
+    let hash = manifest.assets.keys().next().unwrap().clone();
+    let component = |format: &str, keys: &[&str]| Component {
+        format: format.into(),
+        files: keys
+            .iter()
+            .map(|key| ((*key).into(), hash.clone()))
+            .collect(),
+    };
+    manifest.components.insert(
+        "extensions".into(),
+        component(
+            "reprise-core-extensions-v1",
+            &[
+                "dsp",
+                "equalizer",
+                "homebrew",
+                "appearance",
+                "album_artists",
+                "file_info",
+                "playback_queue",
+                "clicker_modes",
+                "iap_auth_bypass",
+                "eu_volume_limit",
+            ],
+        ),
+    );
+    manifest.minimum_installer_version = "0.3.4".into();
+    assert!(manifest.validate("0.3.4").is_ok());
+
+    manifest.components.insert(
+        "renewos_assets".into(),
+        component(
+            "renewos-assets-v1",
+            &["library_sorting", "playback_log", "theme"],
+        ),
+    );
+    assert!(manifest.validate("0.3.5").is_err());
+    manifest.minimum_installer_version = "0.3.5".into();
+    assert!(manifest.validate("0.3.4").is_err());
+    assert!(manifest.validate("0.3.5").is_ok());
+
+    let mut bad = manifest.clone();
+    bad.components.remove("extensions");
+    assert!(bad.validate("0.3.5").is_err());
+    for (key, value) in [
+        ("theme", None),
+        ("font", Some(hash)),
+        ("theme", Some("0".repeat(64))),
+    ] {
+        let mut bad = manifest.clone();
+        let files = &mut bad.components.get_mut("renewos_assets").unwrap().files;
+        if let Some(value) = value {
+            files.insert(key.into(), value);
+        } else {
+            files.remove(key);
+        }
+        assert!(bad.validate("0.3.5").is_err(), "{key}");
+    }
+}
+
+#[test]
 fn manifest_contract_rejects_incomplete_releases_paths_unknown_formats_and_limits() {
     let f = Fixture::new();
     let original = f.load().unwrap().manifest().clone();

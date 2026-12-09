@@ -117,6 +117,11 @@ pub fn disk_bytes(bundle: &VerifiedBundle) -> Result<u32> {
         }
         required += b"RepriseOS core extensions v1\n".len();
     }
+    if let Some(component) = bundle.manifest().components.get("renewos_assets") {
+        for key in component.files.keys() {
+            required += bundle.file("renewos_assets", key)?.len();
+        }
+    }
     Ok(u32::try_from(required)
         .map_err(|_| invalid("Disk files exceed the supported upload size"))?)
 }

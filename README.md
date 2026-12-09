@@ -113,6 +113,28 @@ Local ZIPs use compatibility and hash checks. Downloaded releases use signed man
 personalized companion between devices. Resources currently come from the
 installed Apple resource partition; dedicated resources are deferred.
 
+### RenewOS installer
+
+With Node.js, pnpm and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+installed, build the installer from this checkout:
+
+```sh
+python3.11 tools/build_renew_installer.py --cross-prefix /path/to/bin/arm-elf-eabi-
+```
+
+The macOS output is `build/renew-installer/RenewOS Installer.app`. The installer
+includes the RenewOS package and still needs an Apple 2.0.5 IPSW. New settings
+default Albums to Album Artist; a saved sort order is kept. Choose RenewOS in
+Appearance to use its dark theme. Blur Album Art and Playback Log start Off.
+
+Ordinary builds do not include Apple font or symbol files. A separate local
+macOS build accepts `--private-apple-assets` with absolute
+`RENEWOS_SF_ROUNDED_FONT` and `RENEWOS_SF_SYMBOLS_DIR` paths to inputs separately
+licensed for iPod embedding. It requires Pillow and fonttools, and publishes
+to `build/renew-installer-private/`. Use a TrueType font, or set
+`RENEWOS_ALLOW_FONT_CONVERSION=1` and install FontForge only if the license
+permits converting the supplied face. Do not distribute the private build.
+
 ## Ghidra
 
 Ghidra tooling requires 12.1.4 and JDK 21+;

@@ -89,8 +89,13 @@ impl Manifest {
         let installer =
             Version::parse(installer_version).map_err(|_| invalid("Invalid installer version"))?;
         if installer < minimum {
+            let name = if self.components.contains_key("renewos_assets") {
+                "RenewOS Installer"
+            } else {
+                "RepriseOS Installer"
+            };
             return Err(invalid(format!(
-                "This firmware release requires installer {minimum} or newer. Update RepriseOS Installer, then try again."
+                "This firmware release requires installer {minimum} or newer. Update {name}, then try again."
             )));
         }
         if self.schema != 2 {
@@ -131,6 +136,10 @@ impl Manifest {
                         "eu_volume_limit",
                     ],
                 ),
+                "renewos_assets" => (
+                    "renewos-assets-v1",
+                    &["library_sorting", "playback_log", "theme"],
+                ),
                 "usb_helper" => ("reprise-upload-v3", &["image", "descriptor"]),
                 "osos" => ("reprise-osos-recipe-v2", &["recipe", "data"]),
                 "companion" => ("reprise-companion-recipe-v2", &["recipe", "data"]),
@@ -142,6 +151,15 @@ impl Manifest {
             {
                 return Err(invalid(
                     "Core extension migration requires installer 0.3.3 and the full default set",
+                ));
+            }
+            if name == "renewos_assets"
+                && (component.files.len() != required.len()
+                    || minimum < Version::new(0, 3, 5)
+                    || !self.components.contains_key("extensions"))
+            {
+                return Err(invalid(
+                    "RenewOS assets require installer 0.3.5, the three assets, and core extensions",
                 ));
             }
             if component.format != format
@@ -243,6 +261,11 @@ impl VerifiedBundle {
                 && !helper.supports_extension_inventory()
             {
                 return Err(invalid("Migration requires extension inventory support"));
+            }
+            if self.manifest.components.contains_key("renewos_assets")
+                && !helper.supports_batch_upload()
+            {
+                return Err(invalid("RenewOS assets require batch upload support"));
             }
             if !helper.supports_storage_inspection() {
                 return Err(invalid(

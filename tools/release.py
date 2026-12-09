@@ -63,7 +63,9 @@ def publish(output, destination):
             raise
 
 
-def build_package(config, output, rockbox, info, minimum, extension_dir=None):
+def build_package(
+    config, output, rockbox, info, minimum, extension_dir=None, *, renew_ui_dir=None
+):
     output.mkdir()
     build.build_osos(config, output, None, recipe_only=True, info=info)
     build.build_apple(config, output, None, recipe_only=True)
@@ -91,6 +93,7 @@ def build_package(config, output, rockbox, info, minimum, extension_dir=None):
         minimum,
         output / "package",
         extension_dir=extension_dir,
+        renew_ui_dir=renew_ui_dir,
     )
     bundle.pack(output / "package", output / "repriseos.zip")
 
@@ -149,12 +152,24 @@ def main():
     )
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=8)
     parser.add_argument(
-        "--minimum-installer-version", default=export_bundle.MINIMUM_INSTALLER_VERSION
+        "--renew-ui-dir", type=Path, help="Public build/renew-ui/Reprise directory"
     )
+    parser.add_argument("--minimum-installer-version")
     parser.add_argument("--out", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args()
-    if not valid_version(args.minimum_installer_version):
+    minimum = export_bundle.minimum_installer_version(
+        args.minimum_installer_version, args.renew_ui_dir
+    )
+    if not valid_version(minimum):
         parser.error("Minimum installer version must be SemVer")
+    try:
+        renew_ui_dir = (
+            export_bundle.public_ui_dir(args.renew_ui_dir)
+            if args.renew_ui_dir
+            else None
+        )
+    except ValueError as error:
+        parser.error(str(error))
     info = identity(ROOT, args.tag)
     target = firmware.load()
     prefix = build.compiler_prefix(args.cross_prefix, target["toolchain"]["gcc"])
@@ -172,8 +187,9 @@ def main():
             output / "classic",
             rockbox,
             info,
-            args.minimum_installer_version,
+            minimum,
             args.extension_dir,
+            renew_ui_dir=renew_ui_dir,
         )
         archive_sdk(output, args.tag or "HEAD")
         if args.tag:

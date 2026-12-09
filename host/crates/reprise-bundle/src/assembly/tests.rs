@@ -121,6 +121,27 @@ fn component(bundle: &mut VerifiedBundle, name: &str, files: &[(&str, Vec<u8>)])
 }
 
 #[test]
+fn renewos_assets_count_toward_disk_requirements() {
+    let fixture = crate::tests::Fixture::new();
+    let mut bundle = VerifiedBundle::load(fixture.dir.path(), &fixture.key, "0.2.0").unwrap();
+    let recipe = serde_json::to_vec(&recipe_json()).unwrap();
+    for name in ["osos", "companion"] {
+        component(&mut bundle, name, &[("recipe", recipe.clone())]);
+    }
+    assert_eq!(disk_bytes(&bundle).unwrap(), 14);
+    component(
+        &mut bundle,
+        "renewos_assets",
+        &[
+            ("theme", vec![1; 11]),
+            ("library_sorting", vec![2; 7]),
+            ("playback_log", vec![3; 5]),
+        ],
+    );
+    assert_eq!(disk_bytes(&bundle).unwrap(), 37);
+}
+
+#[test]
 fn nor_uninstaller_is_optional_and_checked() {
     let fixture = crate::tests::Fixture::new();
     let mut bundle = VerifiedBundle::load(fixture.dir.path(), &fixture.key, "0.2.0").unwrap();
@@ -330,6 +351,11 @@ fn local_distribution_replays_from_saved_inputs() {
         expected += b"RepriseOS core extensions v1\n".len();
         for key in extensions.files.keys() {
             expected += bundle.file("extensions", key).unwrap().len();
+        }
+    }
+    if let Some(renewos) = bundle.manifest().components.get("renewos_assets") {
+        for key in renewos.files.keys() {
+            expected += bundle.file("renewos_assets", key).unwrap().len();
         }
     }
     assert_eq!(disk_bytes(&bundle).unwrap() as usize, expected);

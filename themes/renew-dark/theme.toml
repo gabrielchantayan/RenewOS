@@ -1,0 +1,37 @@
+schema = 1
+id = "renew-dark"
+name = "RenewOS"
+version = "1.0"
+author = "RenewOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+
+[light]
+
+[dark.colors]
+background = "#000000"
+text = "#ffffff"
+dim = "#999999"
+selection = "#1f1f1f"
+on_accent = "#ffffff"
+accent_fill = "#1f1f1f"
+accent_text = "#ffffff"
+icon_tint = "#ffffff"
+cover_border = "#000000"
+
+[dark.accents]
+blue = { on_accent = "#000000" }
+yellow = { on_accent = "#000000" }
+
+[dark.rendering]
+flat_selection = true
+flat_now_playing = true
+
+[dark.derive]
+"Media_NowPlayingIcon_*Black_Image" = { kind = "invert" }
+"No_Content_Albums_Small_Image" = { kind = "alias", source = "Media_AlbumsProxy_Image" }
+"No_Content_AudioBooks_Small_Image" = { kind = "alias", source = "Media_AudioBooksProxy_Image" }
+"No_Content_MusicVideos_Small_Image" = { kind = "alias", source = "Media_MusicVideosProxy_Image" }
+"No_Content_Podcasts_Small_Image" = { kind = "alias", source = "Media_PodcastsProxy_Image" }
+"No_Content_TVShows_Small_Image" = { kind = "alias", source = "Media_TVShowsProxy_Image" }
+"No_Content_Videos_Small_Image" = { kind = "alias", source = "Media_VideosProxy_Image" }
