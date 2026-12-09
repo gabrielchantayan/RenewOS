@@ -43,3 +43,9 @@ contributors = "RepriseOS-Mitwirkende:\nlgreitis\nalexballvideos-netizen\nRaduTe
 rockbox = "Rockbox-Mitwirkende - Bootloader, Dual-Boot-Installer, Hardwaretreiber.\nhttps://github.com/Rockbox/rockbox"
 wind3x = "wInd3x von Serge „q3k“ Bazanski - BootROM-Exploit und DFU-Werkzeuge, einschließlich Code, der von Go nach Rust portiert wurde.\nhttps://github.com/freemyipod/wInd3x"
 giek = "giek2000 - iPod-Firmware-Forschung und Inspiration für RepriseOS.\nhttps://github.com/giek2000/ipod-classic-firmware-research"
+
+[shared_music]
+title = "Geteilte Musik"
+question = "Beim nächsten Laden die Originalmusik von Rockbox lesen? Es werden keine Titel kopiert."
+enable = "Aktivieren"
+disable = "Deaktivieren"

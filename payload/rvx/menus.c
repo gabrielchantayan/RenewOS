@@ -780,8 +780,11 @@ void rvx_install_menus(void)
         return;
     u32 id = 0x72500000, claimed = 0;
     /* The runtime's own rows come first after their anchor. */
-    for (u32 i = 0; i < rvx_core_entry_count; i++)
-        install(NULL, rvx_core_entries + i, id += 3);
+    for (u32 i = 0; i < rvx_core_entry_count; i++) {
+        const struct menu_entry *entry = rvx_core_entries + i;
+        if (!entry->available || entry->available(NULL))
+            install(NULL, entry, id += 3);
+    }
     for (Pkg *p = rvx_packages; p; p = p->next) {
         if (p->state != 2)
             continue;

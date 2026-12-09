@@ -1,0 +1,122 @@
+--- a/extensions/codec/main.c
++++ b/extensions/codec/main.c
+@@ -20,9 +20,6 @@
+     CODEC_INDENT = 2,
+     VALUE_INDENT = 3,
+     WAIT_STEP_MS = 20,
+-    /* Failed starts in a row that move on at once. After them the filter
+-     * posts nothing, so a list of files that all fail cannot spin. */
+-    FAILED_STARTS_MAX = 3,
+ };
+ 
+ static const struct codec *volatile bound[CODEC_BOUND_MAX];
+@@ -35,7 +32,6 @@
+     const char *path;
+     struct codec_stream *parser;
+ } handoff;
+-static uint8_t failed_starts;
+ 
+ static void use(void)
+ {
+@@ -230,22 +226,6 @@
+         return rv_hook_next(hook, stream, out_blocks, 0, 0, 0, 0);
+     *(uint32_t *)out_blocks = 1;
+     return 0;
+-}
+-
+-/* (loader, start, end): a selected track that fails to start moves on to
+- * the next playable track at once, with the event a failed stream start
+- * posts. */
+-static uint32_t on_start(uint32_t loader, uint32_t start, uint32_t end, const void *hook)
+-{
+-    uint32_t result = rv_hook_next(hook, loader, start, end, 0, 0, 0);
+-    if (result == TrackLoader_StreamStarted) {
+-        failed_starts = 0;
+-    } else if (*(const int32_t *)(loader + TrackLoader_current) == -1 &&
+-               failed_starts < FAILED_STARTS_MAX) {
+-        failed_starts++;
+-        MediaPlayer_PostPlaybackEvent(MediaPlaybackEvent_StreamFailed);
+-    }
+-    return result;
+ }
+ 
+ /* (writer, indent): one entry per named codec, shaped like Apple's WAV
+@@ -284,7 +264,6 @@
+     RV_HOOK_FILTER(RV_SITE_MediaStream_Open_CreateParser_call, on_create),
+     RV_HOOK_FILTER(RV_SITE_TrackLoader_OpenUpcoming_OpenStream_call, on_upcoming),
+     RV_HOOK_FILTER(RV_SITE_MediaStream_ReserveBlocks_CountFileBlocks_call, on_count),
+-    RV_HOOK_FILTER(RV_SITE_MeCCATrackLoader_StartStream_slot, on_start),
+     RV_HOOK_FILTER(RV_SITE_SysInfo_AudioCodecs_CloseDict_call, on_codecs),
+     RV_HOOK_FILTER(RV_SITE_AudioDecoder_SelectForCodec_entry, decoder_on_select),
+ };
+--- a/extensions/codec/README.md
++++ b/extensions/codec/README.md
+@@ -16,8 +16,7 @@
+ | Bit depth | Sources of more than 16 bits are rounded to 16 with triangular dither of one step |
+ | Channels | Mono and stereo; the formats skip files with more channels |
+ | Seeking | The parser positions the file before the target by what the decoder needs to settle, and the decoder drops the output before the target |
+-| Refused files | A file its format refuses, such as FLAC above 96 kHz, is marked unplayable until the iPod restarts. Next, Previous and the end of a track pass over it, and over several refused files in a row. Choosing one from a list plays the next playable track |
+-| Failed starts | A track that fails to start, such as a damaged file, MP3 and AAC included, is skipped. After three in a row the player stops |
++| Refused files | A file its format refuses, such as FLAC above 96 kHz, is marked unplayable until the iPod restarts. Next, Previous and the end of a track pass over it, and over several refused files in a row |
+ | Codec list | The library adds each format that is on to `AudioCodecs` in SysInfoExtended, which sync tools can read over USB |
+ 
+ ## For sync tools
+--- a/extensions/flac/libffmpegFLAC/ffmpeg_get_bits.h
++++ b/extensions/flac/libffmpegFLAC/ffmpeg_get_bits.h
+@@ -67,7 +67,8 @@
+ #ifndef sign_extend
+ static inline av_const int sign_extend(int val, unsigned bits)
+ {
+-    return (val << ((8 * sizeof(int)) - bits)) >> ((8 * sizeof(int)) - bits);
++    unsigned shift = 8 * sizeof(int) - bits;
++    return (int)((unsigned)val << shift) >> shift;
+ }
+ #endif
+ 
+@@ -192,6 +193,24 @@
+ #   define CLOSE_READER(name, gb)\
+         (gb)->index= name##_index;\
+ 
++/* RenewOS: bound cache loads to the frame, including a truncated frame's tail. */
++static inline uint32_t flac_peek_be32(const GetBitContext *gb, unsigned index)
++{
++    unsigned byte = index >> 3;
++    unsigned bytes = (unsigned)(gb->buffer_end - gb->buffer);
++    if (byte >= bytes)
++        return 0;
++    const uint8_t *at = gb->buffer + byte;
++    unsigned left = bytes - byte;
++    if (left >= 4)
++        return (uint32_t)at[0] << 24 | (uint32_t)at[1] << 16 |
++               (uint32_t)at[2] << 8 | at[3];
++    uint32_t word = 0;
++    for (unsigned i = 0; i < left; i++)
++        word |= (uint32_t)at[i] << (24 - 8*i);
++    return word;
++}
++
+ # ifdef ALT_BITSTREAM_READER_LE
+ #   define UPDATE_CACHE(name, gb)\
+         name##_cache= AV_RL32( ((const uint8_t *)(gb)->buffer)+(name##_index>>3) ) >> (name##_index&0x07);\
+@@ -200,10 +219,10 @@
+         name##_cache >>= (num);
+ # else
+ #   define UPDATE_CACHE(name, gb)\
+-        name##_cache= AV_RB32( ((const uint8_t *)(gb)->buffer)+(name##_index>>3) ) << (name##_index&0x07);\
++        name##_cache= flac_peek_be32(gb, name##_index) << (name##_index&0x07);\
+ 
+ #   define SKIP_CACHE(name, gb, num)\
+-        name##_cache <<= (num);
++        name##_cache = (uint32_t)name##_cache << (num);
+ # endif
+ 
+ // FIXME name?
+@@ -448,7 +467,7 @@
+ static inline unsigned int get_bits1(GetBitContext *s){
+ #ifdef ALT_BITSTREAM_READER
+     unsigned int index= s->index;
+-    uint8_t result= s->buffer[ index>>3 ];
++    uint8_t result= index < (unsigned)s->size_in_bits ? s->buffer[index>>3] : 0;
+ #ifdef ALT_BITSTREAM_READER_LE
+     result>>= (index&0x07);
+     result&= 1;

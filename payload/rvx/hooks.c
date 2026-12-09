@@ -337,9 +337,9 @@ int rvx_bind(Pkg *p, const struct rvx_hook *h)
     return p ? bind_hook(p, h, NULL, NULL) : BAD_ARGUMENT;
 }
 
-void rvx_bind_core(const struct rvx_hook *h)
+int rvx_bind_core(const struct rvx_hook *h)
 {
-    bind_hook(NULL, h, NULL, NULL);
+    return bind_hook(NULL, h, NULL, NULL);
 }
 
 static void remove_binding(struct chain *c, struct binding **it)

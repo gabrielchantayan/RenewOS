@@ -52,5 +52,10 @@ const struct menu_entry rvx_core_entries[] = {
      .after = RES_SettingsMenu_Legal_Item,
      .row = {.label = CORE_TEXT(cfw_info), .kind = RV_ROW_KIND_PUSH, .screen = "info"},
      .pane = &pane},
+    {.menus = RV_MENU_BIT(RV_MENU_SETTINGS),
+     .after = RES_SettingsMenu_Legal_Item,
+     .row = {.label = CORE_TEXT(shared_music, title), .kind = RV_ROW_KIND_ACTION,
+             .action = rvx_shared_music_settings},
+     .available = rvx_shared_music_available},
 };
 const u32 rvx_core_entry_count = sizeof rvx_core_entries / sizeof rvx_core_entries[0];

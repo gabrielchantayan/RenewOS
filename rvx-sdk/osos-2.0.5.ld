@@ -1024,6 +1024,7 @@ SongRecord_ReleaseStrings = 0x080bfb00;
 SongRecord_EnsurePrivateExtension = 0x08031450;
 SongRecord_CopyStrings = 0x0805ff40;
 SongRecord_StorePath = 0x080dc4c8;
+LegacyMediaPath_Expand = 0x0806066c;
 MP4File_ReadLyrics = 0x08202784;
 Id3File_ReadLyrics = 0x0815cb9c;
 TrackData_Destroy = 0x0803e58c;

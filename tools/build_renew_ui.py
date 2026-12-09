@@ -13,7 +13,7 @@ from pathlib import Path
 
 from core_extensions import PINS
 from renew_apple_assets import add_symbols, copy_font, inputs
-from renew_sources import ROOT, publish, stage
+from renew_sources import ROOT, publish, stage, stage_native_flac
 
 SDK = ROOT / "rvx-sdk"
 THEME = ROOT / "themes/renew-dark"
@@ -57,10 +57,24 @@ def compile_theme(source, folder, work, output, extension=None):
     shutil.copyfile(work / "renew-dark/renew-dark.rvt", output / "renew-dark.rvt")
 
 
-def build(prefix, private_apple_assets=False):
+def _build_native_flac(work, output, make_args):
+    source = stage_native_flac(output.parent / "Native-FLAC-Source")
+    for package in ("codec", "flac"):
+        obj = work / "native-flac" / package
+        subprocess.run(
+            ["make", "-j", "4", "all", *make_args, f"OUT={obj}"],
+            cwd=source / "extensions" / package,
+            check=True,
+        )
+        artifact = f"{package}.rvx"
+        shutil.copyfile(obj / artifact, output / "Extensions" / artifact)
+
+
+def build(prefix, private_apple_assets=False, *, with_flac=False):
     private = inputs() if private_apple_assets else None
     prefix = cross_prefix(prefix)
-    source = stage("extensions", ROOT / ".build/renew-ui/extensions")
+    variant = "renew-ui-flac" if with_flac else "renew-ui"
+    source = stage("extensions", ROOT / ".build" / variant / "extensions")
     # The old migration binaries predate the current descriptor ABI. Rebuild
     # the same IDs alongside the fork's packages at the pinned source revision.
     extensions = (*json.loads(PINS.read_text()), *EXTRA_EXTENSIONS)
@@ -68,28 +82,33 @@ def build(prefix, private_apple_assets=False):
     shutil.copyfile(
         THEME / "assets/lossless-mark.png", appearance / "assets/lossless-mark.png"
     )
-    destination = ROOT / "build/renew-ui"
+    destination = ROOT / "build" / variant
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".renew-ui-", dir=destination.parent
     ) as work:
         work = Path(work)
         output = work / "output/Reprise"
+        make_args = [
+            f"SDK={SDK}",
+            f"CROSS_COMPILE={prefix}",
+            f"PYTHON={Path(sys.executable).absolute()}",
+        ]
         subprocess.run(
             [
                 "make",
                 "-j",
                 str(min(8, len(extensions))),
                 *extensions,
-                f"SDK={SDK}",
-                f"CROSS_COMPILE={prefix}",
-                f"PYTHON={Path(sys.executable).absolute()}",
+                *make_args,
                 f"OUT={work / 'obj'}",
             ],
             cwd=source,
             check=True,
         )
         shutil.copytree(work / "obj/Extensions", output / "Extensions")
+        if with_flac:
+            _build_native_flac(work, output, make_args)
         theme = work / "theme"
         stage_theme(source, theme)
         compile_theme(source, theme, work / "theme-output", output / "Themes")
@@ -125,9 +144,14 @@ def main():
         action="store_true",
         help="Use separately licensed local SF font and symbol inputs on macOS",
     )
+    parser.add_argument(
+        "--with-flac",
+        action="store_true",
+        help="Build experimental native FLAC and its Codec library for manual installation",
+    )
     args = parser.parse_args()
     try:
-        print(build(args.cross_prefix, args.private_apple_assets))
+        print(build(args.cross_prefix, args.private_apple_assets, with_flac=args.with_flac))
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

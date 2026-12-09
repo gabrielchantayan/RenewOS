@@ -254,6 +254,8 @@ extern const struct screen rvx_core_screens[];
 extern const u32 rvx_core_screen_count;
 extern const struct menu_entry rvx_core_entries[];
 extern const u32 rvx_core_entry_count;
+int rvx_shared_music_available(const struct context *);
+void rvx_shared_music_settings(const struct context *);
 void rvx_pop(Pkg *);
 void rvx_select(Pkg *, const char *, u32);
 int rvx_colors(Pkg *, const u32 *);

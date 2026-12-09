@@ -26,6 +26,7 @@
 #define PREFIX "translations/"
 #define MAX_POOL (64u << 10)
 #define KIND_TRANSLATIONS 3
+#define SETTINGS_LANGUAGE_COUNT 21
 /* The largest font size the menus, titles, dialogs and text pages use. The
  * clock and the large Now Playing faces above it draw no pool text. */
 #define MAX_TEXT_SIZE 80
@@ -38,6 +39,7 @@ struct rvx_pool {
 
 static struct rvx_pool *core_pool;
 static char locale[8] = "en_US";
+static u32 apple_language_code;
 /* rv_language_set: the package whose language replaces Apple's. */
 static const Pkg *language_owner;
 /* The pool entries to read, best first: the locale's, its language's, English. */
@@ -74,16 +76,31 @@ static void set_tag(const char *found)
     names[2] = entry_name("en", 2);
 }
 
-/* The locale of the language preference `language`, from Apple's table of
- * GameLanguage records; English for a preference it lacks. */
-static void set_locale(u32 language)
+/* The saved index is relative to the first preference enum, not a menu
+ * row. Match Apple's ApplyLanguage: an enum absent from Settings selects
+ * row zero (English), even if the game language table recognizes it. */
+static u32 saved_language_code(const void *preferences)
 {
-    const uint8_t *record = (const uint8_t *)ADDR_GameSettings_LanguageTable;
-    const char *found = "en_US";
-    for (; RV_FIELD(record, GameLanguage_preference, u32); record += GameLanguage_bytes)
-        if (RV_FIELD(record, GameLanguage_preference, u32) == language)
-            found = RV_FIELD(record, GameLanguage_locale, const char *);
-    set_tag(found);
+    u32 index = RV_FIELD(preferences, PreferencesFile_language_index, u32);
+    const uint8_t *row = (const uint8_t *)ADDR_Settings_LanguageTable;
+    for (u32 i = 0; i < SETTINGS_LANGUAGE_COUNT; i++, row += SettingsLanguage_bytes)
+        if (RV_FIELD(row, SettingsLanguage_preference, u32) - Preference_LanguageFirst == index)
+            return RV_FIELD(row, SettingsLanguage_code, u32);
+    return 0;
+}
+
+/* The strings service selects a four-character code such as 'deDE'; zero
+ * leaves the English UI bank in use. */
+static void set_apple_locale(void)
+{
+    u32 code = apple_language_code;
+    if (!code) {
+        set_tag("en_US");
+        return;
+    }
+    char tag[] = {(char)(code >> 24), (char)(code >> 16), '_',
+                  (char)(code >> 8), (char)code, 0};
+    set_tag(tag);
 }
 
 const char *rvx_text_locale(void)
@@ -273,11 +290,32 @@ static void build_glyphs(void)
 /* Whether Apple's first preload pass has built the fonts. */
 static int fonts_built;
 
+static void switch_pools(void);
+
+/* The Preferences load runs before the strings service exists. Once Apple
+ * selects its bank, follow that bank rather than the saved preference.
+ * Remember the selection even while a package supplies the locale. */
+static void sync_apple_language(void)
+{
+    void *service = NATIVE_CALL(Object_GetInterface)(NATIVE_CALL(UI_GetResourceService)(),
+                                                     Service_String);
+    apple_language_code = RV_FIELD(service, BankResourceService_selected_code, u32);
+    if (!language_owner) {
+        u32 before = names[0];
+        set_apple_locale();
+        if (names[0] != before)
+            switch_pools();
+    }
+}
+
 /* UI_PreloadScreenGlyphs_BuildNormal_call: 1 once the pass built every font. */
 static u32 preload_built(u32 preloader, u32 kind, u32 incremental, const void *next)
 {
     u32 done = rvx_next(next, preloader, kind, incremental, 0, 0, 0);
     if (done) {
+        /* Initial selection need not pass through the Settings hooks. */
+        if (!fonts_built)
+            sync_apple_language();
         fonts_built = 1;
         build_glyphs();
     }
@@ -302,18 +340,11 @@ static void switch_pools(void)
         build_glyphs();
 }
 
-/* A new language is stored, by Settings > Language or by the preferences
- * sync that applies the saved one after boot, and Apple's views rebuild
- * next: the pools and the runtime's copies of row labels follow first. A
- * package's language keeps its locale while Apple stores the base. */
+/* SetLanguage and ApplyLanguage have selected the bank and stored the
+ * preference at these sites. Update the pools before Apple's views rebuild. */
 static u32 language_set(const void *next)
 {
-    u32 before = names[0];
-    if (!language_owner)
-        set_locale(NATIVE_CALL(Preferences_GetLanguage)());
-    /* At boot Apple applies the language the runtime read from the preferences. */
-    if (names[0] != before)
-        switch_pools();
+    sync_apple_language();
     return rvx_next(next, 0, 0, 0, 0, 0, 0);
 }
 
@@ -330,7 +361,7 @@ int rvx_text_language(const Pkg *owner, const char *tag)
     if (tag)
         set_tag(tag);
     else
-        set_locale(NATIVE_CALL(Preferences_GetLanguage)());
+        set_apple_locale();
     switch_pools();
     return OK;
 }
@@ -352,8 +383,8 @@ static const struct rvx_hook text_hooks[] = {
 
 void rvx_text_boot(const void *preferences)
 {
-    int32_t index = RV_FIELD(preferences, PreferencesFile_language_index, int32_t);
-    set_locale(Preference_LanguageFirst + (u32)index);
+    apple_language_code = saved_language_code(preferences);
+    set_apple_locale();
     refresh_core();
     for (u32 i = 0; i < sizeof text_hooks / sizeof *text_hooks; i++)
         rvx_bind_core(text_hooks + i);

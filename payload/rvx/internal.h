@@ -168,7 +168,7 @@ int rvx_bind(Pkg *, const struct rvx_hook *);
 /* rvx_bind that records why a refusal fails the package in its failure and
  * holder. */
 int rvx_bind_reason(Pkg *, const struct rvx_hook *);
-void rvx_bind_core(const struct rvx_hook *);
+int rvx_bind_core(const struct rvx_hook *);
 int rvx_unbind(Pkg *, const struct rvx_hook *);
 void rvx_remove_hooks(Pkg *, const struct rvx_module *);
 u32 rvx_next(const void *, u32, u32, u32, u32, u32, u32);
@@ -194,6 +194,13 @@ void rvx_artwork_bind(void);
 /* Waits for a ready drive after each disk power-up and retries a failed open
  * (disk.c). */
 void rvx_disk_bind(void);
+/* Resolve opt-in long paths without changing Apple's record layout. */
+int rvx_shared_paths_bind(void);
+void rvx_shared_paths_clear(void *track_data);
+/* Called on a newly allocated music record by the in-device importer. */
+int rvx_shared_path_set(void *record, const char *path, int lossless);
+void rvx_shared_library_bind(void);
+int rvx_shared_catalog_import(void *track_data);
 
 u32 rvx_hash(const char *);
 int rvx_load(Pkg *, u32);

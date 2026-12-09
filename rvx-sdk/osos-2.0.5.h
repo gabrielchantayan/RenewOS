@@ -1122,11 +1122,17 @@ void TrackData_FreeRecordIndex(void *track_data);
 void *TrackData_FindRecordByTrackId(void *track_data, uint32_t track_id);
 int TrackData_GetRecordIndexByDbid(void *track_data, const void *record);
 void TrackData_LinkRecord(void *record);
+void *SongRecord_Allocate(void *track_data, uint32_t kind, uint32_t flags, uint32_t date);
+void SongRecord_FinalizeTitle(void *record);
+void SongRecord_FinalizeArtist(void *record);
+void SongRecord_FinalizeAlbum(void *record);
+void SongRecord_FinalizeGenre(void *record);
 void SongRecord_Destroy(void *record);
 void SongRecord_ReleaseStrings(void *record);
 int SongRecord_EnsurePrivateExtension(void *record);
 int SongRecord_CopyStrings(void *source, void *destination, uint32_t skip_empty);
 int SongRecord_StorePath(void *record, const char *path, int32_t bytes);
+int LegacyMediaPath_Expand(const void *compact, void *legacy_path);
 int MP4File_ReadLyrics(void *file, void **out_data, uint32_t *out_bytes);
 int Id3File_ReadLyrics(void *file, void **out_data, uint32_t *out_bytes);
 int TrackData_Create(void *database, uint32_t kind, void **out_track_data);
@@ -3137,11 +3143,17 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define ADDR_TrackData_FindRecordByTrackId 0x08045ea0
 #define ADDR_TrackData_GetRecordIndexByDbid 0x0804a780
 #define ADDR_TrackData_LinkRecord 0x08074728
+#define ADDR_SongRecord_Allocate 0x08053744
+#define ADDR_SongRecord_FinalizeTitle 0x080395fc
+#define ADDR_SongRecord_FinalizeArtist 0x080394dc
+#define ADDR_SongRecord_FinalizeAlbum 0x08039488
+#define ADDR_SongRecord_FinalizeGenre 0x080395a8
 #define ADDR_SongRecord_Destroy 0x080bb178
 #define ADDR_SongRecord_ReleaseStrings 0x080bfb00
 #define ADDR_SongRecord_EnsurePrivateExtension 0x08031450
 #define ADDR_SongRecord_CopyStrings 0x0805ff40
 #define ADDR_SongRecord_StorePath 0x080dc4c8
+#define ADDR_LegacyMediaPath_Expand 0x0806066c
 #define ADDR_MP4File_ReadLyrics 0x08202784
 #define ADDR_Id3File_ReadLyrics 0x0815cb9c
 #define ADDR_TrackData_Destroy 0x0803e58c
@@ -4189,6 +4201,7 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define SITE_MediaListController_HandleShowContextualMenu_entry 0x082102b0
 #define SITE_MediaList_OnTheGoAdd_call 0x0820f9cc
 #define SITE_ITunesDB_ImportTrackDataset_call 0x08058f1c
+#define SITE_LegacyMediaPath_Expand_entry 0x0806066c
 #define SITE_ITunesDB_AlbumArtist_word 0x0808adcc
 #define SITE_ITunesDB_SortArtist_word 0x0808add0
 #define SITE_ITunesDB_SortAlbumArtist_word 0x0808ade8
@@ -4229,6 +4242,16 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define SITE_ITunesDB_OrderIndexBytesLimit_word 0x0808a354
 #define SITE_ITunesDB_ReadImportBytesLimit_word 0x08068fdc
 #define SITE_TrackData_DestroyStorage_call 0x0803e650
+#define SITE_Library_LoadDatabases_BuildFilteredPlaylists_call 0x0805da70
+#define SITE_NowPlayingModel_RefreshCurrentItem_entry 0x081ef48c
+#define SITE_PlayCounts_Read_entry 0x080a9e48
+#define SITE_PlayCounts_Write_entry 0x080b3d70
+#define SITE_OnTheGo_RestoreFromFile_entry 0x080a014c
+#define SITE_OnTheGo_WritePlaylistInfo_entry 0x08063770
+#define SITE_OnTheGo_WriteSavedPlaylistInfo_entry 0x080b4048
+#define SITE_OnTheGo_WriteSavedPlist_entry 0x080aa4c0
+#define SITE_OnTheGo_LoadSavedSidecars_entry 0x08108aac
+#define SITE_OnTheGo_RemoveSavedSidecars_entry 0x0810a038
 #define SITE_ITunesDB_SeriesName_EnsureExtension_call 0x0808b12c
 #define SITE_ITunesDB_EpisodeNumber_EnsureExtension_call 0x0808b150
 #define SITE_MediaBrowser_BuildArtists_entry 0x08048fe8
@@ -5165,6 +5188,7 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define MediaRecord_length_ms 0x5c
 #define MediaRecord_bookmark_ms 0x68
 #define MediaRecord_date_modified 0x6c
+#define MediaRecord_file_size 0x70
 #define MediaRecord_sample_rate 0x74
 #define MediaRecord_year 0x7a
 #define MediaRecord_volume 0x7c
@@ -5186,6 +5210,10 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define MediaRecord_media_kind 0xbc
 #define MediaRecord_artwork_id 0xf0
 #define MediaRecord_path 0xc0
+#define MediaRecord_path_mode 0xe4
+/* In-memory records from the RenewOS scanner, never Apple iTunesDB records. */
+#define RenewSharedPathMode 0x7e
+#define RenewSharedLosslessPathMode 0x7f
 #define MediaRecord_dbid 0x110
 #define MediaRecord_genius_id 0x118
 #define SongRecordExtension_flags 0x0
@@ -5222,6 +5250,7 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define TrackData_record_count 0x24
 #define TrackData_records 0x28
 #define TrackData_records_tail 0x2c
+#define TrackData_master_list 0x3c
 #define TrackData_flags_20 0x20
 #define TrackData_flags_21 0x21
 #define TrackData_record_pool 0x44

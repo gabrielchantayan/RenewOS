@@ -25,6 +25,13 @@ SOURCES = {
         "patches/installer/renew-installer.patch",
     ),
 }
+# Public RepriseOS/extensions PR #46 head, not a published extension release.
+NATIVE_FLAC = (
+    "bebcc8f99be126a27d3368b17535246139533f52",
+    2157538,
+    "50a510f05b068cf14ac41aab8fd062c52573bc659a6d3498e63261aa4214ef41",
+    "patches/extensions/native-flac.patch",
+)
 
 
 def verify(path, size, sha256):
@@ -54,12 +61,16 @@ def archive(repo, revision, size, sha256):
     return path
 
 
-def extract(path, root, output):
+def _extract(path, root, output, members):
     with tarfile.open(path, "r:gz") as tar:
         for member in tar:
             parts = PurePosixPath(member.name).parts
             if not parts or parts[0] != root or ".." in parts or "\\" in member.name:
                 raise ValueError(f"Archive member escapes {root}: {member.name!r}")
+            if members and not any(
+                parts[1 : 1 + len(selected)] == selected for selected in members
+            ):
+                continue
             target = output.joinpath(*parts[1:])
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -89,15 +100,28 @@ def publish(source, destination):
             raise
 
 
-def stage(repo, destination):
-    revision, size, sha256, patch = SOURCES[repo]
+def _stage(repo, destination, pin, members=()):
+    revision, size, sha256, patch = pin
     path = archive(repo, revision, size, sha256)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{repo}-", dir=destination.parent) as work:
         source = Path(work) / repo
-        extract(path, f"{repo}-{revision}", source)
+        _extract(path, f"{repo}-{revision}", source, members)
         args = [f"--directory={source.relative_to(ROOT).as_posix()}", patch]
         subprocess.run(["git", "apply", "--check", *args], cwd=ROOT, check=True)
         subprocess.run(["git", "apply", *args], cwd=ROOT, check=True)
         publish(source, destination)
     return destination
+
+
+def stage(repo, destination):
+    return _stage(repo, destination, SOURCES[repo])
+
+
+def stage_native_flac(destination):
+    return _stage(
+        "extensions",
+        destination,
+        NATIVE_FLAC,
+        members=(("COPYING",), ("NOTICE",), ("extensions", "codec"), ("extensions", "flac")),
+    )

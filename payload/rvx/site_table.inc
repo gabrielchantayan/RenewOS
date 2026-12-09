@@ -84,6 +84,17 @@
     {0x77a80033, 0x0808b194, 0xeb001e12, CALL, 1, 4, 0xa400}, /* ITunesDB_DiscardMhod_call */
     {0x8a4916ac, 0x0808b1ac, 0xebff7793, CALL, 1, 4, 0xa400}, /* ITunesDB_SkipMhod_call */
     {0xfcacf807, 0x0803e650, 0xeb024527, CALL, 1, 1, 0x0}, /* TrackData_DestroyStorage_call */
+    {0xcb6d1609, 0x0806066c, 0xe92d4038, ENTRY, 1, 2, 0x0}, /* LegacyMediaPath_Expand_entry */
+    {0x9327418d, 0x0805da70, 0xeb01878f, CALL, 1, 1, 0x0}, /* Library_LoadDatabases_BuildFilteredPlaylists_call */
+    {0xfe7c2a19, 0x081ef48c, 0xe92d41f0, ENTRY, 1, 1, 0x0}, /* NowPlayingModel_RefreshCurrentItem_entry */
+    {0x5b95bf63, 0x080a9e48, 0xe92d4070, ENTRY, 1, 1, 0x0}, /* PlayCounts_Read_entry */
+    {0x5899e0b8, 0x080b3d70, 0xe92d4ff0, ENTRY, 1, 1, 0x0}, /* PlayCounts_Write_entry */
+    {0xb332ebb5, 0x080a014c, 0xe92d47f0, ENTRY, 1, 0x14, 0x0}, /* OnTheGo_RestoreFromFile_entry */
+    {0xe474bdb4, 0x08063770, 0xe92d41f0, ENTRY, 1, 2, 0x0}, /* OnTheGo_WritePlaylistInfo_entry */
+    {0x64228ef1, 0x080b4048, 0xe92d4070, ENTRY, 1, 2, 0x0}, /* OnTheGo_WriteSavedPlaylistInfo_entry */
+    {0x9234133f, 0x080aa4c0, 0xe92d4fff, ENTRY, 1, 4, 0x0}, /* OnTheGo_WriteSavedPlist_entry */
+    {0x334d1896, 0x08108aac, 0xe92d4070, ENTRY, 1, 2, 0x0}, /* OnTheGo_LoadSavedSidecars_entry */
+    {0x284bc082, 0x0810a038, 0xe92d4070, ENTRY, 1, 2, 0x0}, /* OnTheGo_RemoveSavedSidecars_entry */
     {0x144a4223, 0x08106808, 0xebfd09f6, CALL, 1, 1, 0x0}, /* MediaBrowser_BuildArtists_RefreshCounts_call */
     {0x7498a522, 0x08133bac, 0xebfc550d, CALL, 1, 1, 0x0}, /* MediaBrowser_BuildArtists_SecondaryInit_call */
     {0x951238f2, 0x0898cb90, 0x08130e44, VTABLE, 1, 1, 0x0}, /* LibraryBrowser_BuildArtists_slot */
