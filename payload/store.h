@@ -13,6 +13,13 @@ enum {
     CFW_STORE_NIGHT_SHIFT = 0x5448474e,     /* "NGHT" */
     CFW_STORE_CRASHED = 0x48535243,         /* "CRSH" */
     CFW_STORE_SHARED_MUSIC = 0x4353554d,   /* "MUSC" */
+    CFW_STORE_USB_MODE = 0x4d425355,       /* "USBM" */
+};
+
+/* CFW_STORE_USB_MODE holds one byte. A missing or unknown value uses Mass Storage. */
+enum {
+    CFW_USB_MODE_MASS_STORAGE = 0,
+    CFW_USB_MODE_CHARGE_ONLY = 1,
 };
 
 /* The extensions blamed for crashes, as up to CFW_CRASH_MARKS struct

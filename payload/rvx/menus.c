@@ -813,6 +813,7 @@ void cfw_rvx_register_ui(void *bank)
     rvx_register_controller();
     core_templates_register();
     rvx_reload_register();
+    rvx_usb_screen_bind();
 }
 
 /* Appends the guests that follow `item`, a declared row of an extension's list

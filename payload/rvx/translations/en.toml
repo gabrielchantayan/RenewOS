@@ -60,3 +60,12 @@ title = "Shared Music"
 question = "Read the original Rockbox music on the next library load? No songs are copied."
 enable = "Enable"
 disable = "Disable"
+
+[usb_mode]
+title = "USB Mode"
+mass_storage = "Mass Storage"
+charge_only = "Charge Only"
+current = "Current"
+help = "Help"
+override = "Hold any click-wheel button while plugging into a computer to use the opposite USB mode for just that connection."
+connected = "USB Connected"

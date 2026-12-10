@@ -5,6 +5,7 @@
 #include "recovery.h"
 #include "rvx/runtime.h"
 #include "store.h"
+#include "usb_mode.h"
 
 static void *native_preferences;
 
@@ -14,6 +15,7 @@ void cfw_settings_boot(void *preferences)
 {
     native_preferences = preferences;
     cfw_store_load();
+    cfw_usb_mode_load();
     cfw_recovery_prepare();
     cfw_rvx_boot((const uint8_t *)preferences + 4); /* Preferences_LoadFile's argument */
     cfw_store_flush();
@@ -37,6 +39,7 @@ PATCH_ARM void cfw_settings_reset(void *model)
 {
     osos_reset_all_settings(model);
     cfw_store_clear();
+    cfw_usb_mode_load();
     cfw_rvx_reset();
 }
 

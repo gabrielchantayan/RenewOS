@@ -201,6 +201,8 @@ void rvx_shared_paths_clear(void *track_data);
 int rvx_shared_path_set(void *record, const char *path, int lossless);
 void rvx_shared_library_bind(void);
 int rvx_shared_catalog_import(void *track_data);
+void rvx_usb_mode_bind(void);
+void rvx_usb_screen_bind(void);
 
 u32 rvx_hash(const char *);
 int rvx_load(Pkg *, u32);
@@ -231,6 +233,8 @@ enum { RVX_CORE_ASSETS_MAX = 16 };
 void *rvx_core_assets(struct entry *catalog, u32 *count);
 int rvx_read_exact(Pkg *, File *, void *, u32);
 int32_t rvx_get_int(Pkg *, uint16_t);
+/* 0 if absent; safe when the local filesystem is unavailable. */
+int32_t rvx_cached_int(Pkg *, uint16_t);
 int rvx_set_int(Pkg *, uint16_t, int32_t);
 u32 rvx_read_setting(Pkg *, uint16_t, void *, u32);
 int rvx_write_setting(Pkg *, uint16_t, uint8_t, const void *, u32);

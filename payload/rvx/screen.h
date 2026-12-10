@@ -194,6 +194,7 @@ extern void *rvx_bank;
  * newest open list holding a moved Settings row. */
 u32 rvx_pop_to_screen(u32 screen, u32 push_history, u32 skip_history, const void *next);
 void rvx_register_controller(void);
+void rvx_copy_view_methods(uintptr_t *dest, unsigned count);
 struct frame *rvx_shown(void);
 
 /* The screen's height and the title bar's across its top, which a canvas's

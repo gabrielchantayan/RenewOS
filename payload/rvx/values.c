@@ -22,13 +22,19 @@ static void filename(uint16_t key, char *name)
     }
 }
 
+static struct rvx_value *cached_value(Pkg *p, uint16_t key)
+{
+    struct rvx_value *v = p->settings;
+    while (v && v->key != key)
+        v = v->next;
+    return v;
+}
+
 static struct rvx_value *value(Pkg *p, uint16_t key)
 {
     if (!key || key == 0xffff)
         return NULL;
-    struct rvx_value *v = p->settings;
-    while (v && v->key != key)
-        v = v->next;
+    struct rvx_value *v = cached_value(p, key);
     if (v)
         return v;
     char name[15];
@@ -125,18 +131,31 @@ const struct rvx_setting *rvx_declaration(Pkg *p, uint16_t key)
     return NULL;
 }
 
+static int stored_int(const struct rvx_value *v, int32_t *out)
+{
+    if (!v || (v->type != RV_SETTING_TYPE_INT && v->type != RV_SETTING_TYPE_BOOL) ||
+        v->bytes != sizeof *out)
+        return 0;
+    for (unsigned i = 0; i < sizeof *out; i++)
+        ((uint8_t *)out)[i] = v->data[i];
+    return 1;
+}
+
+int32_t rvx_cached_int(Pkg *p, uint16_t key)
+{
+    int32_t n = 0;
+    u32 irq = cfw_rvx_lock();
+    stored_int(cached_value(p, key), &n);
+    cfw_rvx_unlock(irq);
+    return n;
+}
+
 /* A stored int or bool of four bytes, else the declared fallback. */
 int32_t rvx_get_int(Pkg *p, uint16_t key)
 {
-    const struct rvx_value *v = value(p, key);
     int32_t n;
-    if (v && (v->type == RV_SETTING_TYPE_INT || v->type == RV_SETTING_TYPE_BOOL) &&
-        v->bytes == sizeof n) {
-        uint8_t *to = (uint8_t *)&n;
-        for (unsigned i = 0; i < sizeof n; i++)
-            to[i] = v->data[i];
+    if (stored_int(value(p, key), &n))
         return n;
-    }
     const struct rvx_setting *s = rvx_declaration(p, key);
     return s ? s->fallback : 0;
 }

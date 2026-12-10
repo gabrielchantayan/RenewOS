@@ -792,6 +792,7 @@ void cfw_rvx_boot(const void *preferences)
             rvx_shared_library_bind();
         load_extensions();
     }
+    rvx_usb_mode_bind();
     rvx_install_menus();
     rvx_indicators_bind();
 }

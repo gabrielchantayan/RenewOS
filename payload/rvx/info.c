@@ -8,6 +8,8 @@
 
 #include "screen.h"
 #include "text.h"
+#include "../store.h"
+#include "../usb_mode.h"
 #include "../../rvx-sdk/osos-2.0.5.h"
 #include "../../rvx-sdk/rv_api.h"
 
@@ -39,11 +41,61 @@ static const char *line_text(const struct context *ctx, u32 index)
 static const struct bitmap icon = {"settings-info"};
 static const struct pane pane = {.label = RV_TEXT_MANIFEST_NAME, .bitmap = &icon};
 
+static const uint16_t usb_mode_choices[] = {
+    [CFW_USB_MODE_MASS_STORAGE] = CORE_TEXT(usb_mode, mass_storage),
+    [CFW_USB_MODE_CHARGE_ONLY] = CORE_TEXT(usb_mode, charge_only),
+    CORE_TEXT(usb_mode, help),
+};
+static const uint16_t usb_mode_help_lines[] = {CORE_TEXT(usb_mode, override)};
+static const struct screen usb_mode_help = {
+    .id = "core.usb-mode-help",
+    .title = CORE_TEXT(usb_mode, title),
+    .kind = RV_SCREEN_KIND_TEXT,
+    .text = {usb_mode_help_lines, sizeof usb_mode_help_lines / sizeof *usb_mode_help_lines},
+};
+
+static u32 usb_mode_initial(const struct context *ctx)
+{
+    (void)ctx;
+    uint8_t mode = CFW_USB_MODE_MASS_STORAGE;
+    cfw_store_get(CFW_STORE_USB_MODE, &mode, sizeof mode);
+    return mode == CFW_USB_MODE_CHARGE_ONLY ? CFW_USB_MODE_CHARGE_ONLY
+                                          : CFW_USB_MODE_MASS_STORAGE;
+}
+
+static u32 usb_mode_count(const struct context *ctx)
+{
+    (void)ctx;
+    return sizeof usb_mode_choices / sizeof *usb_mode_choices;
+}
+
+static const char *usb_mode_row(const struct context *ctx, u32 index, const char **detail)
+{
+    if (index == usb_mode_initial(ctx))
+        *detail = rvx_text(NULL, CORE_TEXT(usb_mode, current));
+    return rvx_text(NULL, usb_mode_choices[index]);
+}
+
+static int usb_mode_select(const struct context *ctx, u32 index)
+{
+    if (index > CFW_USB_MODE_CHARGE_ONLY) {
+        rvx_open_core(&usb_mode_help, NULL, ctx->controller);
+        return 0;
+    }
+    cfw_usb_mode_set((uint8_t)index);
+    return 1;
+}
+
 const struct screen rvx_core_screens[] = {
     {.id = "info",
      .title = CORE_TEXT(cfw_info),
      .kind = RV_SCREEN_KIND_TEXT,
      .text = {lines, sizeof lines / sizeof lines[0], line_text}},
+    {.id = "core.usb-mode",
+     .title = CORE_TEXT(usb_mode, title),
+     .kind = RV_SCREEN_KIND_DYNAMIC_LIST,
+     .dynamic = {.count = usb_mode_count, .row = usb_mode_row,
+                 .select = usb_mode_select, .initial = usb_mode_initial}},
 };
 const u32 rvx_core_screen_count = sizeof rvx_core_screens / sizeof rvx_core_screens[0];
 
@@ -57,5 +109,9 @@ const struct menu_entry rvx_core_entries[] = {
      .row = {.label = CORE_TEXT(shared_music, title), .kind = RV_ROW_KIND_ACTION,
              .action = rvx_shared_music_settings},
      .available = rvx_shared_music_available},
+    {.menus = RV_MENU_BIT(RV_MENU_SETTINGS),
+     .after = RES_SettingsMenu_Legal_Item,
+     .row = {.label = CORE_TEXT(usb_mode, title), .kind = RV_ROW_KIND_PUSH,
+             .screen = "core.usb-mode"}},
 };
 const u32 rvx_core_entry_count = sizeof rvx_core_entries / sizeof rvx_core_entries[0];

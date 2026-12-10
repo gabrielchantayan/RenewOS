@@ -244,3 +244,4 @@
     {0x7aba078c, 0x0826a9a4, 0x0000ffff, WORD, 0, 0, 0}, /* ArtworkReflection_Background_word */
     {0xdf6c36b1, 0x08362e00, 0xebf5a7d0, CALL, 0, 2, 0x0}, /* ATA_Open_WaitNotBusy_call */
     {0x837335d3, 0x08130c0c, 0xea060aa7, BRANCH, 0, 2, 0x0}, /* ScsiDiskMedia_HandlePowerEvent_InitAndOpen_branch */
+    {0x57da2245, 0x08109684, 0xe92d4010, ENTRY, 1, 1, 0x0}, /* App_ShowDiskModeScreen_entry */

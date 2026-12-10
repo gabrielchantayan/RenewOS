@@ -897,6 +897,11 @@ copy_methods(uintptr_t *dest, const uintptr_t *src, unsigned count)
         *dest++ = *src++;
 }
 
+void rvx_copy_view_methods(uintptr_t *dest, unsigned count)
+{
+    copy_methods(dest, (const uintptr_t *)(OSOS_VIEW_VTABLE - 12), count);
+}
+
 /* The system UI consumes the hold switch before any screen controller sees
  * it; the top canvas screen receives it as input kind 3 afterwards. */
 static u32 hold_changed(u32 system, u32 locked, const void *next)
@@ -915,8 +920,7 @@ static const struct rvx_hook hold_hook = {
 
 void rvx_register_controller(void)
 {
-    copy_methods(view_table, (const uintptr_t *)(OSOS_VIEW_VTABLE - 12),
-                 sizeof view_table / sizeof *view_table);
+    rvx_copy_view_methods(view_table, sizeof view_table / sizeof *view_table);
     copy_methods(controller_table,
                  (const uintptr_t *)(OSOS_CONTROLLER_SCREEN_VTABLE - 12),
                  sizeof controller_table / sizeof *controller_table);

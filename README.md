@@ -59,6 +59,13 @@ installer first, which replaces the bootloader.
 
 ## Features
 
+**Settings → USB Mode** selects **Mass Storage** (the default) or **Charge Only**.
+Hold any click-wheel button while plugging into a computer to use the opposite
+mode for that connection without changing the saved setting.
+Charge Only leaves playback and browsing available. In Mass Storage, the iPod
+shows **USB Connected**; safely eject it on the computer before unplugging.
+USB Debug, when enabled, uses its own Disk Mode setting.
+
 Appearance (Dark Mode, accent colours and themes from `/Reprise/Themes`),
 Night Shift, Album Artists, File Info, Playback Queue (Play Next, Play Last
 and Up Next), Equalizer (the five-band custom EQ), Clicker Modes, iAP Auth
