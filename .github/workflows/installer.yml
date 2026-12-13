@@ -96,8 +96,8 @@ jobs:
         working-directory: .build/installer-ci
         run: |
           pnpm install --frozen-lockfile
-          # prepare rewrites tauri.conf.json from JSON; normalize its formatting.
-          pnpm exec biome format --write src-tauri/tauri.conf.json
+          # prepare writes generated JSON; normalize platform-specific formatting.
+          pnpm exec biome check --write .
           pnpm check
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
