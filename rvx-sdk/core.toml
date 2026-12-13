@@ -35,6 +35,13 @@ exports = [
     { name = "rv_timer_stop", since = "2.0" },
     # Screens
     { name = "rv_ui_push", since = "2.0" },
+    { name = "rv_ui_settings_label", since = "2.17" },
+    { name = "rv_ui_settings_panel", since = "2.17" },
+    { name = "rv_ui_settings_visible", since = "2.17" },
+    { name = "rv_menu_visible_rows", since = "2.17" },
+    { name = "rv_menu_visible_locate", since = "2.17" },
+    { name = "rv_menu_visible_row", since = "2.17" },
+    { name = "rv_menu_toggle_row", since = "2.17" },
     { name = "rv_ui_pop", since = "2.0" },
     { name = "rv_ui_refresh", since = "2.0" },
     { name = "rv_ui_select", since = "2.0" },

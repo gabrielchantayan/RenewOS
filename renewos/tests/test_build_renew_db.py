@@ -988,7 +988,36 @@ class BuildRenewDbTests(unittest.TestCase):
             self.assertEqual(kinds["/Album/01.flac"], rdb.RDB_ART_NONE)
             self.assertEqual(kinds["/Album/02.flac"], rdb.RDB_ART_EMBEDDED)
 
-    def test_same_dir_unignore_overrides_ignore(self) -> None:
+    def test_source_and_system_directories_are_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            volume = Path(tmp)
+            root = volume / "Music"
+            root.mkdir()
+            track = root / "track.flac"
+            track.write_bytes(make_flac(comments=[]))
+            alias = volume / "alias"
+            alias.symlink_to(root, target_is_directory=True)
+            before = _snapshot_tree(root)
+            for path in (track, volume / ".rockbox/config.cfg", volume / "iPod_Control/iTunes/iTunesDB"):
+                with self.assertRaises(SystemExit):
+                    rdb.main(["--root", str(root), "-o", str(path)])
+            with self.assertRaises(SystemExit):
+                rdb.main(["--root", str(root), "-o", str(volume / "library.db"), "--art-dir", str(alias / "art")])
+            self.assertEqual(_snapshot_tree(root), before)
+            self.assertFalse((volume / "library.db").exists())
+            cfg = volume / ".rockbox/config.cfg"
+            cfg.parent.mkdir()
+            cfg.write_text("database scan paths: ../Other:/.rockbox:/Music/../Other")
+            with self.assertRaises(ValueError):
+                rdb.scan_library(volume=volume)
+            cfg.write_text("database scan paths: /Music:/Other")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/Music", "/Other"])
+            cfg.unlink()
+            cfg.mkdir()
+            with self.assertRaises(IsADirectoryError):
+                rdb.scan_library(volume=volume)
+
+    def test_opposing_markers_keep_inherited_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             d = root / "Both"
@@ -998,6 +1027,8 @@ class BuildRenewDbTests(unittest.TestCase):
             (d / "track.flac").write_bytes(make_flac(comments=[("TITLE", "Visible")]))
             tracks = rdb.scan_library(root=root)
             self.assertEqual([t.path for t in tracks], ["/Both/track.flac"])
+            (root / "database.ignore").touch()
+            self.assertEqual(rdb.scan_library(root=root), [])
 
     def test_art_repair_and_fallback(self) -> None:
         blue = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ0f/+ByKi/wEA")
@@ -1049,7 +1080,15 @@ class BuildRenewDbTests(unittest.TestCase):
                     self.assertNotEqual(al[5], 0)
                     for prefix, size in (("np", 128), ("th", 40)):
                         self.assertEqual((art / f"{prefix}_{al[5]}.565").read_bytes(), b"\x1f\x00" * size**2)
-            self.assertFalse((art / "np_0.565").exists())
+            self.assertEqual((art / "np_0.565").read_bytes(), b"\x1f\x00" * 128**2)
+            (art / "th_0.565").write_bytes(b"short")
+            intact = art / "th_2.565"
+            intact.write_bytes(b"\x07\x00" * 40**2)
+            repaired, exported, _ = rdb._fill_missing_art(updated, root, art)
+            self.assertEqual(exported, 1)
+            self.assertEqual(repaired, updated)
+            self.assertEqual((art / "th_0.565").read_bytes(), b"\x1f\x00" * 40**2)
+            self.assertEqual(intact.read_bytes(), b"\x07\x00" * 40**2)
 
     def test_art_export_skips_undecodable_sources(self) -> None:
         blue = base64.b64decode(
@@ -1183,12 +1222,13 @@ class BuildRenewDbTests(unittest.TestCase):
             subprocess.run([
                 "cc", "-std=c11", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all",
                 "-I", str(REPO_ROOT / "rvx-sdk"), "-I", str(RENEW_DB_DIR),
-                str(RENEW_DB_C), str(RENEW_DB_DIR / "catalog_art.c"),
+                str(RENEW_DB_C), str(RENEW_DB_DIR / "art_worker.c"), str(RENEW_DB_DIR / "catalog_art.c"),
                 str(Path(__file__).with_name("catalog_art_host.c")), "-o", str(app),
             ], check=True)
             subprocess.run([str(app)], cwd=tmp, check=True)
             self.assertEqual((art_dir / "th_1.565").read_bytes(), th1)
-            self.assertEqual((art_dir / "live_th_2.565").read_bytes()[-len(th0):], th0)
+            slide = (art_dir / "live_np_2.565").read_bytes()
+            self.assertEqual(slide[-len(th0)-len(np0):], th0 + np0)
 
 
 if __name__ == "__main__":

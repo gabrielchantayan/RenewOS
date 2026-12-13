@@ -35,6 +35,11 @@ int ui_font_draw_right(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
 int ui_font_draw_center(ui_fb_t *fb, ui_font_id_t id, int cx, int y, int max_w,
                         uint16_t color, const char *utf8);
 
+/* One untruncated line of a scrollable paragraph. NULL framebuffer measures
+ * without painting. Returns the next UTF-8 line, NULL at end. */
+const char *ui_font_flow_line(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w,
+                              uint16_t color, const char *text);
+
 /* Wrap at most three lines. Only the final line may have an ellipsis. */
 int ui_font_wrap_lines(ui_font_id_t id, int max_w, const char *utf8);
 int ui_font_draw_wrapped(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w, int line_gap,

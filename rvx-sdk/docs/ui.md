@@ -190,7 +190,11 @@ The core paints a canvas's background over the whole screen before each draw. Th
 - A bitmap background has its top left at the screen's. A full-screen bitmap is 320 x 240.
 - The bitmap stays decoded while the screen is open and while it closes.
 
-Input is wheel and key events. A `struct rv_input` has `kind` (`RV_INPUT_WHEEL`, `_PRESS`, `_RELEASE`, `_HOLD`, `_LONG_PRESS`), `button` (`RV_BUTTON_CENTER`, `_MENU`, `_PREVIOUS`, `_NEXT`, `_PLAY`) and `delta` (signed wheel steps; for `RV_INPUT_HOLD`, 1 when the switch locked). A long press of Menu goes to the system. `RV_INPUT_LONG_PRESS` arrives after a key is held for about a second, with no release after it. `RV_INPUT_HOLD` arrives when the hold switch moves. The input callback returns 1 for a consumed event. A release goes where its press went, whatever the callback returns.
+Input is wheel and key events. A `struct rv_input` has `kind` (`RV_INPUT_WHEEL`, `_PRESS`, `_RELEASE`, `_HOLD`, `_LONG_PRESS`), `button` (`RV_BUTTON_CENTER`, `_MENU`, `_PREVIOUS`, `_NEXT`, `_PLAY`) and `delta` (signed wheel steps; for `RV_INPUT_HOLD`, 1 when the switch locked). `RV_INPUT_LONG_PRESS` arrives after a key is held for about a second, with no release after it. `RV_INPUT_HOLD` arrives when the hold switch moves. The input callback returns 1 for a consumed event. A release goes where its press went, whatever the callback returns.
+
+Holding Menu normally returns to the system. A canvas with `.menu_hold = 1` (API 2.18) receives the long press first. Return 1 to handle it or 0 to keep the system action. To give a tap and a hold different actions, consume the press and perform the tap action only on release.
+
+Set `.wheel_motion = 1` on a canvas to receive `RV_INPUT_MOTION` before the usual wheel steps. Its `delta` is signed motion in wheel positions (96 per turn), before list acceleration. Return 1 to consume it, or 0 to use the standard step handling. Canvases without this option receive only the standard events.
 
 `rv_ui_invalidate(self, &rect)` redraws part of the canvas, NULL all of it.
 

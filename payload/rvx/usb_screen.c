@@ -4,10 +4,7 @@
 #include "patch.h"
 #include "../../rvx-sdk/rv_sites.h"
 
-/* The native controller still switches between Connected and Synchronizing.
- * Both layouts show the same canvas in the ConnectedIcon slot. Disconnected
- * and Loading already hide that slot; their views and layout events stay stock. */
-enum { USB_VIEW = 0x72767875, CAPTION_W = 240, CAPTION_H = 26 };
+enum { USB_VIEW = 0x72767875, CAPTION_W = 304, CAPTION_H = 26 };
 
 struct bitmap_header {
     uint16_t format, flags, stride, depth;
@@ -19,12 +16,42 @@ _Static_assert(sizeof(struct bitmap_header) == BMap_payload, "BMap header");
 
 #include "usb_symbols.h"
 
-static struct {
-    struct bitmap_header header;
-    uint8_t pixels[CAPTION_W * CAPTION_H];
-} caption;
-static const char *caption_text;
+struct label {
+    uint32_t resource;
+    const char *english;
+    const struct bitmap_header *fallback;
+};
+
+/* 2.0.5 App_HandleDiskGranted switches to Disconnected ("Ejecting" / "You
+ * may now disconnect"). Music loading then switches to Loading ("OK to
+ * Disconnect") until App_ExitDiskMode. Neither permission to unplug nor
+ * layout changes are inferred from USB traffic or cable presence. */
+static const struct {
+    uint32_t layout, instances, views;
+    const struct bitmap_header *icon;
+    struct label title;
+} screens[] = {
+    {RES_DiskMode_ScreenLayout_Connected, RES_DiskMode_ScreenLayout_Connected_Instances,
+     RES_DiskMode_View_Connected, &usb_cable.header,
+     {RES_DiskMode_Connected_String, "Connected", &usb_title.header}},
+    {RES_DiskMode_ScreenLayout_Synchronizing, RES_DiskMode_ScreenLayout_Synchronizing_Instances,
+     RES_DiskMode_View_Synchronizing, &usb_sync.header,
+     {RES_DiskMode_Synchronizing_String, "Synchronizing", &usb_sync_title.header}},
+    {RES_DiskMode_ScreenLayout_Disconnected, RES_DiskMode_ScreenLayout_Disconnected_Instances,
+     RES_DiskMode_View_Disconnected, &usb_eject.header,
+     {RES_DiskMode_EjectingPleaseWait_String, "Ejecting", &usb_eject_title.header}},
+    {RES_DiskMode_ScreenLayout_Loading, RES_DiskMode_ScreenLayout_Loading_Instances,
+     RES_DiskMode_View_Loading, &usb_safe.header,
+     {RES_DiskMode_Loading_String, "OK to Disconnect", &usb_safe_title.header}},
+};
+
+enum { SCREEN_COUNT = sizeof screens / sizeof screens[0] };
+static uint32_t first_canvas;
 static uintptr_t view_table[3 + View_vtable_bytes / 4];
+static struct caption {
+    const char *text;
+    struct bitmap_header *mask;
+} titles[SCREEN_COUNT];
 
 static void warm_font(uint32_t font[2], const char *text)
 {
@@ -43,14 +70,11 @@ static void warm_font(uint32_t font[2], const char *text)
         face, GlyphStrikeKind_Append, &built);
 }
 
-/* Take a mask of the label while the player still owns the disk. Apple's font
- * close and volume release can then happen without affecting any redraw. */
-static void prepare_caption(const char *text)
+/* Take masks only for translations, while the player still owns the disk.
+ * The English masks and symbols are already resident. */
+static struct bitmap_header *render_caption(struct bitmap_header *scratch,
+                                             const char *text)
 {
-    struct bitmap_header *scratch = osos_import_alloc(
-        BMap_payload + CAPTION_W * CAPTION_H * sizeof(uint32_t));
-    if (!scratch)
-        return;
     *scratch = (struct bitmap_header){.format = BMapFormat_BGRA8888,
                                      .stride = CAPTION_W * 4,
                                      .depth = 32,
@@ -62,12 +86,16 @@ static void prepare_caption(const char *text)
     uint32_t bitmap[Bitmap_bytes / 4], gc[GraphicsContext_bytes / 4], font[2];
     NATIVE_CALL(Bitmap_Construct)(bitmap);
     NATIVE_CALL(GraphicsContext_InitFromBitmapResource)(gc, bitmap, scratch);
-    osos_font_construct(font, "Helvetica", 0x4b, 1); /* disk mode's large font */
+    osos_font_construct(font, "Helvetica", 0x4b, 1);
     warm_font(font, text);
     osos_graphics_set_font(gc, font);
     int width = osos_graphics_text_width(gc, text) + 4;
-    if (width > CAPTION_W)
-        width = CAPTION_W;
+    if (width > CAPTION_W) {
+        osos_font_construct(font, "Helvetica", 0x30, 0);
+        warm_font(font, text);
+        osos_graphics_set_font(gc, font);
+        width = osos_graphics_text_width(gc, text) + 4;
+    }
     static const uint8_t black[] = {0, 0, 0, 255};
     osos_graphics_set_color(gc, black);
     osos_graphics_set_mode(gc, GraphicsDrawMode_Text);
@@ -78,33 +106,65 @@ static void prepare_caption(const char *text)
     NATIVE_CALL(GraphicsContext_Destroy)(gc);
     NATIVE_CALL(Bitmap_Destroy)(bitmap);
 
+    /* Never truncate an instruction about whether to disconnect. */
+    if (width <= 4 || width > CAPTION_W)
+        return NULL;
     int stride = (width + 3) & ~3;
-    caption.header = (struct bitmap_header){.format = BMapFormat_Mask8,
-                                            .stride = stride,
-                                            .depth = 8,
-                                            .bounds = {0, 0, CAPTION_H, width},
-                                            .bytes = stride * CAPTION_H};
+    struct bitmap_header *mask = osos_import_alloc(BMap_payload + stride * CAPTION_H);
+    if (!mask)
+        return NULL;
+    *mask = (struct bitmap_header){.format = BMapFormat_Mask8,
+                                   .stride = stride,
+                                   .depth = 8,
+                                   .bounds = {0, 0, CAPTION_H, width},
+                                   .bytes = stride * CAPTION_H};
+    uint8_t *out = (uint8_t *)(mask + 1);
     for (int y = 0; y < CAPTION_H; y++)
         for (int x = 0; x < width; x++)
-            caption.pixels[y * stride + x] = 255 - (pixels[y * CAPTION_W + x] & 255);
-    osos_import_free(scratch);
-    caption_text = text;
+            out[y * stride + x] = 255 - (pixels[y * CAPTION_W + x] & 255);
+    return mask;
+}
+
+static const char *translation(const struct label *label)
+{
+    if (label->resource == RES_DiskMode_Connected_String) {
+        const char *custom = rvx_text(NULL, CORE_TEXT(usb_mode, connected));
+        if (*custom && !cfw_string_equal(custom, "USB Connected"))
+            return custom;
+    }
+    const char *text = (const char *)osos_ui_string(label->resource);
+    return text && *text && !cfw_string_equal(text, label->english) ? text : NULL;
 }
 
 static uint32_t show(uint32_t app, const void *next)
 {
     /* A repeated request can return to Connected after the disk was handed
-     * off. Keep using the mask already built for that session. */
+     * off. Keep using the masks already built for that session. */
     if (!RV_FIELD((void *)app, App_in_disk_mode, uint8_t) &&
         RV_FIELD((void *)ADDR_StorageArbiter, StorageArbiter_owner, void *) ==
             (void *)ADDR_DiskClient) {
-        const char *text = rvx_text(NULL, CORE_TEXT(usb_mode, connected));
-        if (!*text || cfw_string_equal(text, "USB Connected"))
-            caption_text = NULL;
-        else if (text != caption_text)
-            prepare_caption(text);
+        struct bitmap_header *scratch = NULL;
+        for (unsigned i = 0; i < SCREEN_COUNT; i++) {
+            struct caption *c = &titles[i];
+            const char *text = translation(&screens[i].title);
+            if (text == c->text)
+                continue;
+            if (c->mask)
+                osos_import_free(c->mask);
+            if (text && !scratch)
+                scratch = osos_import_alloc(BMap_payload + CAPTION_W * CAPTION_H * 4);
+            c->mask = text && scratch ? render_caption(scratch, text) : NULL;
+            c->text = c->mask ? text : NULL;
+        }
+        if (scratch)
+            osos_import_free(scratch);
     }
     return rvx_next(next, app, 0, 0, 0, 0, 0);
+}
+
+static void centered(int width, int y, const struct bitmap_header *mask, uint32_t color)
+{
+    rv_gfx_bmap_rows((width - mask->bounds[3]) / 2, y, mask, mask->bounds[2], color);
 }
 
 static PATCH_ARM void draw(void *view, void *arg, const int32_t *clip)
@@ -119,17 +179,12 @@ static PATCH_ARM void draw(void *view, void *arg, const int32_t *clip)
     rvx_begin_draw(gc, bounds);
 
     int width = bounds[3] - bounds[1], height = bounds[2] - bounds[0];
-    /* All masks are resident: drawing is safe while the computer owns FAT. */
+    unsigned i = RV_FIELD(view, View_id, uint32_t) - first_canvas;
     int center = height / 2;
     rv_gfx_fill(&(struct rv_rect){0, 0, width, height}, 0xff000000);
-    rv_gfx_bmap_rows((width - usb_cable.header.bounds[3]) / 2, center - 63,
-                     &usb_cable, usb_cable.header.bounds[2], 0xffffffff);
-    const struct bitmap_header *title = caption_text ? &caption.header : &usb_title.header;
-    rv_gfx_bmap_rows((width - title->bounds[3]) / 2, center + 4,
-                     title, title->bounds[2], 0xffffffff);
-    if (!caption_text)
-        rv_gfx_bmap_rows((width - usb_hint.header.bounds[3]) / 2, center + 38,
-                         &usb_hint, usb_hint.header.bounds[2], 0xff999999);
+    centered(width, center - 48, screens[i].icon, 0xffffffff);
+    centered(width, center + 19, titles[i].mask ? titles[i].mask : screens[i].title.fallback,
+             0xffffffff);
     rvx_end_draw();
 }
 
@@ -144,50 +199,21 @@ static PATCH_ARM void *create(void *owner, void *parent, void *target, const voi
     return view;
 }
 
-static void write_views(struct core_writer *w, const void *views,
-                        const struct core_block *canvas)
+static void visible(struct core_writer *w, uint32_t id, uint8_t show)
 {
-    struct core_block view;
-    const uint32_t fields[] = {ViewDescriptor_top_offset, 0,
-                               ViewDescriptor_id, RES_DiskMode_ConnectedIcon_Image,
-                               ViewDescriptor_type, USB_VIEW};
-    core_write_word(w, core_blocks_count(views));
-    for (uint32_t i = 0; core_block_at(views, i, &view); i++) {
-        if (core_word_at(view.data, ViewDescriptor_id) == RES_DiskMode_ConnectedIcon_Image) {
-            uint32_t b = core_write_block_begin(w, USB_VIEW);
-            core_write_copy(w, canvas->data, ViewOptions_bytes, fields, 3);
-            core_write_block_end(w, b);
-        } else {
-            uint32_t b = core_write_block_begin(w, view.kind);
-            core_write_bytes(w, view.data, view.bytes);
-            core_write_block_end(w, b);
-        }
-    }
+    uint32_t view = core_write_block_begin(w, id);
+    core_write_word(w, 1);
+    uint32_t option = core_write_block_begin(w, ViewOption_Visible);
+    core_write_bytes(w, &show, sizeof show);
+    core_write_block_end(w, option);
+    core_write_block_end(w, view);
 }
 
-static void connected_layouts(void)
+/* RVX progress screens clone Loading. Keep its original status bar/list,
+ * bindings and views available to them, with all USB canvases hidden. */
+uint32_t rvx_usb_progress_base(void)
 {
-    static const uint32_t ids[] = {RES_DiskMode_SyncIcon_Image,
-                                   RES_DiskMode_ConnectedIcon_Image,
-                                   RES_DiskMode_SyncArrows_Image,
-                                   RES_DiskMode_DisconnectIcon_Image,
-                                   RES_DiskMode_Text1,
-                                   RES_DiskMode_Text2,
-                                   RES_DiskMode_Progress_View};
-    uint32_t layout[1 + 6 * (sizeof ids / sizeof ids[0])];
-    struct core_writer w = {(uint8_t *)layout, 0};
-    core_write_word(&w, sizeof ids / sizeof ids[0]);
-    for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; i++) {
-        uint32_t view = core_write_block_begin(&w, ids[i]);
-        core_write_word(&w, 1);
-        uint32_t option = core_write_block_begin(&w, ViewOption_Visible);
-        const uint8_t visible = ids[i] == RES_DiskMode_ConnectedIcon_Image;
-        core_write_bytes(&w, &visible, sizeof visible);
-        core_write_block_end(&w, option);
-        core_write_block_end(&w, view);
-    }
-    native_set(Resource_VLyt, RES_DiskMode_View_Connected, layout, w.at);
-    native_set(Resource_VLyt, RES_DiskMode_View_Synchronizing, layout, w.at);
+    return first_canvas;
 }
 
 static const struct rvx_hook show_hook = {RV_SITE_App_ShowDiskModeScreen_entry,
@@ -195,32 +221,73 @@ static const struct rvx_hook show_hook = {RV_SITE_App_ShowDiskModeScreen_entry,
 
 void rvx_usb_screen_bind(void)
 {
-    uint32_t bytes;
+    uint32_t bytes, view_bytes, loading_bytes, layout_bytes;
     const void *views =
-        osos_resource_get(rvx_bank, Resource_View, RES_DiskMode_View, &bytes);
+        osos_resource_get(rvx_bank, Resource_View, RES_DiskMode_View, &view_bytes);
     const void *full =
         osos_resource_get(rvx_bank, Resource_View, RES_FullScreenImage_Template, &bytes);
+    const void *loading = osos_resource_get(rvx_bank, Resource_VLyt,
+                                            RES_DiskMode_View_Loading, &loading_bytes);
+    const void *layout = osos_resource_get(
+        rvx_bank, Resource_SLyt, RES_DiskMode_ScreenLayout_Loading, &layout_bytes);
     struct core_block canvas;
-    if (!views || !full || !core_block_at(full, 0, &canvas) ||
-        canvas.bytes < ViewOptions_bytes)
+    if (!views || !full || !loading || !layout || !core_block_at(full, 0, &canvas) ||
+        canvas.bytes < ViewOptions_bytes ||
+        view_bytes + SCREEN_COUNT * (8 + ViewOptions_bytes) > CORE_CLONE_SCRATCH_BYTES ||
+        loading_bytes + SCREEN_COUNT * 24 > CORE_CLONE_SCRATCH_BYTES)
         return;
-    struct core_writer w = {NULL, 0};
-    write_views(&w, views, &canvas);
-    w.out = osos_import_alloc(w.at < CORE_CLONE_SCRATCH_BYTES ? CORE_CLONE_SCRATCH_BYTES : w.at);
+    struct core_writer w = {osos_import_alloc(CORE_CLONE_SCRATCH_BYTES), 0};
     if (!w.out)
         return;
-    if (rvx_bind_core(&show_hook) == OK) {
-        rvx_copy_view_methods(view_table, sizeof view_table / sizeof *view_table);
-        view_table[3 + View_draw_method / 4] = (uintptr_t)draw;
-        osos_register_view_factory(USB_VIEW, create);
-        w.at = 0;
-        write_views(&w, views, &canvas);
-        native_set(Resource_View, RES_DiskMode_View, w.out, w.at);
-        connected_layouts();
-        core_strip_status_bar(RES_DiskMode_ScreenLayout_Connected,
-                              RES_DiskMode_ScreenLayout_Connected_Instances, w.out);
-        core_strip_status_bar(RES_DiskMode_ScreenLayout_Synchronizing,
-                              RES_DiskMode_ScreenLayout_Synchronizing_Instances, w.out);
+    uint32_t base = core_resource_take(SCREEN_COUNT);
+    if (!base || rvx_bind_core(&show_hook) != OK) {
+        osos_import_free(w.out);
+        return;
+    }
+    first_canvas = base;
+    rvx_copy_view_methods(view_table, sizeof view_table / sizeof *view_table);
+    view_table[3 + View_draw_method / 4] = (uintptr_t)draw;
+    osos_register_view_factory(USB_VIEW, create);
+
+    native_set(Resource_SLyt, base, layout, layout_bytes);
+    core_write_bytes(&w, loading, loading_bytes);
+    core_write_word_at(&w, 0, core_blocks_count(loading) + SCREEN_COUNT);
+    for (unsigned i = 0; i < SCREEN_COUNT; i++)
+        visible(&w, base + i, 0);
+    native_set(Resource_VLyt, base, w.out, w.at);
+
+    /* Leave Apple's SwitchTo... events in place. Each layout shows only its
+     * own canvas, including when another connection interrupts the reload. */
+    w.at = 0;
+    core_write_word(&w, core_blocks_count(views) + SCREEN_COUNT);
+    struct core_block view;
+    for (unsigned v = 0; core_block_at(views, v, &view); v++)
+        visible(&w, core_word_at(view.data, ViewDescriptor_id), 0);
+    uint32_t canvases = w.at;
+    for (unsigned i = 0; i < SCREEN_COUNT; i++) {
+        w.at = canvases;
+        for (unsigned v = 0; v < SCREEN_COUNT; v++)
+            visible(&w, base + v, v == i);
+        native_set(Resource_VLyt, screens[i].views, w.out, w.at);
+    }
+
+    w.at = 0;
+    core_write_bytes(&w, views, view_bytes);
+    core_write_word_at(&w, 0, core_blocks_count(views) + SCREEN_COUNT);
+    for (unsigned i = 0; i < SCREEN_COUNT; i++) {
+        const uint32_t fields[] = {ViewDescriptor_top_offset, 0,
+                                   ViewDescriptor_id, base + i,
+                                   ViewDescriptor_type, USB_VIEW};
+        uint32_t b = core_write_block_begin(&w, USB_VIEW);
+        core_write_copy(&w, canvas.data, ViewOptions_bytes, fields, 3);
+        core_write_block_end(&w, b);
+    }
+    native_set(Resource_View, RES_DiskMode_View, w.out, w.at);
+    for (unsigned i = 0; i < SCREEN_COUNT; i++) {
+        uint32_t list = screens[i].layout == RES_DiskMode_ScreenLayout_Loading
+                            ? base
+                            : screens[i].instances;
+        core_strip_status_bar(screens[i].layout, list, w.out);
     }
     osos_import_free(w.out);
 }

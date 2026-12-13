@@ -409,6 +409,8 @@ void rvx_pop(Pkg *p)
  * is applied when the list shows again. */
 void rvx_select(Pkg *p, const char *id, u32 row)
 {
+    if (rvx_panel_select(p, id, row))
+        return;
     for (struct frame *f = rvx_top; f; f = f->parent)
         if (f->ctx.self == p && id && f->screen->kind == RV_SCREEN_KIND_DYNAMIC_LIST &&
             cfw_string_equal(f->screen->id, id)) {
@@ -639,8 +641,16 @@ static int rvx_input(struct frame *f, u32 kind, void *e)
     if (kind == InputEvent_Wheel) {
         u32 speed = ((u32(*)(void *))ADDR_WheelEvent_GetSpeed)(e);
         osos_wheel_decode(e);
-        int steps = osos_wheel_accumulator_step(
-            wheel, RV_FIELD(e, InputEvent_wheel_delta, int32_t), speed);
+        int motion = RV_FIELD(e, InputEvent_wheel_delta, int32_t);
+        int steps = osos_wheel_accumulator_step(wheel, motion, speed);
+        /* Keep the stock accumulator primed for controls such as volume.
+         * A canvas can consume decoded motion instead of accelerated steps. */
+        if (motion && s->kind == RV_SCREEN_KIND_CANVAS && s->wheel_motion && s->canvas.input) {
+            void *controller = f->ctx.controller;
+            struct input raw = {RV_INPUT_MOTION, 0, (int16_t)motion};
+            if (s->canvas.input(&f->ctx, &raw) || lookup(controller) != f)
+                return 1;
+        }
         if (!steps)
             return 1;
         /* One detent moves one step, as a stock list does, unless the wheel
@@ -656,8 +666,9 @@ static int rvx_input(struct frame *f, u32 kind, void *e)
     } else if (kind == InputEvent_ButtonDown || kind == InputEvent_ButtonUp ||
                kind == InputEvent_ButtonPressAndHold) {
         int key = key_of(osos_button_ui_key(e));
-        /* A held Menu is the system's way to the main menu. */
-        if (key < 0 || (kind == InputEvent_ButtonPressAndHold && key == RV_BUTTON_MENU))
+        /* Preserve the system escape on ordinary canvases and native lists. */
+        if (key < 0 || (kind == InputEvent_ButtonPressAndHold && key == RV_BUTTON_MENU &&
+                        !(s->kind == RV_SCREEN_KIND_CANVAS && s->menu_hold)))
             return 0;
         if (s->kind == RV_SCREEN_KIND_SLIDER) {
             if ((key != RV_BUTTON_PREVIOUS && key != RV_BUTTON_NEXT) ||

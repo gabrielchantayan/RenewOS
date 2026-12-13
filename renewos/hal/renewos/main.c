@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 
 /*
- * RenewOS RepriseOS HAL Extension (id = "renewos", api = "2.16")
+ * RenewOS RepriseOS HAL Extension (id = "renewos")
  *
  * Launches the owned 320x240 RGB565 UI shell after the main layout is published with
  * zero hooks into Apple's View/MenuList/RowBank/Scroller classes. Large runtime
@@ -28,15 +28,15 @@
 #include "ui_shell.h"
 #include "browse.h"
 #include "catalog.h"
+#include "display.h"
 #include "player.h"
+#include "../../../payload/usb_mode.h"
 
 _Static_assert(RV_CANVAS_BMAP_PITCH(UI_FB_W) == UI_FB_W,
                "BMap pixel pitch must match UI_FB_W for direct 1:1 rendering");
 
 #define PROGRESS_BYTES (UI_FB_W * (UI_FB_H - UI_PROGRESS_TOP) * sizeof(uint16_t))
 #define RENEW_TICK_IDLE_MS        200u
-#define RENEW_ART_SETTLE_US       90000u
-#define RENEW_TICK_ANIM_MS        33u
 #define RENEW_BATTERY_STEPS       22
 #define RENEW_WHEEL_CLAMP         8
 
@@ -48,7 +48,7 @@ static uint16_t          *g_fb_pixels;
 static struct art_worker *g_art_worker;
 
 static uint8_t           *g_db_blob;
-static uint32_t           g_db_blob_size;
+static uint64_t           g_shared_bytes;
 static struct rdb         g_db;
 static uint8_t            g_db_mounted;
 
@@ -65,24 +65,25 @@ static uint32_t           g_timer_period_ms;
 static struct renew_boot_ring g_boot_ring;
 static uint32_t               g_boot_seq;
 static uint32_t           g_status_at, g_overlay_at, g_notice_at;
-static uint8_t            g_open, g_frame_ready, g_center_down;
-static uint32_t           g_moved_at;
-static uint16_t          *g_queue;
-static unsigned           g_queue_capacity;
+static uint8_t            g_open, g_frame_ready, g_button_down;
+static uint32_t           g_player_at;
+static struct display_motion g_motion;
+static struct catalog_art_cache g_art_cache;
+static uint32_t           g_last_input;
+static uint16_t           g_warm_album, g_warm_remaining;
+static uint8_t            g_external_power;
 static uint8_t            g_idle_suspended;
 static struct rv_timer   *g_launch;
 
-enum { KEY_CLASSIC = 1, KEY_MODES };
+enum {
+    KEY_CLASSIC = 1, KEY_MODES, KEY_APPEARANCE, KEY_WHEEL, KEY_PLAY_MODE,
+    KEY_SHORTCUTS, KEY_WARM_CURSOR
+};
 
 static void free_library_state(void)
 {
     player_close();
     browse_close();
-    if (g_queue) {
-        rv_free(g_self, g_queue);
-        g_queue = NULL;
-        g_queue_capacity = 0;
-    }
     if (g_tracks) {
         rv_free(g_self, g_tracks);
         g_tracks = NULL;
@@ -103,7 +104,7 @@ static void free_library_state(void)
         rv_free(g_self, g_db_blob);
         g_db_blob = NULL;
     }
-    g_db_blob_size = 0u;
+    g_shared_bytes = 0;
     g_db_mounted = 0u;
     memset(&g_db, 0, sizeof(g_db));
     memset(&g_lib, 0, sizeof(g_lib));
@@ -111,13 +112,16 @@ static void free_library_state(void)
 
 static void release_resources(void)
 {
+    if (g_shell.panel_fn)
+        ui_panel_event(&g_shell, RV_PANEL_DISPOSE, 0);
     if (g_idle_suspended && NowPlayingModel_Instance &&
         RV_FIELD(NowPlayingModel_Instance, NowPlayingModel_idle_timer, void *))
         NowPlayingModel_RestartIdleTimer(NowPlayingModel_Instance);
     g_idle_suspended = 0;
     g_open = 0u;
-    g_center_down = 0;
-    g_moved_at = 0;
+    g_button_down = 0;
+    g_motion = (struct display_motion){0};
+    renew_catalog_art_reset(&g_art_cache);
     g_frame_ready = 0u;
     g_timer_period_ms = 0u;
 
@@ -143,7 +147,7 @@ static void release_resources(void)
 /* UI indices are in album order, not native record or on-disk track order. */
 static void load_library_db(void)
 {
-    if (!renew_catalog_load(g_self, &g_db, &g_db_blob, &g_db_blob_size))
+    if (!renew_catalog_load(g_self, &g_db, &g_db_blob, &g_shared_bytes))
         return;
     uint32_t ar_cnt = g_db.artist_count > 0xFFFFu ? 0xFFFFu : g_db.artist_count;
     uint32_t aa_cnt = g_db.album_artist_count > 0xFFFFu ? 0xFFFFu : g_db.album_artist_count;
@@ -232,110 +236,13 @@ static void load_library_db(void)
     player_open(&g_db);
 }
 
-static enum art_decode_result decode_album_art(void *ctx,
-                                               uint32_t album_id,
-                                               enum art_slot_kind kind,
-                                               uint16_t *out_pixels,
-                                               uint16_t width,
-                                               uint16_t height)
+static enum display_change sync_live_status(uint32_t now, ui_overlay_t overlay)
 {
-    if (ui_shell_screen(&g_shell) == UI_SCREEN_COVER_FLOW) {
-        int offset = (int)album_id - ui_shell_selected(&g_shell);
-        *(int *)ctx = offset >= -5 && offset <= 5;
-    }
-    return renew_catalog_art(g_self, &g_db, album_id, kind, out_pixels, width, height);
-}
-
-static void sync_single_album_art(uint32_t album_id, int prefer_np, int enqueue)
-{
-    if (!g_art_worker || !g_albums || album_id >= g_lib.album_count)
-        return;
-
-    const uint16_t *px = NULL;
-    uint16_t w = 0u, h = 0u;
-
-    px = art_worker_lookup_np(g_art_worker, album_id);
-    if (px) {
-        w = ART_NP_W;
-        h = ART_NP_H;
-    } else {
-        px = art_worker_lookup_thumb(g_art_worker, album_id);
-        if (px) {
-            w = ART_THUMB_W;
-            h = ART_THUMB_H;
-        }
-        if (enqueue) {
-            if (prefer_np)
-                art_worker_request_np(g_art_worker, album_id, NULL);
-            else if (!px)
-                art_worker_request_thumb(g_art_worker, album_id, NULL);
-        }
-    }
-    g_albums[album_id].art_pixels = px;
-    g_albums[album_id].art_w = w;
-    g_albums[album_id].art_h = h;
-}
-
-/* Ensure visible album pointers match current LRU cache slots (never stale). */
-static void sync_visible_art(int enqueue)
-{
-    if (!g_art_worker || !g_albums || g_lib.album_count == 0u || g_shell.depth <= 0)
-        return;
-
-    const ui_nav_frame_t *top = &g_shell.stack[g_shell.depth - 1];
-    switch (top->screen) {
-    case UI_SCREEN_NOW_PLAYING:
-        if (g_shell.playback.track_index >= 0 &&
-            g_shell.playback.track_index < (int32_t)g_lib.track_count) {
-            uint32_t alb_id = g_tracks[g_shell.playback.track_index].album_index;
-            sync_single_album_art(alb_id, 1, enqueue);
-        }
-        break;
-
-    case UI_SCREEN_ALBUMS: {
-        for (int row = top->scroll; row < top->scroll + 4; ++row) {
-            int album = ui_visible_album(&g_shell, row);
-            if (album < 0)
-                continue;
-            sync_single_album_art((uint32_t)album, 0, enqueue);
-        }
-        break;
-    }
-
-    case UI_SCREEN_COVER_FLOW: {
-        int sel = enqueue ? top->selected : (g_shell.cf_anim_q8 + 128) / 256;
-        if (sel < 0)
-            sel = 0;
-        if (sel >= (int)g_lib.album_count)
-            sel = (int)g_lib.album_count - 1;
-        sync_single_album_art((uint32_t)sel, 1, enqueue);
-        for (int d = 1; d <= 5; d++) {
-            if (sel >= d)
-                sync_single_album_art((uint32_t)(sel - d), 0, enqueue);
-            if (sel + d < (int)g_lib.album_count)
-                sync_single_album_art((uint32_t)(sel + d), 0, enqueue);
-        }
-        /* Fetch visible covers first. Fill the remaining LRU with neighboring
-         * thumbnails while stationary, without painting off-screen loads. */
-        if (enqueue) {
-            for (int d = 6; d < (int)ART_THUMB_SLOTS / 2; ++d) {
-                if (sel >= d && g_db.albums[sel - d].art_kind == RDB_ART_CACHE)
-                    art_worker_request_thumb(g_art_worker, sel - d, NULL);
-                if (sel + d < g_lib.album_count && g_db.albums[sel + d].art_kind == RDB_ART_CACHE)
-                    art_worker_request_thumb(g_art_worker, sel + d, NULL);
-            }
-        }
-        break;
-    }
-
-    default:
-        break;
-    }
-}
-
-static void sync_live_status(uint32_t now)
-{
-    player_sync(&g_shell.playback, &g_shell.status);
+    ui_playback_t next = g_shell.playback;
+    ui_status_t status = g_shell.status;
+    player_sync(&next, &status);
+    g_player_at = now;
+    next.overlay = now - g_overlay_at >= 2500000u ? UI_OVERLAY_NONE : overlay;
     if (now - g_status_at >= 1000000u) {
         g_status_at = now;
         /* OSOS restarts this timer on input. Its expiry pushes the native
@@ -347,9 +254,10 @@ static void sync_live_status(uint32_t now)
             Timer_Stop(idle);
             g_idle_suspended = 1;
         }
+        g_external_power = GameSystem_IsExternalPowerConnected() != 0;
         int gauge = GameSystem_GetBatteryLevel();
         if (gauge >= 0 && gauge <= RENEW_BATTERY_STEPS)
-            g_shell.status.battery_pct = (uint8_t)((gauge * 100) / RENEW_BATTERY_STEPS);
+            status.battery_pct = (uint8_t)((gauge * 100) / RENEW_BATTERY_STEPS);
 
         uint8_t dt[16] __attribute__((aligned(4)));
         memset(dt, 0xFF, sizeof(dt));
@@ -357,11 +265,11 @@ static void sync_live_status(uint32_t now)
         uint8_t hr24 = dt[DateTime_hour];
         uint8_t min = dt[DateTime_minute];
         if (hr24 < 24u && min < 60u) {
-            uint8_t hr12 = (uint8_t)(hr24 % 12u);
-            g_shell.status.hour_12 = (hr12 == 0u) ? 12u : hr12;
-            g_shell.status.minute = min;
+            status.hour = hr24;
+            status.minute = min;
         }
     }
+    return display_player(&g_shell, next, status);
 }
 
 static void flush_boot_ring(void)
@@ -432,57 +340,147 @@ static void redraw_body(void)
     invalidate_band(UI_LIST_TOP, UI_FB_H - UI_LIST_TOP);
 }
 
-/* No pointers into the OSOS list survive the mutex. Keep a compact copy
- * only for display and identify duplicates by position, not by track. */
 static int update_queue(int focus, int force)
 {
-    unsigned current;
-    int count = player_queue_read(NULL, 0, &current);
-    if (count < 0) return -1;
-    if (!force && (unsigned)count == g_shell.queue.count && current == g_shell.current)
-        return 0;
-    if ((unsigned)count > g_queue_capacity) {
-        uint16_t *rows = rv_alloc(g_self, count * sizeof(*rows));
-        if (!rows) return -1;
-        if (g_queue) rv_free(g_self, g_queue);
-        g_queue = rows;
-        g_queue_capacity = count;
+    const uint16_t *rows;
+    unsigned count, current;
+    int changed = player_queue_read(&rows, &count, &current);
+    if (changed < 0) {
+        ui_shell_set_queue(&g_shell, NULL, 0, UINT32_MAX, 0);
+        return -1;
     }
-    if (count) {
-        count = player_queue_read(g_queue, g_queue_capacity, &current);
-        if (count < 0 || (unsigned)count > g_queue_capacity) {
-            ui_shell_set_queue(&g_shell, NULL, 0, UINT32_MAX, 0);
-            return -1;
-        }
-    }
-    ui_shell_set_queue(&g_shell, g_queue, count, current, focus);
-    return 1;
+    if (force || changed)
+        ui_shell_set_queue(&g_shell, rows, count, current, focus);
+    return changed;
 }
 
-static void refresh_player(uint32_t now)
+static int art_pending(void)
 {
-    ui_playback_t before = g_shell.playback;
-    ui_status_t status = g_shell.status;
-    sync_live_status(now);
-    int changed = before.track_index != g_shell.playback.track_index;
-    if (changed || (g_shell.playback.overlay && now - g_overlay_at >= 2500000u))
-        g_shell.playback.overlay = UI_OVERLAY_NONE;
+    return g_art_worker && (g_art_worker->queue_count || renew_catalog_art_pending(&g_art_cache));
+}
+
+static void update_art(void)
+{
+    g_motion.active = g_motion.pending = false;
+    if (g_art_worker) {
+        art_worker_bump_generation(g_art_worker);
+        display_art(&g_shell, g_art_worker, g_albums, true);
+    }
+    if (art_pending())
+        set_timer_period(RENEW_TICK_ANIM_MS);
+}
+
+static void paint_motion(enum display_change change)
+{
+    /* An outstanding body/full invalidation renders the latest state. */
+    if (!g_frame_ready || change == DISPLAY_NONE)
+        return;
+    ui_fb_t fb = {g_fb_pixels, UI_FB_W, UI_FB_H};
+    if (change == DISPLAY_PROGRESS) {
+        redraw_progress();
+    } else if (change == DISPLAY_DECK) {
+        display_art(&g_shell, g_art_worker, g_albums, false);
+        ui_shell_redraw_deck(&g_shell, &fb);
+        invalidate_band(UI_STATUS_H, UI_CF_TITLE_Y - UI_STATUS_H);
+    } else if (change == DISPLAY_SELECTION) {
+        int y, h;
+        if (ui_shell_screen(&g_shell) == UI_SCREEN_ALBUMS)
+            display_art(&g_shell, g_art_worker, g_albums, false);
+        if (display_selection(&g_motion, &g_shell, &fb, &y, &h))
+            invalidate_band(y, h);
+        else
+            redraw_body();
+    } else {
+        redraw_body();
+    }
+}
+
+/* OSOS 2.0.5 MenuView (0827dd80) calls this ARM thunk once per accepted
+ * move. OSOS owns the power gate, click sound and speaker/headphone routing. */
+static RV_ARM void wheel_click(void)
+{
+    ((void (*)(uint32_t))(uintptr_t)0x081b0d48u)(1u);
+    __asm__ volatile("" ::: "memory");
+}
+
+static void wheel_changed(uint32_t now)
+{
+    if (display_moved(&g_motion, now)) {
+        set_timer_period(RENEW_TICK_ANIM_MS);
+        if (!g_timer) {
+            /* No future frame can drain a burst. Show the final target now. */
+            g_motion.active = g_motion.pending = false;
+            ui_shell_tick(&g_shell, UINT32_MAX);
+            redraw();
+            return;
+        }
+        paint_motion(display_advance(&g_motion, &g_shell, now));
+    }
+}
+
+static void refresh_player(uint32_t now, ui_overlay_t overlay, int wheel)
+{
+    enum display_change change = sync_live_status(now, overlay);
+    if (change == DISPLAY_TRACK)
+        update_art();
     int expired = g_shell.notice && now - g_notice_at >= 2500000u;
     if (expired)
         g_shell.notice = NULL;
-    int np = ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING;
-    if (changed && np) {
-        if (g_art_worker)
-            art_worker_bump_np_gen(g_art_worker);
-        sync_visible_art(1);
+    int queue_change = 0;
+    if (!g_button_down && ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE) {
+        int had_rows = g_shell.queue.count != 0;
+        int result = update_queue(0, 0);
+        queue_change = result > 0 || (result < 0 && had_rows);
     }
-    int queue_change = ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE && update_queue(0, 0) > 0;
-    if (expired || queue_change || memcmp(&status, &g_shell.status, sizeof status) || (changed && np))
+    if (expired || queue_change || change == DISPLAY_TRACK || change == DISPLAY_FRAME) {
         redraw();
-    else if (np && (before.elapsed_sec != g_shell.playback.elapsed_sec ||
-                    before.overlay != g_shell.playback.overlay ||
-                    before.volume_pct != g_shell.playback.volume_pct))
-        redraw_progress();
+    } else if (change == DISPLAY_PROGRESS) {
+        if (wheel)
+            wheel_changed(now);
+        else if (!g_motion.pending)
+            redraw_progress();
+    }
+}
+
+static void step_art(uint32_t quiet_us)
+{
+    /* Saves outlive navigation. Drain them before speculative reads, never
+     * ahead of a visible miss. Rebind borrowed slots before every repaint. */
+    if (!art_worker_visible_count(g_art_worker)) {
+        if (quiet_us < 300000u)
+            return;
+        if (renew_catalog_art_pending(&g_art_cache)) {
+            renew_catalog_art_flush(g_self, g_art_worker, &g_art_cache);
+            return;
+        }
+    }
+    if (!renew_catalog_art_step(g_self, &g_db, g_art_worker, &g_art_cache))
+        return;
+    switch (ui_shell_screen(&g_shell)) {
+    case UI_SCREEN_COVER_FLOW:
+        paint_motion(DISPLAY_DECK);
+        break;
+    case UI_SCREEN_ALBUMS:
+        redraw_body();
+        break;
+    default:
+        redraw();
+        break;
+    }
+}
+
+/* The cursor is only a starting hint. Always wrap for a complete pass, so
+ * changes in album ordering or an interrupted write cannot skip a cover. */
+static void warm_next_album(void)
+{
+    if (renew_catalog_art_warm(g_self, &g_db, g_art_worker, &g_art_cache,
+                               g_warm_album) == ART_DECODE_MORE)
+        return;
+    if (++g_warm_album == g_lib.album_count)
+        g_warm_album = 0;
+    --g_warm_remaining;
+    if (!(g_warm_remaining % 32u))
+        rv_setting_set_int(g_self, KEY_WARM_CURSOR, g_warm_remaining ? g_warm_album : 0);
 }
 
 static void on_tick(void *arg)
@@ -491,37 +489,30 @@ static void on_tick(void *arg)
     if (!g_open)
         return;
     uint32_t now = Clock_GetMicroseconds();
-    int animating = ui_shell_tick(&g_shell);
-    /* Decoding and file I/O run on the event task. Do not let a thumbnail
-     * stall the next wheel event or an animation frame. */
-    int moving = g_moved_at && now - g_moved_at < RENEW_ART_SETTLE_US;
-    if (!moving) g_moved_at = 0;
-    int pending = g_art_worker && g_art_worker->queue_count;
-    int art = 0;
-    if (!animating && !moving && pending) {
-        uint32_t before = g_art_worker->stats.decoded_ok;
-        int visible = 1;
-        art_worker_step(g_art_worker, decode_album_art, &visible);
-        art = visible && before != g_art_worker->stats.decoded_ok;
+    if ((!g_motion.active && !art_pending()) || now - g_player_at >= RENEW_TICK_IDLE_MS * 1000u)
+        refresh_player(now, g_shell.playback.overlay, 0);
+
+    /* One paint or one cooperative art turn. Even the final animation frame
+     * gets to reach the canvas before probing the newly settled selection. */
+    if (g_motion.active) {
+        paint_motion(display_advance(&g_motion, &g_shell, now));
+        ui_screen_t screen = ui_shell_screen(&g_shell);
+        if (!g_motion.active && (screen == UI_SCREEN_COVER_FLOW || screen == UI_SCREEN_ALBUMS))
+            update_art();
+    } else if (g_frame_ready && g_art_worker && !g_button_down && cfw_disk_idle()) {
+        uint32_t quiet_us = now - g_last_input;
+        if (art_pending())
+            step_art(quiet_us);
+        else if (g_warm_remaining && !g_art_cache.write_disabled && g_external_power &&
+                 !g_shell.status.is_playing && quiet_us >= 5000000u)
+            warm_next_album();
     }
-    /* A pending draw already includes the latest animation time. */
-    if ((animating || art) && g_frame_ready) {
-        if (!g_shell.notice && ui_shell_screen(&g_shell) == UI_SCREEN_COVER_FLOW) {
-            sync_visible_art(0);
-            ui_fb_t fb = {g_fb_pixels, UI_FB_W, UI_FB_H};
-            ui_shell_redraw_deck(&g_shell, &fb);
-            invalidate_band(UI_STATUS_H, UI_CF_TITLE_Y - UI_STATUS_H);
-        } else if (ui_shell_screen(&g_shell) == UI_SCREEN_ALBUMS) {
-            redraw_body();
-        } else {
-            redraw();
-        }
-    } else if (!animating && !pending && !moving) {
-        set_timer_period(RENEW_TICK_IDLE_MS);
-    }
-    if ((!animating && !moving && !pending) || now - g_status_at >= 1000000u)
-        refresh_player(now);
+    set_timer_period(g_motion.active || art_pending() ? RENEW_TICK_ANIM_MS : RENEW_TICK_IDLE_MS);
 }
+
+static const uint32_t clickers[] = {
+    Clicker_Off, Clicker_Speaker, Clicker_Headphones, Clicker_Both
+};
 
 static const uint32_t backlights[] = {
     0x6032, 0x6033, 0x6034, 0x6035, 0x603a, 0x6036, 0x6037, 0x6038
@@ -570,9 +561,26 @@ static void sync_scrobbling(int change)
         notice(log ? "Could not change playback log" : "Playback Log unavailable");
 }
 
+static void clock_format(void)
+{
+    void *prefs = PreferencesService_Get();
+    g_shell.status.clock_24 = preference(prefs, 0x60a8) == Preference_TimeFormat24;
+    g_shell.status.hide_time = preference(prefs, 0x60ac) == 0x602f;
+}
+
 static void load_settings(void)
 {
     ui_settings_t *s = &g_shell.settings;
+    /* Reads truncate to capacity. Request one extra byte to reject longer records. */
+    uint8_t appearance[sizeof(s->appearance) + 1];
+    unsigned bytes = rv_setting_read(g_self, KEY_APPEARANCE, appearance, sizeof appearance);
+    ui_shell_load_appearance(&g_shell, appearance, bytes);
+    uint8_t shortcuts[sizeof(s->shortcuts) + 1];
+    bytes = rv_setting_read(g_self, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
+    ui_shell_load_shortcuts(&g_shell, shortcuts, bytes);
+    s->continuous = rv_setting_get_int(g_self, KEY_PLAY_MODE) == 1;
+    s->extension_label = rv_ui_settings_label;
+    clock_format();
     uint8_t modes[2];
     if (rv_setting_read(g_self, KEY_MODES, modes, sizeof modes) == sizeof modes &&
         modes[0] <= 2 && modes[1] <= 2) {
@@ -581,7 +589,9 @@ static void load_settings(void)
     }
     void *prefs = PreferencesService_Get();
     if (prefs) {
-        s->clicker = preference(prefs, Preference_Clicker) != Clicker_Off;
+        uint32_t clicker = preference(prefs, Preference_Clicker);
+        for (unsigned i = 0; i < RV_COUNT(clickers); i++)
+            if (clicker == clickers[i]) s->clicker = i;
         uint32_t eq = eq_index(prefs);
         s->eq_preset = eq < EQ_PresetCount ? eq : 0;
         uint32_t light = preference(prefs, PREF_BACKLIGHT);
@@ -602,22 +612,28 @@ static void apply_setting(unsigned row)
 {
     const ui_settings_t *s = &g_shell.settings;
     switch (row) {
-    case 0:
-    case 1:
+    case UI_SETTING_SHUFFLE:
+    case UI_SETTING_REPEAT:
         player_modes(s->shuffle, s->repeat);
         save_modes();
         break;
-    case 2:
+    case UI_SETTING_EQ:
         SettingsModel_SelectEQMenuIndex(SettingsModel_GetInstance(), s->eq_preset);
         break;
-    case 3:
+    case UI_SETTING_BACKLIGHT:
         set_preference(PreferencesService_Get(), PREF_BACKLIGHT, backlights[s->backlight_idx]);
         break;
-    case 4:
-        set_preference(PreferencesService_Get(), Preference_Clicker,
-                       s->clicker ? Clicker_Both : Clicker_Off);
+    case UI_SETTING_CLICKER:
+        set_preference(PreferencesService_Get(), Preference_Clicker, clickers[s->clicker]);
+        SettingsModel_NotifyClicker(SettingsModel_GetInstance());
         break;
-    case 6:
+    case UI_SETTING_PLAY_MODE:
+        if (rv_setting_set_int(g_self, KEY_PLAY_MODE, s->continuous) != RV_OK)
+            notice("Could not save play mode");
+        else
+            rv_setting_flush();
+        break;
+    case UI_SETTING_SCROBBLING:
         sync_scrobbling(1);
         break;
     }
@@ -656,10 +672,19 @@ static void on_open(const struct rv_context *ctx)
     ui_shell_init(&g_shell, &g_lib);
     g_shell.progress_bg = rv_alloc(g_self, PROGRESS_BYTES);
     load_settings();
+    unsigned cursor = rv_setting_get_int(g_self, KEY_WARM_CURSOR);
+    g_warm_remaining = g_lib.album_count;
+    g_warm_album = cursor < g_warm_remaining ? cursor : 0;
+    /* Reads truncate at capacity: reject both short and oversized records. */
+    struct { ui_wheel_prefs_t prefs; uint8_t extra; } saved;
+    if (rv_setting_read(g_self, KEY_WHEEL, &saved, sizeof saved) == sizeof saved.prefs &&
+        ui_wheel_valid(&saved.prefs))
+        g_shell.settings.wheel = saved.prefs;
     uint32_t now = Clock_GetMicroseconds();
     g_shell.random_state = now;
+    g_last_input = now;
     g_status_at = now - 1000000u;
-    sync_live_status(now);
+    sync_live_status(now, UI_OVERLAY_NONE);
     /* Manually re-entering from Classic selects RenewOS for subsequent boots. */
     if (rv_setting_get_int(g_self, KEY_CLASSIC)) {
         rv_setting_set_int(g_self, KEY_CLASSIC, 0);
@@ -688,11 +713,12 @@ static void on_unload(void)
 {
     rv_timer_cancel(g_self, &g_launch);
     release_resources();
+    player_unload();
 }
 
 static void render_frame(void)
 {
-    sync_visible_art(0);
+    display_art(&g_shell, g_art_worker, g_albums, false);
 
     ui_fb_t fb = {
         .pixels = g_fb_pixels,
@@ -700,6 +726,7 @@ static void render_frame(void)
         .h = UI_FB_H,
     };
     ui_shell_render(&g_shell, &fb);
+    display_painted(&g_motion, &g_shell);
 }
 
 static void on_draw(const struct rv_context *ctx, int width, int height)
@@ -728,16 +755,82 @@ static void on_draw(const struct rv_context *ctx, int width, int height)
     rv_gfx_bmap(0, height >= UI_FB_H ? 0 : height - UI_FB_H, g_bmap);
 }
 
-static void update_art(void)
+static void screen_changed(void)
 {
-    if (g_art_worker) {
-        art_worker_bump_thumb_gen(g_art_worker);
-        art_worker_bump_np_gen(g_art_worker);
-        sync_visible_art(1);
+    if (ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING)
+        sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE);
+    update_art();
+    redraw();
+}
+
+int panel_basics(struct rv_panel *, int, int);
+int panel_clock(struct rv_panel *, int, int);
+int panel_device(struct rv_panel *, int, int);
+
+uint64_t panel_shared_bytes(void)
+{
+    return g_shared_bytes;
+}
+
+unsigned panel_media_count(unsigned index)
+{
+    switch (index) {
+    case 0: return g_lib.track_count;
+    case 1: return g_lib.artist_count;
+    case 2: return g_lib.album_count;
+    case 3: return g_lib.genre_count;
+    default: return 0;
     }
-    if (ui_shell_screen(&g_shell) == UI_SCREEN_COVER_FLOW ||
-        (g_art_worker && g_art_worker->queue_count))
-        set_timer_period(RENEW_TICK_ANIM_MS);
+}
+
+static int extension_panel(struct rv_panel *p, int event, int arg)
+{
+    return rv_ui_settings_panel(g_self, p, event, arg);
+}
+
+static void enter_panel(rv_panel_fn provider, unsigned arg)
+{
+    if (ui_panel_open(&g_shell, provider, arg) == RV_PANEL_UNAVAILABLE)
+        notice("Setting unavailable");
+    screen_changed();
+}
+
+static void panel_key(int event)
+{
+    rv_panel_fn provider = g_shell.panel_fn;
+    int result = ui_panel_event(&g_shell, event, g_shell.panel.selected);
+    if (provider == panel_clock) {
+        clock_format();
+        uint32_t now = Clock_GetMicroseconds();
+        g_status_at = now - 1000000u;
+        sync_live_status(now, UI_OVERLAY_NONE);
+    }
+    if (result == RV_PANEL_CLOSE) {
+        rv_setting_flush();
+        if (provider == extension_panel) sync_scrobbling(0);
+    } else if (result == RV_PANEL_UNAVAILABLE) {
+        notice("Setting unavailable");
+    }
+    screen_changed();
+}
+
+static int start_selection(const uint16_t *order, unsigned first, unsigned count, unsigned selected)
+{
+    ui_index_t albums = ui_album_scope(&g_shell);
+    if (albums.count < 2)
+        return player_start(order, first, count, selected);
+    unsigned track = first + selected; /* album tracks are consecutive */
+    if (!albums.order)
+        return player_start(NULL, 0, g_lib.track_count, track);
+    unsigned at = UINT32_MAX;
+    count = ui_album_tracks(&g_lib, albums, NULL, track, &at);
+    if (at >= count || count > UINT16_MAX) return 0;
+    uint16_t *ids = rv_alloc(g_self, count * sizeof(*ids));
+    if (!ids) return 0;
+    ui_album_tracks(&g_lib, albums, ids, 0, NULL);
+    int ok = player_start(ids, 0, count, at);
+    rv_free(g_self, ids);
+    return ok;
 }
 
 static int insert_selection(unsigned action, int once)
@@ -749,18 +842,11 @@ static int insert_selection(unsigned action, int once)
     if (!g_shell.target_albums)
         return player_insert(t.order, t.first, t.count, where[action], once);
 
-    unsigned count = 0;
-    for (unsigned i = 0; i < t.count; i++)
-        count += g_albums[t.order[t.first + i]].track_count;
+    unsigned count = ui_album_tracks(&g_lib, t, NULL, 0, NULL);
     if (!count || count > UINT16_MAX) return 0;
     uint16_t *ids = rv_alloc(g_self, count * sizeof(*ids));
     if (!ids) return 0;
-    unsigned used = 0;
-    for (unsigned i = 0; i < t.count; i++) {
-        const ui_album_t *a = &g_albums[t.order[t.first + i]];
-        for (unsigned j = 0; j < a->track_count; j++)
-            ids[used++] = a->first_track + j;
-    }
+    ui_album_tracks(&g_lib, t, ids, 0, NULL);
     int ok = player_insert(ids, 0, count, where[action], once);
     rv_free(g_self, ids);
     return ok;
@@ -779,7 +865,23 @@ static void select_row(void)
     ui_screen_t screen = ui_shell_screen(&g_shell);
     unsigned row = ui_shell_selected(&g_shell);
     int context = g_shell.stack[g_shell.depth - 1].context_idx;
-    if (screen == UI_SCREEN_SETTINGS && row == 5) {
+    if (screen == UI_SCREEN_EXTENSIONS) {
+        enter_panel(extension_panel, row);
+        return;
+    }
+    if (screen == UI_SCREEN_SETTINGS) {
+        if (row >= UI_SETTING_MAIN_MENU && row <= UI_SETTING_DEVICE) {
+            enter_panel(row == UI_SETTING_DATE_TIME ? panel_clock :
+                        row == UI_SETTING_DEVICE ? panel_device : panel_basics, row);
+            return;
+        }
+        if (row == UI_SETTING_EXTENSIONS) {
+            int n = 0;
+            while (rv_ui_settings_label(n)) ++n;
+            g_shell.settings.extension_count = n;
+        }
+    }
+    if (screen == UI_SCREEN_SETTINGS && row == UI_SETTING_UI_MODE) {
         rv_setting_set_int(g_self, KEY_CLASSIC, 1);
         rv_setting_flush();
         rv_ui_pop(g_self);
@@ -790,7 +892,7 @@ static void select_row(void)
         if (ok) {
             ui_shell_handle_key(&g_shell, UI_KEY_MENU);
             ui_shell_handle_key(&g_shell, UI_KEY_MENU);
-            sync_live_status(Clock_GetMicroseconds());
+            sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE);
             update_art();
         }
         notice(ok ? (context ? "Queued" : "Added to playlist") : "Cannot add selection");
@@ -821,10 +923,9 @@ static void select_row(void)
     }
     if (screen == UI_SCREEN_NOW_PLAYING) {
         if (g_shell.playback.track_index >= 0) {
-            g_shell.playback.overlay = g_shell.playback.overlay == UI_OVERLAY_SEEK
-                                           ? UI_OVERLAY_NONE : UI_OVERLAY_SEEK;
             g_overlay_at = Clock_GetMicroseconds();
-            redraw_progress();
+            refresh_player(g_overlay_at, g_shell.playback.overlay == UI_OVERLAY_SEEK
+                                             ? UI_OVERLAY_NONE : UI_OVERLAY_SEEK, 0);
         }
         return;
     }
@@ -837,7 +938,7 @@ static void select_row(void)
             player_modes(1, g_shell.settings.repeat);
             selected = Clock_GetMicroseconds() % count;
         }
-        if (!player_start(order, first, count, selected)) {
+        if (!start_selection(order, first, count, selected)) {
             if (screen == UI_SCREEN_HOME)
                 player_modes(g_shell.settings.shuffle, g_shell.settings.repeat);
             notice("Could not play this selection");
@@ -849,16 +950,56 @@ static void select_row(void)
         view_queue(1);
     if (start && screen == UI_SCREEN_HOME)
         save_modes();
-    if (screen == UI_SCREEN_SETTINGS)
+    if (screen == UI_SCREEN_APPEARANCE) {
+        const ui_appearance_t *a = &g_shell.settings.appearance;
+        if (rv_setting_write(g_self, KEY_APPEARANCE, RV_SETTING_TYPE_BLOB, a, sizeof *a) != RV_OK)
+            notice("Could not save appearance");
+    } else if (screen == UI_SCREEN_CLICK_WHEEL) {
+        const ui_wheel_prefs_t *w = &g_shell.settings.wheel;
+        if (rv_setting_write(g_self, KEY_WHEEL, RV_SETTING_TYPE_BLOB, w, sizeof *w) != RV_OK)
+            notice("Could not save click wheel");
+    } else if (screen == UI_SCREEN_BUTTON_SHORTCUTS) {
+        const ui_shortcuts_t *keys = &g_shell.settings.shortcuts;
+        if (rv_setting_write(g_self, KEY_SHORTCUTS, RV_SETTING_TYPE_BLOB, keys, sizeof *keys) != RV_OK)
+            notice("Could not save shortcuts");
+    } else if (screen == UI_SCREEN_CHOICE)
+        apply_setting(context);
+    else if (screen == UI_SCREEN_SETTINGS && ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
         apply_setting(row);
     else if (ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
         sync_scrobbling(0);
-    if (ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING) {
-        g_shell.playback.overlay = UI_OVERLAY_NONE;
-        sync_live_status(Clock_GetMicroseconds());
+    screen_changed();
+}
+
+static void leave_settings(ui_screen_t screen)
+{
+    if (screen == UI_SCREEN_APPEARANCE || screen == UI_SCREEN_CLICK_WHEEL ||
+        screen == UI_SCREEN_BUTTON_SHORTCUTS || screen == UI_SCREEN_PANEL)
+        rv_setting_flush();
+    if (screen == UI_SCREEN_EXTENSIONS || screen == UI_SCREEN_PANEL)
+        sync_scrobbling(0);
+}
+
+static void hold_button(ui_screen_t screen, unsigned button)
+{
+    static const ui_button_t buttons[] = {
+        [RV_BUTTON_MENU] = UI_BUTTON_MENU, [RV_BUTTON_PLAY] = UI_BUTTON_PLAY,
+        [RV_BUTTON_CENTER] = UI_BUTTON_CENTER, [RV_BUTTON_PREVIOUS] = UI_BUTTON_PREVIOUS,
+        [RV_BUTTON_NEXT] = UI_BUTTON_NEXT
+    };
+    ui_shortcut_t action = g_shell.settings.shortcuts.action[buttons[button]];
+    if (action == UI_SHORTCUT_CONTEXT && screen == UI_SCREEN_PANEL) {
+        panel_key(RV_PANEL_HOLD);
+        return;
     }
-    update_art();
-    redraw();
+    if (!ui_shell_shortcut(&g_shell, action))
+        return;
+    leave_settings(screen);
+    if (ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE)
+        view_queue(1);
+    else if (ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
+        sync_scrobbling(0);
+    screen_changed();
 }
 
 static int on_input(const struct rv_context *ctx, const struct rv_input *input)
@@ -867,99 +1008,101 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
         return 0;
     (void)ctx;
     ui_screen_t screen = ui_shell_screen(&g_shell);
-    if (input->button == RV_BUTTON_CENTER && (input->kind == RV_INPUT_PRESS ||
-        input->kind == RV_INPUT_RELEASE || input->kind == RV_INPUT_LONG_PRESS)) {
-        if (input->kind == RV_INPUT_PRESS) {
-            g_center_down = 1;
-        } else if (g_center_down) {
-            /* Long press consumes the gesture; OSOS sends no corresponding
-             * release. A short press commits only on release. */
-            g_center_down = 0;
-            g_shell.notice = NULL;
-            if (input->kind == RV_INPUT_RELEASE) {
-                select_row();
-            } else if (ui_shell_context(&g_shell)) {
-                if (ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE)
-                    view_queue(1);
-                update_art();
-                redraw();
-            }
-        }
-        return 1;
-    }
-    if (input->kind == RV_INPUT_WHEEL) {
+    g_last_input = Clock_GetMicroseconds();
+    if (input->kind == RV_INPUT_MOTION && screen == UI_SCREEN_NOW_PLAYING)
+        return 0; /* Keep the native accumulator for volume and seeking. */
+    if (input->kind != RV_INPUT_WHEEL && input->kind != RV_INPUT_MOTION)
+        g_shell.gesture = (ui_wheel_state_t){0};
+    if (input->kind == RV_INPUT_WHEEL || input->kind == RV_INPUT_MOTION) {
         int steps = input->delta;
         if (!steps)
             return 1;
         if (steps < -RENEW_WHEEL_CLAMP) steps = -RENEW_WHEEL_CLAMP;
         if (steps > RENEW_WHEEL_CLAMP) steps = RENEW_WHEEL_CLAMP;
         if (screen == UI_SCREEN_NOW_PLAYING) {
-            if (g_shell.playback.overlay == UI_OVERLAY_SEEK) {
-                if (!player_seek(steps * 5)) {
-                    notice("Seek unavailable");
-                    return 1;
-                }
-            } else {
+            int seek = g_shell.playback.overlay == UI_OVERLAY_SEEK;
+            int ok = !seek || player_seek(steps * 5);
+            if (!seek)
                 player_volume(steps);
-                g_shell.playback.overlay = UI_OVERLAY_VOLUME;
-            }
             g_overlay_at = Clock_GetMicroseconds();
-            sync_live_status(g_overlay_at);
-            redraw_progress();
+            refresh_player(g_overlay_at, seek ? UI_OVERLAY_SEEK : UI_OVERLAY_VOLUME, 1);
+            if (!ok)
+                notice("Seek unavailable");
             return 1;
         }
-        int old = ui_shell_selected(&g_shell);
-        int scroll = ui_shell_scroll(&g_shell);
-        if (!ui_shell_adjust(&g_shell, steps)) return 1;
-        g_center_down = 0;
-        if (screen == UI_SCREEN_COVER_FLOW) {
-            g_moved_at = Clock_GetMicroseconds();
-            ui_shell_tick(&g_shell);
-            update_art();
-        } else if (screen == UI_SCREEN_ALBUMS && scroll != ui_shell_scroll(&g_shell)) {
-            g_moved_at = Clock_GetMicroseconds();
-            update_art();
-        }
-        if (g_frame_ready) {
-            ui_fb_t fb = {g_fb_pixels, UI_FB_W, UI_FB_H};
-            int y, h;
-            if (ui_shell_redraw_selection(&g_shell, &fb, old, scroll, &y, &h))
-                invalidate_band(y, h);
-            else
-                redraw_body();
-        }
+        uint32_t now = g_last_input;
+        int moved = input->kind == RV_INPUT_MOTION
+                    ? ui_shell_wheel(&g_shell, input->delta, now)
+                    : ui_shell_adjust(&g_shell, steps);
+        if (!moved) return 1;
+        g_button_down = 0;
+        /* Field editors handle their own feedback (e.g. native brightness). */
+        if (screen != UI_SCREEN_PANEL || !(g_shell.panel.flags & RV_PANEL_ADJUST))
+            wheel_click();
+        wheel_changed(now);
         return 1;
     } else if (input->kind == RV_INPUT_HOLD) {
         g_shell.status.is_hold = input->delta != 0;
-        g_center_down = 0;
+        g_button_down = 0;
     } else if (input->kind == RV_INPUT_PRESS) {
+        /* OSOS ends a gesture with either release or long press. Deferring
+         * taps prevents a held Play from starting a track or toggling it. */
+        g_button_down = input->button + 1;
+        return 1;
+    } else if (input->kind == RV_INPUT_RELEASE || input->kind == RV_INPUT_LONG_PRESS) {
+        if (g_button_down != input->button + 1)
+            return 1;
+        g_button_down = 0;
+        g_shell.notice = NULL;
+        if (input->kind == RV_INPUT_LONG_PRESS) {
+            hold_button(screen, input->button);
+            return 1;
+        }
         switch (input->button) {
+        case RV_BUTTON_CENTER:
+            if (screen == UI_SCREEN_PANEL)
+                panel_key(RV_PANEL_SELECT);
+            else
+                select_row();
+            return 1;
         case RV_BUTTON_MENU:
-            g_center_down = 0;
-            g_shell.notice = NULL;
             if (screen == UI_SCREEN_HOME)
                 return 1;
+            if (screen == UI_SCREEN_PANEL) {
+                panel_key(RV_PANEL_BACK);
+                return 1;
+            }
+            leave_settings(screen);
             ui_shell_handle_key(&g_shell, UI_KEY_MENU);
             if (ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE)
                 view_queue(0);
-            update_art();
-            break;
+            screen_changed();
+            return 1;
         case RV_BUTTON_PLAY:
+            if (screen == UI_SCREEN_PANEL) {
+                panel_key(RV_PANEL_PLAY);
+                return 1;
+            }
+            if (screen == UI_SCREEN_ALBUMS || screen == UI_SCREEN_COVER_FLOW) {
+                ui_shell_handle_key(&g_shell, UI_KEY_PLAY);
+                if (ui_shell_screen(&g_shell) == UI_SCREEN_ALBUM_TRACKS)
+                    select_row();
+                return 1;
+            }
             player_toggle();
-            sync_live_status(Clock_GetMicroseconds());
-            break;
+            refresh_player(Clock_GetMicroseconds(), g_shell.playback.overlay, 0);
+            return 1;
         case RV_BUTTON_NEXT:
         case RV_BUTTON_PREVIOUS: {
             int dir = input->button == RV_BUTTON_NEXT ? 1 : -1;
-            if (screen == UI_SCREEN_COVER_FLOW)
-                ui_shell_handle_key(&g_shell, dir > 0 ? UI_KEY_DOWN : UI_KEY_UP);
-            else {
+            if (screen == UI_SCREEN_COVER_FLOW) {
+                if (ui_shell_adjust(&g_shell, dir))
+                    wheel_changed(Clock_GetMicroseconds());
+            } else {
                 player_step(dir);
-                sync_live_status(Clock_GetMicroseconds());
-                g_shell.playback.overlay = UI_OVERLAY_NONE;
+                refresh_player(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 0);
             }
-            update_art();
-            break;
+            return 1;
         }
         default:
             return 0;
@@ -996,14 +1139,18 @@ static uint32_t layout_shown(void *manager, void *layout, const void *next)
 
 static const struct rv_hook hooks[] = {
     RV_HOOK_FILTER(RV_SITE_UI_DisplayPreparedLayout_call, layout_shown),
+    RV_HOOK_FILTER(RV_SITE_MediaPlayer_AdvanceFinish_call, player_track_finished),
+    RV_HOOK_FILTER(RV_SITE_MediaPlayer_ReleaseFinish_call, player_track_finished),
 };
 
 static const struct rv_setting settings[] = {
     RV_SETTING_BOOL(KEY_CLASSIC, RV_TEXT(menu_entry), 0),
+    RV_SETTING_BOOL(KEY_PLAY_MODE, RV_TEXT(continue_albums), 0),
 };
 
 static const struct rv_screen screens[] = {
     RV_SCREEN_CANVAS("shell", 0, on_draw, on_input,
+                     .wheel_motion = 1, .menu_hold = 1,
                      .opened = on_open, .closed = on_close),
 };
 static const struct rv_menu_entry entries[] = {

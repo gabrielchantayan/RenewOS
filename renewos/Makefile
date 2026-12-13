@@ -10,9 +10,9 @@ ARM_CC := $(ARM_PREFIX)gcc
 ARM_SIZE := $(ARM_PREFIX)size
 ARM_NM := $(ARM_PREFIX)nm
 
-HOST_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all
+HOST_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I$(ROOT)/rvx-sdk
 ARM_CFLAGS := -mcpu=arm926ej-s -mthumb -mthumb-interwork -Os -std=c11 -ffreestanding \
-              -fno-builtin -fno-common -Wall -Wextra -Werror
+              -fno-builtin -fno-common -Wall -Wextra -Werror -I$(ROOT)/rvx-sdk
 
 OUT := build
 ARM_OBJS := \
@@ -20,6 +20,7 @@ ARM_OBJS := \
 	$(OUT)/arm/ui_draw.o \
 	$(OUT)/arm/ui_font.o \
 	$(OUT)/arm/ui_shell.o \
+	$(OUT)/arm/ui_wheel.o \
 	$(OUT)/arm/renew_db.o \
 	$(OUT)/arm/art_worker.o \
 	$(OUT)/arm/usb_msc.o \
@@ -63,9 +64,10 @@ FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h
 $(OUT)/host/test_ui_font: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
-$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h
+$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h
+$(OUT)/host/test_integration $(OUT)/host/sim_main: ui/ui_wheel.c
 
-$(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) \
+$(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) hal/renewos/display.h \
 	boot/boot_diag.c \
 	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c \
 	lib/renew_db.c lib/art_worker.c \
@@ -96,6 +98,9 @@ $(OUT)/arm/ui_draw.o: ui/ui_draw.c ui/ui_draw.h ui/ui_figma_spec.h | $(OUT)/arm
 	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
 
 $(OUT)/arm/ui_font.o: ui/ui_font.c ui/ui_font.h $(FONT_INPUTS) ui/ui_draw.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/arm/ui_wheel.o: ui/ui_wheel.c ui/ui_wheel.h | $(OUT)/arm
 	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
 
 $(OUT)/arm/ui_shell.o: ui/ui_shell.c ui/ui_shell.h ui/ui_draw.h ui/ui_font.h ui/ui_figma_spec.h | $(OUT)/arm

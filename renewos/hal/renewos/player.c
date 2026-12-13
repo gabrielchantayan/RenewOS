@@ -3,6 +3,7 @@
 #include "renew_db.h"
 #include "rv_libc.h"
 #include "rv_media.h"
+#include "../../../payload/usb_mode.h"
 
 extern rv_extension_handle g_self;
 
@@ -20,6 +21,17 @@ enum {
     STEP_TRACK = 3,
 };
 
+struct playback_session {
+    uintptr_t owner, list; /* identity tokens only, never dereferenced */
+    uint32_t generation, root;
+};
+
+static int same_session(struct playback_session a, struct playback_session b)
+{
+    return a.owner == b.owner && a.list == b.list &&
+           a.generation == b.generation && a.root == b.root;
+}
+
 static struct {
     const struct rdb *db;
     unsigned count, shuffle, repeat;
@@ -28,23 +40,54 @@ static struct {
     void **records; /* non-owning, indexed like the UI's tracks */
     uint16_t *reverse;
     unsigned mask;
+    struct playback_session snapshot;
+    uint32_t *ids; /* followed by capacity uint16_t UI indices */
+    unsigned capacity, rows, current;
 } state;
 
 /* Native entry IDs, not record identities: duplicates are distinct and the
  * entry pool can immediately recycle an address. No list or entry pointers
  * survive unlocking the player. */
+struct occurrence {
+    uint32_t id;
+    uintptr_t record;
+    unsigned departed; /* row hint + 1, or zero until native stop */
+};
+
 static struct {
-    uint32_t root, last_insert, playing;
+    struct playback_session session;
+    uint32_t last_insert, playing;
     unsigned playing_row;
-    uint32_t *once;
-    unsigned used, mask;
+    struct occurrence *once;
+    unsigned used, mask, pending;
+    struct rv_timer *timer;
 } queue;
+
+static void queue_tick(void *arg);
+
+static void release_once(void)
+{
+    rv_timer_cancel(g_self, &queue.timer);
+    if (queue.once)
+        rv_free(g_self, queue.once);
+    queue.once = NULL;
+    queue.used = queue.mask = queue.pending = queue.playing = 0;
+}
 
 static void forget_queue(void)
 {
-    if (queue.once)
-        rv_free(g_self, queue.once);
-    memset(&queue, 0, sizeof queue);
+    release_once();
+    queue.session = (struct playback_session){0};
+    queue.last_insert = 0;
+}
+
+void player_unload(void)
+{
+    if (queue.once) {
+        void *player = rv_player_lock();
+        forget_queue();
+        rv_player_unlock(player);
+    }
 }
 
 static void *music_browser(void)
@@ -84,7 +127,8 @@ int player_path(const void *record, char out[258])
 
 void player_close(void)
 {
-    forget_queue();
+    if (state.ids)
+        rv_free(g_self, state.ids);
     if (state.reverse)
         rv_free(g_self, state.reverse);
     if (state.records)
@@ -220,6 +264,8 @@ void player_modes(unsigned shuffle, unsigned repeat)
 {
     state.shuffle = shuffle;
     state.repeat = repeat;
+    if (!cfw_disk_idle())
+        return;
     void *player = rv_player_lock();
     struct MediaList *list = playback_list(player);
     if (list && RV_FIELD(player, MediaPlayer_current_track, void *)) {
@@ -256,7 +302,7 @@ static uint32_t entry_id(struct MediaEntry *entry)
 static unsigned once_slot(uint32_t id)
 {
     unsigned slot = hash_word(id) & queue.mask;
-    while (queue.once[slot] && queue.once[slot] != id)
+    while (queue.once[slot].id && queue.once[slot].id != id)
         slot = (slot + 1) & queue.mask;
     return slot;
 }
@@ -269,17 +315,24 @@ static int reserve_once(unsigned extra)
     unsigned capacity = 16;
     while (capacity < needed)
         capacity *= 2;
-    uint32_t *slots = rv_alloc(g_self, capacity * sizeof *slots);
+    struct occurrence *slots = rv_alloc(g_self, capacity * sizeof *slots);
     if (!slots)
         return 0;
-    uint32_t *old = queue.once;
+    if (!queue.timer) {
+        queue.timer = rv_timer_start(g_self, 200, 1, queue_tick, NULL);
+        if (!queue.timer) {
+            rv_free(g_self, slots);
+            return 0;
+        }
+    }
+    struct occurrence *old = queue.once;
     unsigned mask = queue.mask;
     queue.once = slots;
     queue.mask = capacity - 1;
     if (old) {
         for (unsigned i = 0; i <= mask; ++i)
-            if (old[i])
-                slots[once_slot(old[i])] = old[i];
+            if (old[i].id)
+                slots[once_slot(old[i].id)] = old[i];
         rv_free(g_self, old);
     }
     return 1;
@@ -288,7 +341,9 @@ static int reserve_once(unsigned extra)
 static void mark_once(struct MediaEntry *entry)
 {
     uint32_t id = entry_id(entry);
-    queue.once[once_slot(id)] = id;
+    queue.once[once_slot(id)] = (struct occurrence){
+        id, (uintptr_t)RV_FIELD(entry, MediaEntry_song_record, void *), 0
+    };
     ++queue.used;
 }
 
@@ -299,32 +354,77 @@ static void forget_entry(uint32_t id)
     if (!queue.used)
         return;
     unsigned slot = once_slot(id);
-    if (!queue.once[slot])
+    if (!queue.once[slot].id)
         return;
     if (!--queue.used) {
-        rv_free(g_self, queue.once);
-        queue.once = NULL;
-        queue.mask = 0;
+        release_once();
         return;
     }
-    queue.once[slot] = 0;
+    if (queue.once[slot].departed)
+        --queue.pending;
+    queue.once[slot].id = 0;
     /* Close the probe chain left by the deletion. */
-    for (slot = (slot + 1) & queue.mask; queue.once[slot]; slot = (slot + 1) & queue.mask) {
-        uint32_t moved = queue.once[slot];
-        queue.once[slot] = 0;
-        queue.once[once_slot(moved)] = moved;
+    for (slot = (slot + 1) & queue.mask; queue.once[slot].id; slot = (slot + 1) & queue.mask) {
+        struct occurrence moved = queue.once[slot];
+        queue.once[slot].id = 0;
+        queue.once[once_slot(moved.id)] = moved;
     }
 }
 
+static int mapped_library(void)
+{
+    void *owner = player_track_data();
+    return state.records && owner && owner == state.owner &&
+           RV_FIELD(owner, TRACK_DATA_GENERATION, uint32_t) == state.generation &&
+           RV_FIELD(owner, TrackData_record_count, uint32_t) == state.native_count;
+}
+
+/* The session is native, independent of a mounted RDB. A recreated TrackData
+ * may reuse both addresses and entry IDs, but not its generation. */
 static int editable(struct MediaList *list)
 {
-    if (!list || RV_FIELD(list, MediaList_track_data, void *) != state.owner ||
+    void *owner = player_track_data();
+    if (!list || !owner || RV_FIELD(list, MediaList_track_data, void *) != owner ||
         !(RV_FIELD(list, MediaList_flags, uint8_t) & MediaListFlags_Unlisted) ||
         (RV_FIELD(list, MediaList_order_flags, uint8_t) &
          (MediaListOrderFlags_Restricted | UNIQUE_RECORDS)))
         return 0;
     struct MediaEntry *root = RV_FIELD(list, MediaList_root, struct MediaEntry *);
-    return root && !RV_FIELD(root, ROOT_GROUP_COUNT, uint16_t);
+    return root && entry_id(root) && !RV_FIELD(root, ROOT_GROUP_COUNT, uint16_t);
+}
+
+static struct playback_session session_of(struct MediaList *list)
+{
+    void *owner = RV_FIELD(list, MediaList_track_data, void *);
+    return (struct playback_session){
+        (uintptr_t)owner, (uintptr_t)list, RV_FIELD(owner, TRACK_DATA_GENERATION, uint32_t),
+        entry_id(RV_FIELD(list, MediaList_root, struct MediaEntry *))
+    };
+}
+
+static void note_departure(uint32_t id, unsigned hint)
+{
+    struct occurrence *once = &queue.once[once_slot(id)];
+    if (once->id && !once->departed) {
+        once->departed = hint < UINT16_MAX ? hint + 1 : 1;
+        ++queue.pending;
+    }
+}
+
+/* Both SDK sites call MediaTrack_RecordStop(track, position_ms) under
+ * the player lock. Only record the occurrence here: OSOS still holds the
+ * old item. Consecutive transitions cannot overwrite each other's marks. */
+uint32_t player_track_finished(void *track, uint32_t position, const void *next)
+{
+    if (queue.used && track) {
+        const void *item = (uint8_t *)track + MediaTrack_item;
+        struct MediaEntry *entry = RV_FIELD(item, MediaItem_entry, struct MediaEntry *);
+        if (entry && RV_FIELD(item, MediaItem_generation, uint32_t) == queue.session.generation &&
+            (uintptr_t)RV_FIELD(entry, MediaEntry_list, void *) == queue.session.list &&
+            RV_FIELD(item, MediaItem_record, void *) == RV_FIELD(entry, MediaEntry_song_record, void *))
+            note_departure(entry_id(entry), RV_FIELD(track, TRACK_PLAYBACK_INDEX, uint32_t));
+    }
+    return rv_hook_next(next, (uintptr_t)track, position, 0, 0, 0, 0);
 }
 
 /* A NULL insertion cursor appends to the native root. Each entry is owned
@@ -366,7 +466,7 @@ static int fill_queue(void *player, struct MediaList *list, const uint16_t *orde
         return 0;
     RV_FIELD(player, MediaPlayer_current_index, int32_t) = start;
     Audio_SetPlaybackSource(RV_FIELD(player, MediaPlayer_playback_source, void *));
-    queue.root = entry_id(RV_FIELD(list, MediaList_root, struct MediaEntry *));
+    queue.session = session_of(list);
     queue.playing = entry_id(chosen);
     queue.playing_row = start;
     return MediaPlayer_PlayIndex(player, start, 0, 0, 0);
@@ -375,6 +475,8 @@ static int fill_queue(void *player, struct MediaList *list, const uint16_t *orde
 static int start_locked(void *player, const uint16_t *order, unsigned first, unsigned count,
                         unsigned selected, int queue_only)
 {
+    if (!mapped_library())
+        return 0;
     forget_queue();
     if (queue_only && !reserve_once(count))
         return 0;
@@ -392,7 +494,7 @@ static int start_locked(void *player, const uint16_t *order, unsigned first, uns
 
 int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected)
 {
-    if (selected >= count || count > UINT16_MAX || first > UINT32_MAX - count ||
+    if (!cfw_disk_idle() || selected >= count || count > UINT16_MAX || first > UINT32_MAX - count ||
         (!order && first + count > state.count))
         return 0;
     unsigned index = order ? order[first + selected] : first + selected;
@@ -420,6 +522,17 @@ static struct MediaEntry *row(const struct live_queue *q, unsigned index)
     return q->rows[q->reverse ? q->count - 1 - index : index];
 }
 
+static int valid_row(const struct live_queue *q, unsigned index)
+{
+    if (index >= q->count)
+        return 0;
+    struct MediaEntry *entry = row(q, index);
+    return entry && entry_id(entry) &&
+           RV_FIELD(entry, MediaEntry_list, struct MediaList *) == q->list &&
+           RV_FIELD(entry, MediaEntry_parent, struct MediaEntry *) == q->root &&
+           RV_FIELD(entry, MediaEntry_song_record, void *);
+}
+
 static int load_queue(void *player, struct live_queue *q)
 {
     void *track = RV_FIELD(player, MediaPlayer_current_track, void *);
@@ -427,23 +540,22 @@ static int load_queue(void *player, struct live_queue *q)
     q->list = list;
     q->current = UINT32_MAX;
     q->count = 0;
-    if (!list) {
-        if (!track)
-            forget_queue();
-        return !track;
-    }
-    if (!editable(list))
-        return 0;
-    q->root = RV_FIELD(list, MediaList_root, struct MediaEntry *);
-    uint32_t root = entry_id(q->root);
-    if (queue.root != root) {
+    if (!list || !editable(list)) {
         forget_queue();
-        queue.root = root;
+        return !track && !list;
+    }
+    q->root = RV_FIELD(list, MediaList_root, struct MediaEntry *);
+    struct playback_session live = session_of(list);
+    if (!same_session(queue.session, live)) {
+        forget_queue();
+        queue.session = live;
     }
     /* The payload widens the track count at +0x2c. UI rows are 16-bit. */
     q->count = RV_FIELD(q->root, MediaEntry_groups, uint32_t);
-    if (!q->count)
+    if (!q->count) {
+        forget_queue();
         return !track;
+    }
     if (q->count > UINT16_MAX)
         return 0;
     q->shuffled = RV_FIELD(list, MediaList_flags, uint8_t) & MediaListFlags_Shuffled;
@@ -457,9 +569,15 @@ static int load_queue(void *player, struct live_queue *q)
     q->rows = (struct MediaEntry **)((uint8_t *)order + MediaOrder_entries);
     if (track) {
         q->current = RV_FIELD(player, MediaPlayer_current_index, uint32_t);
-        if (q->current >= q->count || row(q, q->current) !=
-            RV_FIELD(track, MediaTrack_item + MediaItem_entry, struct MediaEntry *))
+        const void *item = (uint8_t *)track + MediaTrack_item;
+        if (!valid_row(q, q->current) || !rv_item_valid(item) ||
+            RV_FIELD(item, MediaItem_generation, uint32_t) != live.generation ||
+            row(q, q->current) != RV_FIELD(item, MediaItem_entry, struct MediaEntry *) ||
+            RV_FIELD(row(q, q->current), MediaEntry_song_record, void *) !=
+                RV_FIELD(item, MediaItem_record, void *))
             return 0;
+    } else if (!MediaPlayer_IsStopped(player)) {
+        return 0;
     }
     return 1;
 }
@@ -490,7 +608,7 @@ static int unlink_song(struct MediaEntry *entry)
 
 static int remove_row(void *player, const struct live_queue *q, unsigned index)
 {
-    if (index >= q->count || index == q->current)
+    if (index == q->current || !valid_row(q, index))
         return 0;
     struct MediaEntry *entry = row(q, index);
     begin_edit(player);
@@ -504,33 +622,61 @@ static int remove_row(void *player, const struct live_queue *q, unsigned index)
     return removed;
 }
 
-/* On a transition, remove the old occurrence only after OSOS has saved its
- * position and let go of it. Repeated songs and paused tracks keep their ID.
- * Shuffle (including native reshuffle on wrap) can move the old row. */
+/* The UI task drains native stop marks, even while Classic owns the screen.
+ * Reload the order after each unlink: OSOS invalidates every cached row. */
 static int sync_queue(void *player)
 {
     struct live_queue q;
     if (!queue.used || !load_queue(player, &q))
         return 0;
+    if (!queue.used) /* load_queue observed a different native session */
+        return 0;
     uint32_t id = q.current == UINT32_MAX ? 0 : entry_id(row(&q, q.current));
-    unsigned old = queue.playing_row;
-    int removed = 0;
-    if (id != queue.playing && queue.playing && queue.once[once_slot(queue.playing)]) {
-        if (old >= q.count || entry_id(row(&q, old)) != queue.playing) {
-            for (old = 0; old < q.count && entry_id(row(&q, old)) != queue.playing; ++old)
-                ;
+    if (queue.playing && queue.playing != id)
+        note_departure(queue.playing, queue.playing_row);
+
+    int changed = 0;
+    while (queue.pending) {
+        unsigned slot = 0;
+        while (!queue.once[slot].id || !queue.once[slot].departed)
+            ++slot;
+        struct occurrence old = queue.once[slot];
+        if (old.id == id) {
+            /* Repeat-one or restarting the same occurrence is not leaving it. */
+            queue.once[slot].departed = 0;
+            --queue.pending;
+            continue;
         }
-        if (old < q.count) {
-            removed = remove_row(player, &q, old);
-            if (!removed)
-                return 0;
-        } else {
-            forget_entry(queue.playing);
+        unsigned at = old.departed - 1;
+        if (!valid_row(&q, at) || entry_id(row(&q, at)) != old.id) {
+            for (at = 0; at < q.count; ++at)
+                if (valid_row(&q, at) && entry_id(row(&q, at)) == old.id)
+                    break;
         }
+        if (at == q.count ||
+            (uintptr_t)RV_FIELD(row(&q, at), MediaEntry_song_record, void *) != old.record) {
+            forget_entry(old.id);
+            continue;
+        }
+        if (!remove_row(player, &q, at))
+            break;
+        changed = 1;
+        if (!queue.used || !load_queue(player, &q))
+            return changed;
     }
     queue.playing = id;
-    queue.playing_row = q.current - (removed && old < q.current && id);
-    return removed;
+    queue.playing_row = q.current;
+    return changed;
+}
+
+static void queue_tick(void *arg)
+{
+    (void)arg;
+    if (!cfw_disk_idle())
+        return;
+    void *player = rv_player_lock();
+    sync_queue(player);
+    rv_player_unlock(player);
 }
 
 static unsigned insertion_row(const struct live_queue *q, enum player_insert where)
@@ -570,6 +716,9 @@ static int insert_locked(void *player, struct live_queue *q, const uint16_t *ord
                          unsigned first, unsigned count, unsigned added,
                          enum player_insert where, int queue_only)
 {
+    for (unsigned i = 0; i < q->count; ++i)
+        if (!valid_row(q, i))
+            return 0;
     unsigned at = insertion_row(q, where);
     unsigned kept = where == PLAYER_REPLACE ? at : q->count;
     if (kept + added > UINT16_MAX || (queue_only && !reserve_once(added)))
@@ -634,7 +783,7 @@ static int insert_locked(void *player, struct live_queue *q, const uint16_t *ord
 int player_insert(const uint16_t *order, unsigned first, unsigned count,
                   enum player_insert where, int queue_only)
 {
-    if (!count || count > UINT16_MAX || first > UINT32_MAX - count ||
+    if (!cfw_disk_idle() || !count || count > UINT16_MAX || first > UINT32_MAX - count ||
         (!order && first + count > state.count) || (unsigned)where > PLAYER_REPLACE ||
         !index_records())
         return 0;
@@ -652,7 +801,7 @@ int player_insert(const uint16_t *order, unsigned first, unsigned count,
     void *player = rv_player_lock();
     sync_queue(player);
     struct live_queue q;
-    int ok = load_queue(player, &q);
+    int ok = mapped_library() && load_queue(player, &q);
     if (ok && !q.count) {
         ok = start_locked(player, order, first, count, selected, queue_only);
         if (ok && where != PLAYER_SHUFFLED && load_queue(player, &q) && q.count)
@@ -661,44 +810,101 @@ int player_insert(const uint16_t *order, unsigned first, unsigned count,
         ok = insert_locked(player, &q, order, first, count, added, where, queue_only);
         if (ok && queue_only)
             sync_queue(player);
+        if (!queue.used && queue.once)
+            release_once();
     }
     rv_player_unlock(player);
     return ok;
 }
 
-int player_queue_read(uint16_t *out, unsigned capacity, unsigned *current)
+static uint16_t *snapshot_rows(void)
 {
-    if (current)
-        *current = UINT32_MAX;
-    if ((capacity && !out) || (state.count && !index_records()))
+    return state.ids ? (uint16_t *)(state.ids + state.capacity) : NULL;
+}
+
+static int snapshot_matches(const struct live_queue *q)
+{
+    return q->count == state.rows && q->current == state.current &&
+           same_session(queue.session, state.snapshot);
+}
+
+int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current)
+{
+    if (!cfw_disk_idle() || (state.count && !index_records())) {
+        state.rows = 0;
         return -1;
+    }
     void *player = rv_player_lock();
     sync_queue(player);
     struct live_queue q;
-    int count = -1;
-    if (load_queue(player, &q)) {
-        count = (int)q.count;
-        if (current)
-            *current = q.current;
-        for (unsigned i = 0; i < capacity && i < q.count; ++i) {
-            void *record = RV_FIELD(row(&q, i), MediaEntry_song_record, void *);
-            int index = track_index(record);
-            if (index < 0) {
-                count = -1;
-                break;
-            }
-            out[i] = (uint16_t)index;
+    int changed = -1;
+    if (!load_queue(player, &q) || (q.count && !mapped_library()))
+        goto done;
+    if (q.count > state.capacity) {
+        unsigned capacity = q.count;
+        rv_player_unlock(player);
+        uint32_t *ids = rv_alloc(g_self, capacity * (sizeof *ids + sizeof(uint16_t)));
+        if (!ids) {
+            state.rows = 0;
+            return -1;
         }
+        if (state.ids)
+            rv_free(g_self, state.ids);
+        state.ids = ids;
+        state.capacity = capacity;
+        state.rows = 0;
+        player = rv_player_lock();
+        if (!load_queue(player, &q) || q.count > capacity || !mapped_library())
+            goto done;
     }
+    uint16_t *tracks = snapshot_rows();
+    changed = !snapshot_matches(&q);
+    for (unsigned i = 0; i < q.count; ++i) {
+        if (!valid_row(&q, i)) {
+            changed = -1;
+            goto done;
+        }
+        struct MediaEntry *entry = row(&q, i);
+        void *record = RV_FIELD(entry, MediaEntry_song_record, void *);
+        if (i < state.rows && state.ids[i] == entry_id(entry) && state.records[tracks[i]] == record)
+            continue;
+        int index = track_index(record);
+        if (index < 0) {
+            changed = -1;
+            goto done;
+        }
+        changed = 1;
+        state.ids[i] = entry_id(entry);
+        tracks[i] = (uint16_t)index;
+    }
+    state.snapshot = queue.session;
+    *rows = tracks;
+    *count = state.rows = q.count;
+    *current = state.current = q.current;
+done:
+    if (changed < 0)
+        state.rows = 0;
     rv_player_unlock(player);
-    return count;
+    return changed;
+}
+
+/* Recheck under the mutation lock; even an equal-sized list with identical
+ * track indices may have moved, replaced or recycled this occurrence. */
+static int selected_row(void *player, struct live_queue *q, unsigned index)
+{
+    if (!cfw_disk_idle() || sync_queue(player) || !mapped_library() || !load_queue(player, q) ||
+        !snapshot_matches(q) || !valid_row(q, index))
+        return 0;
+    struct MediaEntry *entry = row(q, index);
+    return entry_id(entry) == state.ids[index] &&
+           RV_FIELD(entry, MediaEntry_song_record, void *) == state.records[snapshot_rows()[index]];
 }
 
 int player_queue_play(unsigned index)
 {
     void *player = rv_player_lock();
     struct live_queue q;
-    int ok = !sync_queue(player) && load_queue(player, &q) && index < q.count &&
+    int ok = selected_row(player, &q, index) &&
              MediaPlayer_PlayIndex(player, index, 0, 0, 0);
     if (ok)
         sync_queue(player);
@@ -710,7 +916,7 @@ int player_queue_remove(unsigned index)
 {
     void *player = rv_player_lock();
     struct live_queue q;
-    int ok = !sync_queue(player) && load_queue(player, &q) && remove_row(player, &q, index);
+    int ok = selected_row(player, &q, index) && remove_row(player, &q, index);
     rv_player_unlock(player);
     return ok;
 }
@@ -720,7 +926,7 @@ RV_ARM void player_step(int delta)
     /* Native track steps handle pause, repeat, skip accounting, and the
      * Classic three-second previous/restart rule. They take the mutex. */
     typedef int (*step)(void *, uint32_t);
-    if (delta) {
+    if (delta && cfw_disk_idle()) {
         void *player = MediaPlayer_GetInstance();
         if (queue.used) {
             player = rv_player_lock();
@@ -738,11 +944,14 @@ RV_ARM void player_step(int delta)
 
 void player_toggle(void)
 {
-    MediaPlayer_TogglePlayback(MediaPlayer_GetInstance());
+    if (cfw_disk_idle())
+        MediaPlayer_TogglePlayback(MediaPlayer_GetInstance());
 }
 
 int player_seek(int seconds_delta)
 {
+    if (!cfw_disk_idle())
+        return 0;
     void *player = rv_player_lock();
     struct MediaTrack *track = RV_FIELD(player, MediaPlayer_current_track, struct MediaTrack *);
     int ready = track && MediaTrack_IsReady(track) && playback_list(player);
@@ -769,6 +978,8 @@ static RV_ARM uint32_t volume_ceiling(void *volume)
 
 void player_volume(int steps)
 {
+    if (!cfw_disk_idle())
+        return;
     void *volume = Volume_Get();
     int limit = (int)volume_ceiling(volume);
     int level = (int)RV_FIELD(volume, Volume_current, uint32_t);
@@ -781,6 +992,8 @@ void player_volume(int steps)
 
 int player_sync(ui_playback_t *playback, ui_status_t *status)
 {
+    if (!cfw_disk_idle())
+        return 0;
     void *player = rv_player_lock();
     int removed = sync_queue(player);
     void *track = RV_FIELD(player, MediaPlayer_current_track, void *);

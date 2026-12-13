@@ -19,6 +19,7 @@ void cfw_settings_boot(void *preferences)
     cfw_recovery_prepare();
     cfw_rvx_boot((const uint8_t *)preferences + 4); /* Preferences_LoadFile's argument */
     cfw_store_flush();
+    cfw_usb_mode_ready();
 }
 
 /* Each store tracks its own dirty state, including RVX-only edits. */

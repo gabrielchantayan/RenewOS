@@ -5,6 +5,33 @@
 
 #define SHARED_PATH_MAX 257u /* volume-0 legacy path, not counting NUL */
 
+/* The resident FAT resolver and the loadable scanner share these only for
+ * the duration of a synchronous walk. No sector numbers go to disk. */
+struct directory_ref {
+    void *volume;
+    struct fat_entry *entry;
+    uint32_t first_sector, sector, slot, root;
+};
+
+struct shared_position {
+    uint32_t start, sector, slot;
+};
+
+struct shared_hint {
+    const char *name;
+    void *volume;
+    uint32_t parent_sector, parent_slot;
+    struct shared_position position;
+};
+
+enum { SHARED_MAX_DIRECTORIES = 16 };
+struct shared_scan {
+    unsigned depth, seeded, stale;
+    struct shared_hint path[SHARED_MAX_DIRECTORIES];
+};
+
+void cfw_reprise_scan(struct shared_scan *scan, int enable);
+
 static inline unsigned shared_ascii_lower(unsigned c)
 {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;

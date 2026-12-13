@@ -27,6 +27,7 @@
 #include "rv_ui.h"
 #include "files.h"
 #include "../../../payload/native/bindings.h"
+#include "../../../payload/usb_mode.h"
 #include "../../generated/osos_veneers.h"
 
 #define PROTOCOL_VERSION 2
@@ -139,8 +140,8 @@ static uint32_t timer[EventTimer_bytes / 4];
 static volatile uint8_t pending_stack, pending_fault, pending_reset, pending_flush,
     pending_time, pending_hold, pending_extension, pending_events, pending_disk_mode;
 static uint8_t fault_kind;
-static uint8_t disk_mode_request;
-static uint8_t disk_mode; /* a computer may mount the iPod: the yield is not refused */
+static volatile uint8_t disk_mode_request;
+static volatile uint8_t disk_mode; /* a computer may mount the iPod: the yield is not refused */
 static volatile uint8_t debugging; /* DEBUG_KEY */
 static volatile uint8_t busy;      /* the USB task is inside handle() */
 static uint8_t stop_generation; /* counts switches to off; a stale stop timer skips */
@@ -1040,13 +1041,28 @@ static void hold_apply(uint32_t request)
     post_hold_change();
 }
 
+/* Disk Mode off only refuses the next handoff. A host which already took
+ * the volume must eject it and OSOS must finish reloading before local I/O. */
+static int debug_idle(void)
+{
+    return debugging && !stopping && !disk_mode && !pending_disk_mode && cfw_disk_idle();
+}
+
+static int files_allowed(void)
+{
+    return debug_idle() && !pending_reset && !pending_fault && !pending_flush &&
+           !pending_extension && reset_check != CHECK_PENDING && !reset_armed;
+}
+
+static void disk_mode_apply(int allowed);
+
 /* Extensions on and off by file name, as Settings > Extensions does; the
  * loader reads the disk and binds sites, so it runs on the UI task. */
 static void extension_apply(void)
 {
     char *file = (char *)extension_name;
     file[NAME_BYTES - 1] = 0;
-    extension_result = rv_debug_set_enabled(file, extension_enable);
+    extension_result = debug_idle() ? rv_debug_set_enabled(file, extension_enable) : RV_CONFLICT;
     extension_state = RESULT_DONE;
 }
 
@@ -1065,7 +1081,7 @@ static int on_file_timer(void *recipient, uint8_t *event)
     (void)recipient;
     if (word(event, Event_kind) != Event_Timer)
         return 0;
-    files_apply(debugging && !disk_mode);
+    files_apply(files_allowed());
     return 1;
 }
 
@@ -1076,12 +1092,6 @@ static void *const file_vtable[EventRecipient_event_method / 4 + 1] = {
 static const struct {
     void *const *vtable;
 } file_recipient = {file_vtable};
-
-static int files_allowed(void)
-{
-    return !disk_mode && !pending_disk_mode && !pending_reset && !pending_fault &&
-           !pending_flush && !reset_armed;
-}
 
 /* First main menu: at boot the first layout shown without an animation, after
  * the first UI timer tick. The hook is bound at the entry and unbound by its
@@ -1122,15 +1132,16 @@ static void do_work(void)
         stack_fill();
     }
     if (pending_flush) {
+        if (debug_idle())
+            flush_now();
         pending_flush = 0;
-        flush_now();
     }
     if (reset_check == CHECK_PENDING)
-        reset_check = check_boot_controls();
+        reset_check = debug_idle() ? check_boot_controls() : CHECK_IO;
     if (pending_reset) {
         /* Check again for a physical change after preflight, and protect
          * older clients that issue RESET without a preflight. */
-        if (debugging && !disk_mode && check_boot_controls() == CHECK_READY) {
+        if (check_boot_controls() == CHECK_READY && debug_idle()) {
             rv_setting_flush();
             reset_now(1);
         }
@@ -1145,23 +1156,40 @@ static void do_work(void)
         hold_apply(hold_request);
     }
     if (pending_extension) {
-        pending_extension = 0;
         extension_apply();
+        pending_extension = 0;
     }
     if (pending_events) {
         pending_events = 0;
         events_start(events_request);
     }
     if (pending_disk_mode) {
-        pending_disk_mode = 0;
-        rv_setting_set_int(self, DISK_MODE_KEY, disk_mode_request);
+        int requested = disk_mode_request;
+        if (!debugging || stopping) {
+            pending_disk_mode = 0;
+        } else if (cfw_disk_idle()) {
+            /* A request can reverse a temporary override without changing
+             * the stored setting (in which case no callback runs). */
+            if (rv_setting_set_int(self, DISK_MODE_KEY, requested) == RV_OK &&
+                requested != disk_mode)
+                disk_mode_apply(requested);
+            uint32_t irq = rv_irq_save();
+            pending_disk_mode = disk_mode_request != requested;
+            rv_irq_restore(irq);
+        } else if (requested != disk_mode) {
+            /* Refuse new yields right away, even during an import. Do not
+             * touch settings or UI resources until OSOS has the disk back. */
+            disk_mode_apply(requested);
+        }
     }
     files_expire();
     events_poll();
-    if (events || files_active())
+    if (events || files_active() || pending_disk_mode)
         Timer_Start(timer);
     if (pending_fault) {
         pending_fault = 0;
+        if (!debug_idle())
+            return;
         if (fault_kind == FAULT_UNDEFINED)
             undefined_instruction();
         else if (fault_kind == FAULT_ABORT)
@@ -1205,7 +1233,8 @@ static int handle_request(const struct setup *s, void **data, uint32_t *length,
         case HEAP_WATCH:
             return heap_watch(s->value);
         case FAULT:
-            if (files_active() || s->value < FAULT_UNDEFINED || s->value > FAULT_DATA_ABORT)
+            if (!files_allowed() || files_active() ||
+                s->value < FAULT_UNDEFINED || s->value > FAULT_DATA_ABORT)
                 return 0;
             fault_kind = s->value;
             return queue(&pending_fault);
@@ -1222,7 +1251,7 @@ static int handle_request(const struct setup *s, void **data, uint32_t *length,
             reset_check = CHECK_IDLE;
             return queue(&pending_reset);
         case FLUSH:
-            if (files_active())
+            if (!files_allowed() || files_active())
                 return 0;
             flush_mode = s->value;
             flush_delay = s->index;
@@ -1239,13 +1268,15 @@ static int handle_request(const struct setup *s, void **data, uint32_t *length,
             hold_request = s->value;
             return queue(&pending_hold);
         case EXTENSION:
-            if (s->value > 1 || extension_state == RESULT_PENDING)
+            if (s->value > 1 || extension_state == RESULT_PENDING ||
+                !files_allowed() || files_active())
                 return 0;
             extension_enable = s->value;
             extension_state = RESULT_PENDING;
             return queue(&pending_extension);
         case DISK_MODE:
-            if (s->value > 1 || files_active())
+            if (s->value > 1 || files_active() || pending_reset || pending_flush ||
+                pending_extension || pending_fault || reset_armed)
                 return 0;
             disk_mode_request = s->value;
             return queue(&pending_disk_mode);
@@ -1434,6 +1465,7 @@ static const struct rv_hook yield_hook =
  * the site, `disk_mode` reads 1: this extension keeps nothing out. */
 static void disk_mode_apply(int allowed)
 {
+    reset_check = CHECK_IDLE;
     if (allowed) {
         disk_mode = 1;
         files_stop();

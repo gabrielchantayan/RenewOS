@@ -4,6 +4,10 @@ VPATH := ../../boot ../../ui ../../lib ../../usb
 
 main_SOURCES := \
 	main.c \
+	panel_basics.c \
+	panel_clock.c \
+	panel_device.c \
+	panel_volume.c \
 	browse.c \
 	player.c \
 	catalog.c \
@@ -12,6 +16,7 @@ main_SOURCES := \
 	ui_draw.c \
 	ui_font.c \
 	ui_shell.c \
+	ui_wheel.c \
 	renew_db.c \
 	art_worker.c
 

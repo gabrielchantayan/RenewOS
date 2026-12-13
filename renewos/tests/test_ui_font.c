@@ -160,6 +160,23 @@ static void preview(const char *path) {
     assert(fclose(out) == 0);
 }
 
+static void paragraph(void) {
+    const char *text = "Line one\r\nLine two\nLine three\nLine four";
+    const char *next = text;
+    reset();
+    for (int i = 0; i < 4; ++i) {
+        const char *measured = ui_font_flow_line(NULL, UI_FONT_14, 0, 0, W, INK, next);
+        next = ui_font_flow_line(&a, UI_FONT_14, 0, 18 * i, W, INK, next);
+        assert(next == measured);
+        assert((next == NULL) == (i == 3));
+    }
+    ui_font_draw(&b, UI_FONT_14, 0, 0, INK, "Line one");
+    ui_font_draw(&b, UI_FONT_14, 0, 18, INK, "Line two");
+    ui_font_draw(&b, UI_FONT_14, 0, 36, INK, "Line three");
+    ui_font_draw(&b, UI_FONT_14, 0, 54, INK, "Line four");
+    same();
+}
+
 int main(int argc, char **argv) {
     const int em[] = {12, 14, 16, 20};
     for (int id = UI_FONT_12; id <= UI_FONT_20; ++id) {
@@ -167,6 +184,7 @@ int main(int argc, char **argv) {
         arabic(id);
         clipping(id);
     }
+    paragraph();
     if (argc == 2) preview(argv[1]);
     puts("ui_font: multilingual layout and clipping passed");
     return 0;

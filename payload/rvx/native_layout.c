@@ -500,8 +500,8 @@ static int clone_bare(uint32_t from, uint32_t to, uint32_t list, uint8_t *scratc
     return 1;
 }
 
-/* A new list isolates a cloned layout; disk mode already owns distinct
- * instance lists for Connected and Synchronizing, so it can reuse theirs. */
+/* A new list isolates a clone. Disk layouts can reuse their instance lists
+ * except Loading, whose original list also supplies RVX progress screens. */
 int core_strip_status_bar(uint32_t layout, uint32_t list, uint8_t *scratch)
 {
     uint32_t bytes, ssin_bytes, kept = 0;
@@ -797,7 +797,8 @@ static int progress_layout(struct core_screen *s, const void *vlyt, uint32_t lay
     set(Resource_VLyt, views, scratch, w.at);
     set(Resource_TEVT, views, &none, 4);
     set(Resource_SEVT, layout, &none, 4);
-    struct layout_clone c = {RES_DiskMode_ScreenLayout_Loading,
+    uint32_t base = rvx_usb_progress_base();
+    struct layout_clone c = {base ? base : RES_DiskMode_ScreenLayout_Loading,
                              layout,
                              RES_StatusBar_Title_Text,
                              s->id + 2,
@@ -820,7 +821,8 @@ int core_clone_progress(struct core_screen *s)
 {
     uint32_t rows = CORE_SCREEN_ROWS(s), bytes, none = 0;
     const struct screen *d = s->declaration;
-    const void *vlyt = stock(Resource_VLyt, RES_DiskMode_View_Loading, &bytes);
+    uint32_t base = rvx_usb_progress_base();
+    const void *vlyt = stock(Resource_VLyt, base ? base : RES_DiskMode_View_Loading, &bytes);
     /* room for the three SORC options rewrite_view may add, 12 bytes each */
     if (!vlyt || bytes + 3 * 12 > CORE_CLONE_SCRATCH_BYTES)
         return 0;

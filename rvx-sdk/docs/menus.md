@@ -163,4 +163,6 @@ A list screen of the main module can take one of Apple's Settings rows: `RV_ROW_
 
 One extension at a time may move a row. A second that names the same row fails to load. Apple shows and hides Volume Limit and Radio Regions itself as their state changes. The copy in the list follows.
 
+A canvas can present Settings without moving rows (API 2.17). Use `rv_ui_settings_visible(item)` for conditional stock items. Enumerate additional entries with `rv_ui_settings_label(index)` from zero until NULL, and read the labels again after language or visibility changes. `rv_ui_settings_panel(self, panel, RV_PANEL_OPEN, index)` opens the chosen entry in the active canvas. Use `rv_panel.h` for synchronous row reads, key events and teardown. The presenter owns scrolling and pixels; the provider owns the settings and their callbacks.
+
 A moved row takes a 152-byte row copy once the list is built, the same as a declared row. In a split list it also takes a clone of its Settings layout.

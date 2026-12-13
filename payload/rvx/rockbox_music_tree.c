@@ -6,7 +6,7 @@
 #include "shared_path.h"
 #include "../../rvx-sdk/rv_libc.h"
 
-enum { MAX_DIRECTORIES = 16, LEGACY_NOT_FOUND = -43 };
+enum { LEGACY_NOT_FOUND = -43 };
 /* Native Rockbox settings.h MAX_PATHLIST and tagcache.c MAX_STATIC_ROOTS. */
 enum { ROOT_TEXT = 160, ROOT_COUNT = 12, CONFIG_LIMIT = 64 * 1024 };
 _Static_assert(sizeof(((struct osos_path *)0)->text) == SHARED_PATH_MAX + 1,
@@ -93,39 +93,55 @@ static unsigned name_length(const char *name, unsigned limit, unsigned *extensio
     return n;
 }
 
+struct fat_cursor {
+    const uint8_t *entry;
+    const struct directory_ref *current;
+};
+
 /* DirectoryIterator_Next (0x081e54e8) discards size and the two other
  * filesystem outputs. Use its underlying overload, as at 0x080891a8. */
 #ifndef MUSIC_TREE_NEXT
 #define MUSIC_TREE_NEXT 0x081e5520
 
-/* The FAT driver returns only size (0x081b3010), but keeps the current
- * directory entry at +0x60 until next/close (0x081b2fe0 / 0x081b2d9c).
- * Its FAT time/date words at +4+0x11e are populated at 0x082db3fc.
- * Sample only while the iterator owns the volume and no task can advance
- * another cursor. If preempted between Next and here, use the stat path. */
-static int fat_time(const struct osos_directory_iterator *dir, const char *name,
-                    unsigned length, uint32_t metadata[3])
+/* Resolve the sole handle in this nonrecursive iterator's deque (081e5520,
+ * 083d4dfc) exactly as FAT Next does at 081b2ec0/08392658. Unlike the last
+ * cursor at fs+0x60, this object belongs to this iterator until close. */
+static struct fat_cursor fat_cursor(const struct osos_directory_iterator *dir,
+                                    struct shared_hint *hint)
 {
+    struct fat_cursor cursor = {0};
+    if (dir->state[0x2c / 4] != 1)
+        return cursor;
+    int32_t handle = *(const int32_t *)(uintptr_t)dir->state[0xc / 4];
     uint32_t state = cfw_rvx_lock();
     const uint32_t *volume = (const uint32_t *)(uintptr_t)dir->state[1];
     const uint32_t *fs = (const uint32_t *)(uintptr_t)volume[2];
-    int found = 0;
     if (fs && fs[0] == 0x089947e0u) {
-        const uint8_t *entry = (const uint8_t *)(uintptr_t)fs[0x60 / 4];
-        if (entry && *(const uint32_t *)(entry + 0x128) == metadata[0] &&
-            !memcmp(entry + 0x11, name, length + 1)) {
-            metadata[1] = *(const uint16_t *)(entry + 0x122);
-            metadata[2] = *(const uint16_t *)(entry + 0x124);
-            found = 1;
+        const uint32_t *header = (const uint32_t *)(uintptr_t)fs[0x54 / 4];
+        const uint32_t *node = (const uint32_t *)(uintptr_t)header[1];
+        while (node && (int32_t)node[4] != handle)
+            node = (const uint32_t *)(uintptr_t)node[(int32_t)node[4] < handle ? 3 : 2];
+        if (node) {
+            const uint32_t *entry = (const uint32_t *)(uintptr_t)node[5];
+            const struct directory_ref *parent =
+                (const struct directory_ref *)(uintptr_t)entry[0x248 / 4];
+            cursor.entry = (const uint8_t *)entry;
+            cursor.current = (const struct directory_ref *)(uintptr_t)entry[0x244 / 4];
+            hint->volume = parent->volume;
+            hint->parent_sector = parent->sector;
+            hint->parent_slot = parent->slot;
         }
     }
     cfw_rvx_unlock(state);
-    return found;
+    return cursor;
 }
 #endif
 
 struct dir_entry {
-    uint32_t metadata[3];
+    union {
+        uint32_t metadata[3];
+        struct shared_position position;
+    };
     uint16_t length, extension;
     uint8_t directory;
     char name[];
@@ -162,6 +178,7 @@ static unsigned entry_bytes(unsigned n)
 static enum rvx_music_tree_result list_directory(struct music_tree_frame *frame,
                                                  const char *path,
                                                  struct osos_native_path_string *entry,
+                                                 struct shared_hint *hint,
                                                  rvx_music_tree_cancel_fn cancelled,
                                                  void *context)
 {
@@ -172,6 +189,8 @@ static enum rvx_music_tree_result list_directory(struct music_tree_frame *frame,
     int ignore = 0, unignore = 0;
     enum rvx_music_tree_result result = RVX_MUSIC_TREE_COMPLETE;
     osos_directory_init(&dir, path, 0);
+    struct fat_cursor cursor = fat_cursor(&dir, hint);
+    uint32_t previous = 0;
     for (;;) {
         if (cancelled_now(cancelled, context)) {
             result = RVX_MUSIC_TREE_CANCELLED;
@@ -195,8 +214,23 @@ static enum rvx_music_tree_result list_directory(struct music_tree_frame *frame,
         unsigned n = name_length(name, SHARED_PATH_MAX - frame->length - 1, &extension);
         if (!n)
             continue;
-        if (!directory && !fat_time(&dir, name, n, metadata))
+        /* 082db3a4 copies the time/date and size from the actual short entry.
+         * The previous short entry precedes *all* LFN slots for this one,
+         * even across noncontiguous sectors. Never guess sector - 1. */
+        struct shared_position position = {0};
+        if (cursor.entry && *(const uint32_t *)(cursor.entry + 0x128) == metadata[0] &&
+            !memcmp(cursor.entry + 0x11, name, n + 1)) {
+            metadata[1] = *(const uint16_t *)(cursor.entry + 0x122);
+            metadata[2] = *(const uint16_t *)(cursor.entry + 0x124);
+            if (cursor.current) {
+                if (directory && previous && previous != cursor.current->first_sector)
+                    position = (struct shared_position){
+                        previous, cursor.current->sector, cursor.current->slot};
+                previous = cursor.current->sector;
+            }
+        } else {
             metadata[2] = UINT32_MAX;
+        }
         unsigned bytes = entry_bytes(n);
         if (!last || bytes > sizeof last->data - last->used) {
             struct dir_page *page = osos_import_alloc(sizeof *page);
@@ -213,7 +247,10 @@ static enum rvx_music_tree_result list_directory(struct music_tree_frame *frame,
             last = page;
         }
         struct dir_entry *e = (void *)((uint8_t *)last->data + last->used);
-        memcpy(e->metadata, metadata, sizeof metadata);
+        if (directory)
+            e->position = position;
+        else
+            memcpy(e->metadata, metadata, sizeof metadata);
         e->directory = directory;
         e->length = n;
         e->extension = extension;
@@ -228,7 +265,8 @@ static enum rvx_music_tree_result list_directory(struct music_tree_frame *frame,
 }
 
 static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_visit_fn visit,
-                                            rvx_music_tree_cancel_fn cancelled, void *context)
+                                            rvx_music_tree_cancel_fn cancelled, void *context,
+                                            struct shared_scan *scan)
 {
     if (cancelled_now(cancelled, context))
         return RVX_MUSIC_TREE_CANCELLED;
@@ -247,7 +285,7 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
 
     struct osos_native_path_string entry;
     osos_path_string_init(&entry);
-    struct music_tree_frame frames[MAX_DIRECTORIES];
+    struct music_tree_frame frames[SHARED_MAX_DIRECTORIES];
     unsigned depth = 0;
     int include = 1;
     enum rvx_music_tree_result result;
@@ -264,7 +302,9 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
     for (;;) {
         struct music_tree_frame *frame = &frames[depth++];
         *frame = (struct music_tree_frame){.length = length, .include = include};
-        result = list_directory(frame, length ? path.text : "/", &entry, cancelled, context);
+        scan->depth = depth - 1;
+        result = list_directory(frame, length ? path.text : "/", &entry,
+                                &scan->path[depth - 1], cancelled, context);
         if (result != RVX_MUSIC_TREE_COMPLETE)
             break;
 
@@ -274,6 +314,7 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
                 goto done;
             }
             frame = &frames[depth - 1];
+            scan->depth = depth - 1;
             if (frame->first && frame->pos == frame->first->used)
                 pop_page(frame);
             if (!frame->first) {
@@ -283,7 +324,7 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
             const struct dir_entry *e = (void *)((uint8_t *)frame->first->data + frame->pos);
             unsigned n = e->length, start = frame->length + 1;
             frame->pos += entry_bytes(n);
-            if (e->directory ? depth == MAX_DIRECTORIES : !frame->include)
+            if (e->directory ? depth == SHARED_MAX_DIRECTORIES : !frame->include)
                 continue;
             path.text[start - 1] = '/';
             memcpy(path.text + start, e->name, n + 1);
@@ -293,6 +334,8 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
             if (e->directory) {
                 if (length + 2 > SHARED_PATH_MAX)
                     continue;
+                scan->path[depth - 1].name = e->name;
+                scan->path[depth - 1].position = e->position;
                 include = frame->include;
                 break;
             }
@@ -318,6 +361,7 @@ static enum rvx_music_tree_result walk_root(const char *root, rvx_music_tree_vis
             break;
     }
 done:
+    scan->depth = 0;
     while (depth) {
         struct music_tree_frame *frame = &frames[--depth];
         while (frame->first)
@@ -423,6 +467,14 @@ enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
     } else {
         roots[count++] = "/"; /* Rockbox's default on the Classic */
     }
+    if (!count)
+        return RVX_MUSIC_TREE_COMPLETE;
+    struct shared_scan *scan = osos_import_alloc(sizeof *scan);
+    if (!scan)
+        return RVX_MUSIC_TREE_UNAVAILABLE;
+    memset(scan, 0, sizeof *scan);
+    cfw_reprise_scan(scan, 1);
+    enum rvx_music_tree_result result = RVX_MUSIC_TREE_COMPLETE;
     for (unsigned i = 0; i < count; i++) {
         int redundant = 0;
         for (unsigned j = 0; j < count && !redundant; j++)
@@ -430,10 +482,15 @@ enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
                 (j < i || !covers(roots[i], roots[j])))
                 redundant = 1;
         if (!redundant) {
-            enum rvx_music_tree_result result = walk_root(roots[i], visit, cancelled, context);
-            if (result != RVX_MUSIC_TREE_COMPLETE)
-                return result;
+            result = walk_root(roots[i], visit, cancelled, context, scan);
+            if (result != RVX_MUSIC_TREE_COMPLETE || scan->stale)
+                break;
         }
     }
-    return RVX_MUSIC_TREE_COMPLETE;
+    cfw_reprise_scan(scan, 0);
+    if (scan->stale)
+        result = RVX_MUSIC_TREE_UNAVAILABLE;
+    rvx_boot_log_u32("CAT: FAT HINT HITS", scan->seeded);
+    osos_import_free(scan);
+    return result;
 }

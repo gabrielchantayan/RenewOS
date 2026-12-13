@@ -24,6 +24,13 @@ void cfw_usb_mode_load(void)
     cfw_rvx_unlock(irq);
 }
 
+void cfw_usb_mode_ready(void)
+{
+    uint32_t irq = cfw_rvx_lock();
+    policy.ready = true;
+    cfw_rvx_unlock(irq);
+}
+
 void cfw_usb_mode_set(uint8_t mode)
 {
     cfw_store_set(CFW_STORE_USB_MODE, &mode, sizeof mode);
@@ -69,19 +76,20 @@ PATCH_ARM int cfw_usb_vbus_initial(void)
     return report_vbus(((int (*)(void))0x0813e6e4)());
 }
 
-static enum usb_session current_session(void)
+/* Under the IRQ lock: on an already connected cable the host can probe
+ * before the first PMU notification. Keep the original button sample. */
+static void observe_cable(void)
 {
-    uint32_t irq = cfw_rvx_lock();
     if (policy.session == USB_SESSION_UNSEEN)
         usb_mode_cable(&policy, true, wheel_button_held());
-    enum usb_session session = policy.session;
-    cfw_rvx_unlock(irq);
-    return session;
 }
 
 int cfw_usb_mode_use_msc(void)
 {
-    enum usb_session session = current_session();
+    uint32_t irq = cfw_rvx_lock();
+    observe_cable();
+    enum usb_session session = policy.session;
+    cfw_rvx_unlock(irq);
     return !safe_boot && !cfw_recovery_valid() && usb_mode_msc(session, debug_mode());
 }
 
@@ -89,9 +97,11 @@ int cfw_usb_mode_use_msc(void)
  * storage back from SCSI, or grant an early probe before settings load. */
 static PATCH_ARM __attribute__((used, noinline)) int usb_yield_allowed(void)
 {
-    enum usb_session session = current_session();
-    return usb_mode_allow(session, session == USB_SESSION_CHARGE &&
-                                       debug_mode() == USB_DEBUG_STORAGE);
+    uint32_t irq = cfw_rvx_lock();
+    observe_cable();
+    int allowed = usb_mode_allow(&policy, debug_mode());
+    cfw_rvx_unlock(irq);
+    return allowed;
 }
 
 /* Replay the two verified prologue words only when the OS agrees to yield. */

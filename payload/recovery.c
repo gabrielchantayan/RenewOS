@@ -2,6 +2,7 @@
 #include "recovery.h"
 #include "osos.h"
 #include "store.h"
+#include "usb_mode.h"
 #include <stddef.h>
 
 #define REG32(address) (*(volatile uint32_t *)(address))
@@ -220,11 +221,12 @@ static uint32_t unused_id(uint32_t seed)
 {
     char path[32];
     uint32_t id = seed ? seed : 1;
+    uint32_t reserved = cfw_recovery_valid() ? CFW_CRASH_RECORD->report_id : 0;
     for (unsigned attempt = 0; attempt < 64; attempt++) {
         id ^= id << 13;
         id ^= id >> 17;
         id ^= id << 5;
-        if (cfw_recovery_valid() && id == CFW_CRASH_RECORD->report_id)
+        if (id == reserved)
             continue;
         cfw_recovery_path(path, id);
         void *handle;
@@ -302,10 +304,26 @@ void cfw_recovery_prepare(void)
 {
     typedef int (*directory_fn)(const char *, uint32_t);
     typedef uint32_t (*clock_fn)(void);
+    int valid = cfw_recovery_valid();
+    /* Quarantine is independent of report I/O. A crash before setup, or
+     * after a failed id probe, is still a committed, attributable record. */
+    int marked = valid && mark_owner();
+    report_id = 0;
+    if (!cfw_disk_owned())
+        return;
     int directory =
         !((directory_fn)OSOS_DIRECTORY_CREATE_WITH_PARENTS)("/Reprise/Crashes", 0);
-    if (cfw_recovery_valid() && CFW_CRASH_RECORD->report_id) {
-        int marked = mark_owner();
+    if (valid) {
+        if (!CFW_CRASH_RECORD->report_id) {
+            if (!directory)
+                return;
+            uint32_t id = unused_id(((clock_fn)OSOS_CLOCK_GET_MICROSECONDS)());
+            if (!id)
+                return;
+            clear();
+            CFW_CRASH_RECORD->report_id = id;
+            commit();
+        }
         char path[32], report[REPORT_BYTES];
         uint32_t bytes = format(report);
         cfw_recovery_path(path, CFW_CRASH_RECORD->report_id);
@@ -318,7 +336,7 @@ void cfw_recovery_prepare(void)
             if (existing == REPORT_DIFFERENT) {
                 uint32_t id = unused_id(CFW_CRASH_RECORD->report_id);
                 if (!id)
-                    goto next_report;
+                    return;
                 /* Commit the new id before writing: after a reset that leaves a
                  * partial file, the next boot picks another id. */
                 clear();
@@ -332,7 +350,7 @@ void cfw_recovery_prepare(void)
                 uint32_t written = 0;
                 int status = osos_file_write(handle, report, bytes, &written);
                 osos_file_close(handle);
-                if (!status && matches(path, report, bytes) == REPORT_SAME) {
+                if (!status && written == bytes && matches(path, report, bytes) == REPORT_SAME) {
                     clear();
                     CFW_CRASH_RECORD->written = 1;
                     commit();
@@ -340,8 +358,8 @@ void cfw_recovery_prepare(void)
             }
         }
     }
-next_report:
-    report_id = unused_id(((clock_fn)OSOS_CLOCK_GET_MICROSECONDS)());
+    if (directory)
+        report_id = unused_id(((clock_fn)OSOS_CLOCK_GET_MICROSECONDS)());
 }
 
 static int center_pressed(unsigned *released, uint32_t packet)

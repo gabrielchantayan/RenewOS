@@ -29,6 +29,9 @@ _Static_assert(offsetof(struct screen, list.available) ==
                    offsetof(struct rv_screen, list.available),
                "RVX list screen ABI");
 _Static_assert(sizeof(struct background) == sizeof(struct rv_background) &&
+                   offsetof(struct screen, wheel_motion) ==
+                       offsetof(struct rv_screen, wheel_motion) &&
+                   offsetof(struct screen, menu_hold) == offsetof(struct rv_screen, menu_hold) &&
                    offsetof(struct screen, canvas.background) ==
                        offsetof(struct rv_screen, canvas.background),
                "RVX canvas screen ABI");
@@ -270,6 +273,8 @@ int core_clone_canvas(struct core_screen *s);
 int core_clone_dialog(struct core_screen *s);
 /* The id offset of a progress screen's bar layout, built beside a detail. */
 #define CORE_PROGRESS_BAR_LAYOUT 11
+/* Original Loading SLyt and VLyt for progress clones, or 0 without the USB UI. */
+uint32_t rvx_usb_progress_base(void);
 int core_clone_progress(struct core_screen *s);
 int core_clone_stock(struct core_screen *s);
 int core_clone_layout(const struct layout_clone *, uint32_t *, uint8_t *, uint32_t);

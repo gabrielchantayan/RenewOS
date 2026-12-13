@@ -11,9 +11,12 @@ struct rdb;
 void *player_track_data(void);
 int player_path(const void *record, char out[258]);
 
-/* Borrow the mounted DB until close. Closing leaves OSOS playback running. */
+/* The borrowed DB and display snapshot end at close. OSOS playback and
+ * its one-shot occurrences live until the list changes or the module unloads. */
 void player_open(const struct rdb *db);
 void player_close(void);
+void player_unload(void);
+uint32_t player_track_finished(void *track, uint32_t position, const void *next);
 void player_modes(unsigned shuffle, unsigned repeat);
 
 /* order[first..first+count) contains UI (album-order) track indices. NULL
@@ -28,10 +31,10 @@ enum player_insert { PLAYER_INSERT, PLAYER_NEXT, PLAYER_LAST, PLAYER_SHUFFLED, P
 int player_insert(const uint16_t *order, unsigned first, unsigned count,
                   enum player_insert where, int queue_only);
 
-/* Playback order, including history. NULL, 0 queries size. Returns the total
- * (not the number copied), or -1 on failure. No current row = UINT32_MAX.
- * Actions use zero-based playback rows and return 1 on success. */
-int player_queue_read(uint16_t *out, unsigned capacity, unsigned *current);
+/* Borrow playback-order rows until the next read or close. Returns 1 on
+ * change, 0 if unchanged, -1 on failure. No current row = UINT32_MAX.
+ * Actions only accept occurrences from the last successful snapshot. */
+int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current);
 int player_queue_play(unsigned index);
 int player_queue_remove(unsigned index); /* never the current song */
 

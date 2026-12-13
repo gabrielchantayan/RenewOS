@@ -1,10 +1,9 @@
 #include "ui_draw.h"
 #include "ui_figma_spec.h"
 
-/* Downsampled blur scratch buffer: 80x60 RGB888 = 14,400 bytes in .bss */
 #define BLUR_W 80
 #define BLUR_H 60
-static uint8_t s_blur_rgb[BLUR_W * BLUR_H * 3];
+#define BLUR_STRIDE (BLUR_W * 3)
 
 /* An odd x or stride puts the start of a scanline off word alignment.
  * Peel one halfword before paired stores: ARM926 cannot store unaligned words. */
@@ -265,11 +264,17 @@ static void box_blur_v(uint8_t *buf, int w, int h, int radius) {
     }
 }
 
-void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h) {
-    if (!src || src_w <= 0 || src_h <= 0) {
-        ui_fb_clear(fb, UI_COL_BLACK);
+void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h,
+                              uint16_t background, unsigned art_weight) {
+    if (!src || src_w <= 0 || src_h <= 0 || fb->w < BLUR_STRIDE || fb->h < BLUR_H) {
+        ui_fb_clear(fb, background);
         return;
     }
+
+    /* Expand in place from the end of the canvas. Each destination row
+     * spans at least two RGB888 source rows and y0 advances at most one.
+     * Both samples are in `line` before the final row overwrites them. */
+    uint8_t *blur = (uint8_t *)(fb->pixels + fb->w * fb->h) - BLUR_STRIDE * BLUR_H;
 
     /* Aspect-fill square/rectangular cover into 80x60 RGB888 */
     int crop_y0 = 0;
@@ -290,7 +295,7 @@ void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int s
             uint8_t r = (uint8_t)(((c >> 11) & 0x1Fu) * 255u / 31u);
             uint8_t g = (uint8_t)(((c >> 5)  & 0x3Fu) * 255u / 63u);
             uint8_t b = (uint8_t)((c         & 0x1Fu) * 255u / 31u);
-            uint8_t *dst = s_blur_rgb + (y * BLUR_W + x) * 3;
+            uint8_t *dst = blur + (y * BLUR_W + x) * 3;
             dst[0] = r;
             dst[1] = g;
             dst[2] = b;
@@ -299,13 +304,20 @@ void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int s
 
     /* 3-pass separable box blur radius 5 on 80x60 => smooth ~20px Gaussian blur on 320x240 */
     for (int pass = 0; pass < 3; ++pass) {
-        box_blur_h(s_blur_rgb, BLUR_W, BLUR_H, 5);
-        box_blur_v(s_blur_rgb, BLUR_W, BLUR_H, 5);
+        box_blur_h(blur, BLUR_W, BLUR_H, 5);
+        box_blur_v(blur, BLUR_W, BLUR_H, 5);
     }
 
-    /* Apply 55% dark scrim (keep 45% brightness) */
-    for (int i = 0; i < BLUR_W * BLUR_H * 3; ++i) {
-        s_blur_rgb[i] = (uint8_t)(((uint32_t)s_blur_rgb[i] * UI_NP_SCRIM_KEEP_PCT) / 100u);
+    /* Tint at 80x60, before upsampling. Keep a full white scrim white. */
+    unsigned w = 32u - art_weight;
+    unsigned r = (background >> 11) * 255u / 31u * w;
+    unsigned g = ((background >> 5) & 63u) * 255u / 63u * w;
+    unsigned b = (background & 31u) * 255u / 31u * w;
+    for (int i = 0; i < BLUR_W * BLUR_H * 3; i += 3) {
+        uint8_t *rgb = blur + i;
+        rgb[0] = (rgb[0] * art_weight + r) >> 5;
+        rgb[1] = (rgb[1] * art_weight + g) >> 5;
+        rgb[2] = (rgb[2] * art_weight + b) >> 5;
     }
 
     /* Keep all eight fractional bits between passes. Interpolate vertically
@@ -321,8 +333,8 @@ void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int s
         int y0 = (int)(fy >> 8);
         int y1 = y0 + (y0 < BLUR_H - 1);
         unsigned wy = fy & 255;
-        const uint8_t *a = s_blur_rgb + y0 * BLUR_W * 3;
-        const uint8_t *b = s_blur_rgb + y1 * BLUR_W * 3;
+        const uint8_t *a = blur + y0 * BLUR_STRIDE;
+        const uint8_t *b = blur + y1 * BLUR_STRIDE;
         for (int i = 0; i < BLUR_W * 3; ++i)
             line[i] = a[i] * (256 - wy) + b[i] * wy;
 
@@ -341,7 +353,7 @@ void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int s
     }
 }
 
-/* 34% reflection at the seam, fading to black. Use the same 5-bit
+/* 34% reflection at the seam, fading into the background. Use the same 5-bit
  * opacity as ui_blend565, with a single division per distinct height. */
 static uint32_t fade_step(int height) {
     return ((87u << 16) + (uint32_t)height - 1) / (uint32_t)height;
@@ -404,7 +416,7 @@ static void draw_column(uint16_t *out, int pitch, int height,
 void ui_blit_cover_perspective_refl(ui_fb_t *fb, int x0, int x1, int cy,
                                     int h_left, int h_right, uint8_t shade,
                                     int refl_h, int max_y, int clip_left, int clip_right,
-                                    const uint16_t *src, int src_w, int src_h) {
+                                    const uint16_t *src, int src_w, int src_h, uint16_t placeholder) {
     if (clip_left < x0) clip_left = x0;
     if (clip_left < 0) clip_left = 0;
     if (clip_right > x1) clip_right = x1;
@@ -452,7 +464,7 @@ void ui_blit_cover_perspective_refl(ui_fb_t *fb, int x0, int x1, int cy,
             draw_column(out, fb->w, end - first, src, src_w, src_h,
                         step_x * dx, step_y * (unsigned)(first - top), step_y, brightness);
         } else {
-            uint16_t c = shade565(spread565(UI_COL_PLACEHOLDER), brightness);
+            uint16_t c = shade565(spread565(placeholder), brightness);
             for (int i = 0; i < end - first; ++i) out[i * fb->w] = c;
         }
 
@@ -473,5 +485,5 @@ void ui_blit_cover_perspective(ui_fb_t *fb, int x0, int x1, int cy,
                                int h_left, int h_right, uint8_t shade,
                                const uint16_t *src, int src_w, int src_h) {
     ui_blit_cover_perspective_refl(fb, x0, x1, cy, h_left, h_right, shade,
-                                   0, 0, x0, x1, src, src_w, src_h);
+                                   0, 0, x0, x1, src, src_w, src_h, UI_COL_PLACEHOLDER);
 }

@@ -167,6 +167,24 @@ static int setting_on(const struct installed *i)
     return !i->entry->shown || rvx_get_int(i->pkg, i->entry->shown);
 }
 
+/* Reuse the same entry records, visibility rules, owner and selection
+ * callbacks as Settings. Never retain borrowed translated strings. */
+static const struct installed *settings_entry(u32 index)
+{
+    for (const struct installed *i = installed; i; i = i->next)
+        if (!i->host && (i->entry->menus & MENU_SETTINGS) && setting_on(i) && !index--)
+            return i;
+    return NULL;
+}
+
+const char *rv_ui_settings_label(uint32_t index)
+{
+    const struct installed *i = settings_entry(index);
+    return i ? rvx_entry_label(i->entry, i->pkg) : NULL;
+}
+
+#include "settings_panel.inc"
+
 /* Whether `i` is hosted by the list screen `s`. */
 static int guest_of(const struct installed *i, const struct core_screen *s)
 {
@@ -640,6 +658,14 @@ int rvx_stock_shown(u32 item)
     return !c || c->wanted;
 }
 
+int rv_ui_settings_visible(uint32_t item)
+{
+    const struct claim *c = claim_of(item);
+    if (c) return c->wanted;
+    const uint8_t *row = core_lists_settings_row(item);
+    return row && row[MenuRow_visible];
+}
+
 /* Hides Apple's row `item` in place for the list `d` of `p`. Apple's lists
  * are not built at boot, so nothing is notified. */
 static int claim(const Pkg *p, const struct screen *d, u32 item)
@@ -811,6 +837,7 @@ void cfw_rvx_register_ui(void *bank)
     core_templates_register();
     rvx_reload_register();
     rvx_usb_screen_bind();
+    rvx_power_screen_bind();
 }
 
 /* Appends the guests that follow `item`, a declared row of an extension's list
@@ -1083,6 +1110,33 @@ void cfw_rvx_toggle_row(unsigned menu, unsigned row)
     struct installed *i = visibility_entry(menu, row);
     if (i)
         rvx_set_int(i->pkg, i->entry->shown, !rvx_get_int(i->pkg, i->entry->shown));
+}
+
+_Static_assert(RV_MENU_TOGGLE_ROW == CFW_RVX_TOGGLE_ROW, "menu editor ABI");
+
+unsigned rv_menu_visible_rows(unsigned menu)
+{
+    return menu < 2 ? cfw_rvx_visible_rows(menu) : 0;
+}
+
+uint32_t rv_menu_visible_locate(unsigned menu, uint32_t position, uint32_t *anchor)
+{
+    return menu < 2 && anchor ? cfw_rvx_visible_locate(menu, position, anchor) : UINT32_MAX;
+}
+
+int rv_menu_visible_row(unsigned menu, unsigned row, const char **label)
+{
+    const struct installed *i = menu < 2 ? visibility_entry(menu, row) : NULL;
+    if (label) *label = i ? rvx_entry_label(i->entry, i->pkg) : NULL;
+    return i && rvx_get_int(i->pkg, i->entry->shown);
+}
+
+void rv_menu_toggle_row(unsigned menu, unsigned row)
+{
+    if (menu >= 2) return;
+    cfw_rvx_toggle_row(menu, row);
+    osos_model_notify(NATIVE_CALL(SettingsModel_GetInstance)(), OSOS_NOTIFY_ALL,
+                      menu ? OSOS_SETTINGS_MUSIC_MENU_ITEM : OSOS_SETTINGS_MAIN_MENU_ITEM);
 }
 
 /* Whether the pane of the list on top shows a guest row of `p`. */

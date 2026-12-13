@@ -82,7 +82,7 @@ struct background {
 struct screen {
     const char *id;
     uint16_t title;
-    uint8_t kind, layout, transition, reserved[3];
+    uint8_t kind, layout, transition, wheel_motion, menu_hold, reserved;
     const char *(*title_text)(const struct context *);
 
     union {
@@ -255,6 +255,10 @@ extern const struct screen rvx_core_screens[];
 extern const u32 rvx_core_screen_count;
 extern const struct menu_entry rvx_core_entries[];
 extern const u32 rvx_core_entry_count;
+/* Apply a USB mode, or return the help page for the caller to present. */
+const struct screen *rvx_usb_mode_choose(u32 index);
+/* A dynamic list callback may select a row in its canvas-hosted panel. */
+int rvx_panel_select(Pkg *, const char *, u32);
 void rvx_pop(Pkg *);
 void rvx_select(Pkg *, const char *, u32);
 int rvx_colors(Pkg *, const u32 *);

@@ -16,7 +16,7 @@ enum usb_session {
 
 struct usb_mode_policy {
     enum usb_session session;
-    bool loaded, charge_only;
+    bool loaded, charge_only, ready;
 };
 
 static inline void usb_mode_latch(struct usb_mode_policy *mode)
@@ -47,10 +47,13 @@ static inline void usb_mode_cable(struct usb_mode_policy *mode, bool plugged,
     }
 }
 
-static inline bool usb_mode_allow(enum usb_session session, bool debug_override)
+static inline bool usb_mode_allow(const struct usb_mode_policy *mode, enum usb_debug_mode debug)
 {
-    return session == USB_SESSION_STORAGE ||
-           (session == USB_SESSION_CHARGE && debug_override);
+    if (!mode->ready || (mode->session != USB_SESSION_STORAGE &&
+                         mode->session != USB_SESSION_CHARGE))
+        return false;
+    return debug == USB_DEBUG_STORAGE ||
+           (debug == USB_DEBUG_OFF && mode->session == USB_SESSION_STORAGE);
 }
 
 /* Descriptors latch at enumeration. An early boot with VBUS already high

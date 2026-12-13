@@ -26,8 +26,8 @@
 #define UI_COL_PROG_BG_DARK   UI_RGB565(0x33, 0x33, 0x33) /* #333333 */
 #define UI_COL_PROG_FILL      UI_RGB565(0xFF, 0xFF, 0xFF) /* #FFFFFF */
 
-/* Status Bar (y = 0..42, ZERO title text) */
-#define UI_STATUS_H           42
+/* Status band ends where the list begins. */
+#define UI_STATUS_H           32
 #define UI_STATUS_PLAY_X      15
 #define UI_STATUS_PLAY_Y      6
 #define UI_STATUS_PAUSE_X     17
@@ -40,8 +40,7 @@
 #define UI_STATUS_BATT_Y      6
 
 /* Full-width List Viewport (ZERO sidebar, ZERO chevrons) */
-#define UI_LIST_TOP           42
-#define UI_LIST_BOTTOM        238
+#define UI_LIST_TOP           UI_STATUS_H
 #define UI_PILL_X             13
 #define UI_PILL_W             275 /* x = 13..288 */
 #define UI_PILL_R             10
@@ -54,7 +53,7 @@
 #define UI_TRACK_NUM_X        24
 #define UI_TRACK_TITLE_X      52
 
-/* Album Row Geometry (4 rows at 42, 91, 140, 189 -> bottom 237 <= 240) */
+/* Album Row Geometry */
 #define UI_ALBUM_ROW_H        48
 #define UI_ALBUM_ROW_PITCH    49
 #define UI_ALBUM_ART_X        20
@@ -65,10 +64,10 @@
 #define UI_ALBUM_TITLE_Y_OFF  4
 #define UI_ALBUM_SUB_Y_OFF    25
 
-/* Scrollbar (x = 302, w = 4, y = 45..224, h = 179) */
+/* Scrollbar */
 #define UI_SCROLL_X           302
 #define UI_SCROLL_W           4
-#define UI_SCROLL_Y           45
+#define UI_SCROLL_Y           (UI_LIST_TOP + 3)
 #define UI_SCROLL_H           179
 #define UI_SCROLL_R           2
 
@@ -89,7 +88,9 @@
 #define UI_NP_TIME_Y          209
 #define UI_NP_TIME_LX         17
 #define UI_NP_TIME_RX         303
-#define UI_NP_SCRIM_KEEP_PCT  45 /* 55% darkened => 45% brightness kept */
+/* Limit album color under text even for a white cover in Dark or black in Light. */
+#define UI_NP_ART_WEIGHT      10 /* 10/32 */
+#define UI_NP_ART_WEIGHT_HC   4
 
 /* Cover Flow (iPod OS floating 3D decks + mirror floor reflections) */
 #define UI_CF_CENTER_X        98

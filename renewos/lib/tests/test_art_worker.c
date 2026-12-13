@@ -9,6 +9,7 @@
 struct mock_decoder {
     uint32_t decode_calls;
     uint32_t defer_once;
+    struct art_worker *cancel;
     uint32_t last_album_id;
     enum art_slot_kind last_kind;
     uint32_t no_art_from;  /* album_id >= no_art_from && < io_err_from => NO_ART */
@@ -38,6 +39,8 @@ static enum art_decode_result mock_decode_cb(void *vctx,
     dec->decode_calls++;
     dec->last_album_id = album_id;
     dec->last_kind = kind;
+    if (dec->cancel)
+        art_worker_bump_generation(dec->cancel);
     if (dec->defer_once) {
         dec->defer_once = 0;
         return ART_DECODE_MORE;
@@ -208,7 +211,7 @@ static void test_lru_caches_and_negative_cache(void)
 
     art_worker_init(&w, on_ready_cb, &rlog);
 
-    /* 1. Fill all 24 thumb LRU slots (albums 1..24) */
+    /* Fill the thumbnail LRU. */
     for (uint32_t id = 1u; id <= ART_THUMB_SLOTS; id++) {
         assert(art_worker_request_thumb(&w, id, NULL) == ART_REQ_QUEUED);
         assert(art_worker_step(&w, mock_decode_cb, &dec) == true);
@@ -220,7 +223,7 @@ static void test_lru_caches_and_negative_cache(void)
     assert(art_worker_request_thumb(&w, 1u, &p1) == ART_REQ_HIT);
     assert(p1 != NULL && p1[0] == expected_pixel(1u, ART_KIND_THUMB, 0u));
 
-    /* Decode an album with NO_ART (1000) -> MUST NOT evict any of the 24 cached thumbs! */
+    /* A miss must never evict a cached thumbnail. */
     assert(art_worker_request_thumb(&w, 1000u, NULL) == ART_REQ_QUEUED);
     assert(art_worker_step(&w, mock_decode_cb, &dec) == true);
     assert(rlog.last_album_id == 1000u && !rlog.last_has_art && rlog.last_pixels == NULL);
@@ -249,17 +252,18 @@ static void test_lru_caches_and_negative_cache(void)
     assert(art_worker_request_np(&w, 1000u, NULL) == ART_REQ_NEGATIVE);
     assert(dec.decode_calls == calls_before);
 
-    /* Now decode valid album 25 -> MUST evict album 2 (LRU), keeping album 1 intact! */
-    assert(art_worker_request_thumb(&w, 25u, NULL) == ART_REQ_QUEUED);
+    /* A successful replacement evicts the oldest unreferenced thumbnail. */
+    const unsigned next_thumb = ART_THUMB_SLOTS + 1u;
+    assert(art_worker_request_thumb(&w, next_thumb, NULL) == ART_REQ_QUEUED);
     assert(art_worker_step(&w, mock_decode_cb, &dec) == true);
     assert(w.stats.evictions_thumb == 1u);
     assert(art_worker_lookup_thumb(&w, 2u) == NULL);
     const uint16_t *p1_after = art_worker_lookup_thumb(&w, 1u);
-    const uint16_t *p25 = art_worker_lookup_thumb(&w, 25u);
+    const uint16_t *replacement = art_worker_lookup_thumb(&w, next_thumb);
     assert(p1_after != NULL && p1_after[77] == expected_pixel(1u, ART_KIND_THUMB, 77u));
-    assert(p25 != NULL && p25[77] == expected_pixel(25u, ART_KIND_THUMB, 77u));
+    assert(replacement && replacement[77] == expected_pixel(next_thumb, ART_KIND_THUMB, 77u));
 
-    /* 2. Fill all 4 NP LRU slots (albums 50..53), touch 50, decode 54 -> evicts 51! */
+    /* Fill the full-size LRU, then protect the first cover from eviction. */
     for (uint32_t id = 50u; id < 50u + ART_NP_SLOTS; id++) {
         assert(art_worker_request_np(&w, id, NULL) == ART_REQ_QUEUED);
         assert(art_worker_step(&w, mock_decode_cb, &dec) == true);
@@ -267,12 +271,20 @@ static void test_lru_caches_and_negative_cache(void)
     assert(w.stats.evictions_np == 0u);
     assert(art_worker_lookup_np(&w, 50u) != NULL);
 
-    assert(art_worker_request_np(&w, 54u, NULL) == ART_REQ_QUEUED);
+    const unsigned next_np = 50u + ART_NP_SLOTS;
+    assert(art_worker_request_np(&w, next_np, NULL) == ART_REQ_QUEUED);
     assert(art_worker_step(&w, mock_decode_cb, &dec) == true);
     assert(w.stats.evictions_np == 1u);
     assert(art_worker_lookup_np(&w, 51u) == NULL);
     assert(art_worker_lookup_np(&w, 50u) != NULL);
-    assert(art_worker_lookup_np(&w, 54u) != NULL);
+    assert(art_worker_lookup_np(&w, next_np) != NULL);
+    /* An evicted full slide should still work in the album browser. */
+    assert(art_worker_request_thumb(&w, 51u, &replacement) == ART_REQ_HIT);
+    for (unsigned y = 0; y < ART_THUMB_H; y++)
+        for (unsigned x = 0; x < ART_THUMB_W; x++) {
+            unsigned src = y * ART_NP_H / ART_THUMB_H * ART_NP_W + x * ART_NP_W / ART_THUMB_W;
+            assert(replacement[y * ART_THUMB_W + x] == expected_pixel(51, ART_KIND_NP, src));
+        }
 
     /* 3. Negative cache LRU eviction across ART_NEG_SLOTS + 5 untagged albums */
     for (uint32_t id = 1001u; id <= 1000u + ART_NEG_SLOTS + 5u; id++) {
@@ -282,10 +294,10 @@ static void test_lru_caches_and_negative_cache(void)
     assert(w.stats.evictions_neg == 6u);
 
     /* 4. Invalidate single album & clear caches */
-    art_worker_invalidate_album(&w, 54u);
-    assert(art_worker_lookup_np(&w, 54u) == NULL);
+    art_worker_invalidate_album(&w, next_np);
+    assert(!art_worker_lookup_np(&w, next_np) && !art_worker_lookup_thumb(&w, next_np));
     art_worker_clear_caches(&w);
-    assert(art_worker_lookup_thumb(&w, 25u) == NULL);
+    assert(art_worker_lookup_thumb(&w, next_thumb) == NULL);
     assert(art_worker_lookup_np(&w, 50u) == NULL);
     assert(!art_worker_is_negative(&w, 1000u + ART_NEG_SLOTS + 5u));
 }
@@ -333,10 +345,86 @@ static void test_yield_and_cancel(void)
     assert(ready.calls == 1 && !art_worker_lookup_thumb(&w, 12));
 }
 
+static void test_long_probe_and_late_cancellation(void)
+{
+    static struct art_worker w;
+    struct mock_decoder dec = {0};
+    struct ready_log ready = {0};
+    art_worker_init(&w, on_ready_cb, &ready);
+    art_worker_request_np(&w, 21, NULL);
+    art_worker_request_thumb(&w, 22, NULL);
+    for (unsigned i = 0; i < 2; ++i) {
+        dec.defer_once = 1;
+        assert(art_worker_step(&w, mock_decode_cb, &dec));
+        assert(dec.last_album_id == 21 && !ready.calls);
+    }
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(ready.last_album_id == 22 && art_worker_lookup_thumb(&w, 22));
+
+    /* A cancelled response must neither publish pixels nor poison a retry. */
+    dec.cancel = &w;
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(ready.calls == 1 && !art_worker_lookup_np(&w, 21));
+    dec.no_art_from = 23;
+    art_worker_request_thumb(&w, 23, NULL);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(ready.calls == 1 && !art_worker_is_negative(&w, 23));
+    dec.cancel = NULL;
+    dec.no_art_from = 0;
+    assert(art_worker_request_thumb(&w, 23, NULL) == ART_REQ_QUEUED);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(ready.calls == 2 && ready.last_pixels[10] == expected_pixel(23, ART_KIND_THUMB, 10));
+}
+
+static void test_reuse_and_prefetch(void)
+{
+    static struct art_worker w;
+    struct mock_decoder dec = {0};
+    art_worker_init(&w, NULL, NULL);
+    art_worker_prefetch(&w, 1, ART_KIND_NP);
+    art_worker_prefetch(&w, 2, ART_KIND_THUMB);
+    art_worker_request_thumb(&w, 2, NULL); /* visible demand promotes queued work */
+    art_worker_request_thumb(&w, 3, NULL);
+    art_worker_request_np(&w, 3, NULL);
+    assert(art_worker_pending_count(&w) == 4 && art_worker_visible_count(&w) == 3);
+    for (unsigned i = 0; i < 2; ++i) {
+        dec.defer_once = 1;
+        assert(art_worker_step(&w, mock_decode_cb, &dec));
+        assert(dec.last_album_id == 3 && !w.published_visible);
+    }
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(dec.last_album_id == 2 && w.published_visible);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(dec.last_album_id == 3 && dec.last_kind == ART_KIND_NP && w.published_visible);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(dec.last_album_id == 1 && !w.published_visible && !w.queue_count);
+    assert(dec.decode_calls == 5); /* the matching thumb needed no decode */
+
+    /* Force the small derivative out of memory while the larger cover is
+     * still resident. Requesting it again must never touch the decoder. */
+    for (unsigned n = 0; n < ART_THUMB_SLOTS; ++n) {
+        art_worker_request_thumb(&w, 100 + n, NULL);
+        assert(art_worker_step(&w, mock_decode_cb, &dec));
+    }
+    assert(!art_worker_lookup_thumb(&w, 3));
+    const uint16_t *px;
+    assert(art_worker_request_thumb(&w, 3, &px) == ART_REQ_HIT && !w.queue_count);
+    assert(px[5] == expected_pixel(3, ART_KIND_NP, 16));
+
+    art_worker_prefetch(&w, 9, ART_KIND_NP);
+    art_worker_invalidate_album(&w, 9);
+    assert(!art_worker_step(&w, mock_decode_cb, &dec));
+    art_worker_prefetch(&w, 10, ART_KIND_THUMB);
+    art_worker_clear_caches(&w);
+    assert(!art_worker_step(&w, mock_decode_cb, &dec));
+}
+
 int main(void)
 {
     test_basic_decode_and_priority();
+    test_reuse_and_prefetch();
     test_yield_and_cancel();
+    test_long_probe_and_late_cancellation();
     test_generation_fast_scroll_dropping();
     test_lru_caches_and_negative_cache();
     test_queue_overflow_preserves_np();

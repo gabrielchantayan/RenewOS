@@ -382,9 +382,35 @@ int main(int argc, char **argv) {
         {UI_SCREEN_PLAYLISTS, -1, "playlists"},
         {UI_SCREEN_PLAYLIST_TRACKS, 0, "playlist_tracks"},
         {UI_SCREEN_ABOUT, -1, "about"},
+        {UI_SCREEN_CLICK_WHEEL, -1, "click_wheel"},
+        {UI_SCREEN_CHOICE, UI_SETTING_PLAY_MODE, "play_mode"},
         {UI_SCREEN_NOW_PLAYING, -1, "not_playing"}
     };
-    enum { SCENES = 10 + sizeof(extra) / sizeof(extra[0]) };
+    static const struct {
+        int preset;
+        ui_screen_t screen;
+        int row;
+        int high_contrast;
+        const char *name;
+    } looks[] = {
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, 0, "settings_appearance"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_LANGUAGE, 0, "settings_language"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_APPEARANCE, UI_APPEARANCE_PRESET, 0, "appearance_original"},
+        {UI_PRESET_OCEAN, UI_SCREEN_APPEARANCE, UI_APPEARANCE_ACCENT, 0, "appearance_ocean"},
+        {UI_PRESET_OCEAN, UI_SCREEN_NOW_PLAYING, 0, 0, "ocean_blur"},
+        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_APPEARANCE_MODE, 0, "appearance_paper"},
+        {UI_PRESET_PAPER, UI_SCREEN_NOW_PLAYING, 0, 0, "paper_solid"},
+        {UI_PRESET_PAPER, UI_SCREEN_ALBUMS, 6, 0, "paper_albums"},
+        {UI_PRESET_PAPER, UI_SCREEN_COVER_FLOW, 3, 0, "paper_cover_flow"},
+        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_APPEARANCE_CONTRAST, 1, "high_contrast"},
+        {UI_PRESET_OCEAN, UI_SCREEN_SONGS, 3, 1, "high_contrast_songs"},
+        {UI_PRESET_DUSK, UI_SCREEN_HOME, 2, 0, "dusk_home"},
+        {UI_PRESET_BLOSSOM, UI_SCREEN_MUSIC, 1, 0, "blossom_music"},
+        {UI_PRESET_GROVE, UI_SCREEN_SETTINGS, UI_SETTING_PLAY_MODE, 0, "grove_settings"},
+        {UI_PRESET_GLACIER, UI_SCREEN_NOW_PLAYING, 0, 0, "glacier_now_playing"}
+    };
+    enum { STANDARD_SCENES = 10 + sizeof(extra) / sizeof(extra[0]),
+           SCENES = STANDARD_SCENES + sizeof(looks) / sizeof(looks[0]) };
     uint32_t hashes[SCENES];
     const char *out_dir = argc > 1 ? argv[1] : "sim/renders";
     char path[512];
@@ -394,9 +420,9 @@ int main(int argc, char **argv) {
     assert(ui_shell_selected(&sh) == 0);
     assert(ui_shell_is_classic(&sh) == 0);
     ui_shell_render(&sh, &fb);
-    /* Verify selection pill at (13..288, y=42..66) is #1F1F1F, zero chevrons on right */
-    assert(pixels[54 * UI_FB_W + 280] == UI_COL_PILL_BG);
-    assert(pixels[54 * UI_FB_W + 5] == UI_COL_BLACK);
+    const int pill_mid = (UI_LIST_TOP + UI_TEXT_ROW_H / 2) * UI_FB_W;
+    assert(pixels[pill_mid + 280] == UI_COL_PILL_BG);
+    assert(pixels[pill_mid + 5] == UI_COL_BLACK);
     /* Exactly seven rows fit: no track or thumb. */
     for (int y = UI_SCROLL_Y; y < UI_SCROLL_Y + UI_SCROLL_H; ++y)
         assert(pixels[y * UI_FB_W + UI_SCROLL_X + 1] == UI_COL_BLACK);
@@ -426,8 +452,8 @@ int main(int argc, char **argv) {
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
     /* Navigate to UI Mode (row 5) and test Classic toggle */
-    for (int i = 0; i < 5; ++i) ui_shell_handle_key(&sh, UI_KEY_DOWN);
-    assert(ui_shell_selected(&sh) == 5);
+    for (int i = 0; i < UI_SETTING_UI_MODE; ++i) ui_shell_handle_key(&sh, UI_KEY_DOWN);
+    assert(ui_shell_selected(&sh) == UI_SETTING_UI_MODE);
     assert(ui_shell_is_classic(&sh) == 0);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_is_classic(&sh) == 1);
@@ -528,7 +554,7 @@ int main(int argc, char **argv) {
     assert(ui_shell_selected(&sh) == 2);
     /* Exercise smooth floating glide animation until settled */
     int anim_ticks = 0;
-    while (ui_shell_tick(&sh)) {
+    while (ui_shell_tick(&sh, 33000u)) {
         anim_ticks++;
         assert(anim_ticks < 64);
     }
@@ -543,11 +569,34 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof(path), "%s/10_cover_flow.png", out_dir);
     assert(save_fb_png(path, &fb));
     ui_shell_init(&sh, &lib);
-    for (int i = 10; i < SCENES; ++i) {
+    for (int i = 10; i < STANDARD_SCENES; ++i) {
         ui_shell_goto(&sh, extra[i - 10].screen, extra[i - 10].context);
         ui_shell_render(&sh, &fb);
         hashes[i] = fb_hash(&fb);
         snprintf(path, sizeof(path), "%s/%02d_%s.png", out_dir, i + 1, extra[i - 10].name);
+        assert(save_fb_png(path, &fb));
+    }
+
+    for (int i = STANDARD_SCENES; i < SCENES; ++i) {
+        int n = i - STANDARD_SCENES;
+        ui_shell_init(&sh, &lib);
+        ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        for (int j = 0; j < looks[n].preset; ++j) ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        if (looks[n].high_contrast) {
+            ui_shell_adjust(&sh, UI_APPEARANCE_CONTRAST);
+            ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        }
+        ui_shell_goto(&sh, looks[n].screen, -1);
+        ui_shell_adjust(&sh, looks[n].row);
+        if (looks[n].screen == UI_SCREEN_COVER_FLOW) {
+            ui_shell_tick(&sh, UINT32_MAX);
+        }
+        sh.playback.track_index = 6;
+        sh.playback.elapsed_sec = 74;
+        sh.status.is_playing = 1;
+        ui_shell_render(&sh, &fb);
+        hashes[i] = fb_hash(&fb);
+        snprintf(path, sizeof(path), "%s/%02d_%s.png", out_dir, i + 1, looks[n].name);
         assert(save_fb_png(path, &fb));
     }
 

@@ -76,14 +76,20 @@ static const char *usb_mode_row(const struct context *ctx, u32 index, const char
     return rvx_text(NULL, usb_mode_choices[index]);
 }
 
+const struct screen *rvx_usb_mode_choose(u32 index)
+{
+    if (index > CFW_USB_MODE_CHARGE_ONLY)
+        return &usb_mode_help;
+    cfw_usb_mode_set((uint8_t)index);
+    return NULL;
+}
+
 static int usb_mode_select(const struct context *ctx, u32 index)
 {
-    if (index > CFW_USB_MODE_CHARGE_ONLY) {
-        rvx_open_core(&usb_mode_help, NULL, ctx->controller);
-        return 0;
-    }
-    cfw_usb_mode_set((uint8_t)index);
-    return 1;
+    const struct screen *help = rvx_usb_mode_choose(index);
+    if (help)
+        rvx_open_core(help, NULL, ctx->controller);
+    return !help;
 }
 
 const struct screen rvx_core_screens[] = {

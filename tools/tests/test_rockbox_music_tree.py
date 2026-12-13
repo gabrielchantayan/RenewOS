@@ -11,6 +11,30 @@ FIXTURE = Path(__file__).with_name("rockbox_music_tree_host.c")
 
 
 class RockboxMusicTreeTests(unittest.TestCase):
+    def test_browse_catalog_recovery(self):
+        with tempfile.TemporaryDirectory() as work:
+            test = Path(work) / "browse_catalog_host"
+            lib = ROOT / "renewos/lib"
+            subprocess.run(
+                ["cc", "-std=c11", "-O1", "-fsanitize=undefined",
+                 "-fno-sanitize-recover=all", "-I", str(ROOT), "-I", str(ROOT / "rvx-sdk"),
+                 "-I", str(lib), "-I", str(ROOT / "renewos/ui"),
+                 str(lib / "renew_db.c"), str(FIXTURE.with_name("browse_catalog_host.c")),
+                 "-o", str(test)],
+                check=True,
+            )
+            subprocess.run([str(test)], cwd=work, check=True)
+
+    def test_audio_metadata_io(self):
+        with tempfile.TemporaryDirectory() as work:
+            test = Path(work) / "shared_track_host"
+            subprocess.run(
+                ["cc", "-std=c11", "-O2", "-I", str(ROOT),
+                 str(FIXTURE.with_name("shared_track_host.c")), "-o", str(test)],
+                check=True,
+            )
+            subprocess.run([str(test)], cwd=work, check=True)
+
     def test_incremental_metadata_cache(self):
         with tempfile.TemporaryDirectory() as work:
             test = Path(work) / "shared_catalog_host"
@@ -35,6 +59,7 @@ class RockboxMusicTreeTests(unittest.TestCase):
                 "marker-inheritance", "visitor-cancellation", "poll-cancellation",
                 "unavailable", "path-bounds", "depth-bounds",
                 "configured-roots", "volume-root", "default-volume-root",
+                "stat-fallback", "stale", "storage-changes",
             ):
                 with self.subTest(scenario=scenario):
                     subprocess.run([str(test), scenario], check=True)

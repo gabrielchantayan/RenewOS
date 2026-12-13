@@ -41,6 +41,12 @@ void cfw_recovery_release(uint32_t hash)
     releases++;
 }
 
+/* Accept host allocations but reject low, unaligned or wrapping addresses. */
+#include "../../../rvx-sdk/osos-2.0.5.h"
+#undef OSOS_NATIVE_HEAP_BASE
+#define OSOS_NATIVE_HEAP_BASE 4096u
+#undef DRAM_END
+#define DRAM_END UINTPTR_MAX
 #include "../../../payload/rvx/crash.c"
 
 /* Images are padded so that one past an image lies in no other image. */
@@ -140,6 +146,19 @@ int main(void)
     assert(rvx_crash_owner(&f, &out) && !out.name[0]);
     assert(!strcmp(out.repository, "https://example.org/r"));
 
+    /* Damaged metadata in one package must not prevent attribution to
+     * the next, nor turn a bad string table into a second exception. */
+    manifests[0].modules = UINT32_MAX;
+    assert(rvx_crash_owner(&f, &out) && out.hash == b->owner);
+    manifests[0].modules = 2;
+    b->strings = NULL;
+    assert(rvx_crash_owner(&f, &out) && !out.name[0] && !out.repository[0]);
+    b->strings = strings[1];
+    b->next = (Pkg *)(uintptr_t)1;
+    f.exception_lr = 0;
+    assert(!rvx_crash_owner(&f, &out));
+    b->next = NULL;
+
     /* Quarantine: the unchanged file is skipped, a changed or missing one
      * releases the mark. */
     rvx_quarantine();
@@ -150,6 +169,12 @@ int main(void)
     stored_bytes = sizeof *stored_marks;
     rvx_quarantine();
     assert(b->state == 3 && a->state == 2 && !releases);
+    b->state = 2;
+    uint32_t owner = a->owner;
+    a->owner = b->owner; /* hash collision, but only beta's file fingerprint matches */
+    rvx_quarantine();
+    assert(a->state == 2 && b->state == 3 && !releases);
+    a->owner = owner;
     b->state = 2;
     stored_marks[0].content = 0x502;
     rvx_quarantine();

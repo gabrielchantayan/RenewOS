@@ -270,6 +270,12 @@ static const char *layout(line_t *line, const char *text, int max_w, enum fit fi
         cell_t tmp;
         cell_t *c = line->cache && cur.index < CACHE_SIZE ? &line->cache[cur.index] : &tmp;
         decode_cell(face, &cur, c);
+        if (fit == WRAP && (c->cp == '\n' || c->cp == '\r')) {
+            const char *next = c->end;
+            if (c->cp == '\r' && *next == '\n') ++next;
+            line->content = (span_t){cur.p, width};
+            return *next ? next : NULL;
+        }
         if (line->cache && (line->base == AUTO || c->cp >= 0x600)) {
             enum direction d = strong_direction(c->cp);
             if (line->base == AUTO) line->base = d;
@@ -594,6 +600,16 @@ int ui_font_draw_right(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
 int ui_font_draw_center(ui_fb_t *fb, ui_font_id_t id, int cx, int y, int max_w,
                         uint16_t color, const char *utf8) {
     return draw(fb, id, cx, y, max_w, CENTER, color, utf8);
+}
+
+const char *ui_font_flow_line(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w,
+                              uint16_t color, const char *text) {
+    if (!text || !*text || max_w <= 0) return NULL;
+    cell_t cache[CACHE_SIZE];
+    line_t line = {.face = get_face(id), .cache = fb ? cache : NULL};
+    const char *next = layout(&line, text, max_w, WRAP);
+    if (fb) render(&line, fb, x, y, max_w, LEFT, color);
+    return next;
 }
 
 enum { WRAP_LINES = 3 };

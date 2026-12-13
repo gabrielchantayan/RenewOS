@@ -10,33 +10,21 @@
 extern "C" {
 #endif
 
-/*
- * RenewOS Non-Blocking Artwork Worker & Fixed Static RGB565 LRU Caches
- *
- * - Zero dynamic allocation: all pixel caches, negative cache, and request
- *   queue live inside `struct art_worker` (place in static/BSS storage).
- * - Generation counters immediately drop stale scroll requests during fast
- *   click-wheel scrolling.
- * - Fixed caches:
- *     * 128x128 RGB565 Now Playing LRU cache (ART_NP_SLOTS)
- *     * 40x40   RGB565 Albums thumbnail LRU cache (24 slots)
- *     * Negative cache (64 slots) to avoid re-probing untagged albums
- * - Cooperative stepping: art_worker_step() decodes at most one fresh
- *   request per invocation (prioritizing Now Playing over thumbnails) and
- *   invokes the optional `on_ready` callback.
- */
+/* Fixed storage; initialize in place and never move a live worker. The
+ * decoder swaps scratch with a successful victim, never with a failed probe.
+ * Thirteen covers fit the whole deck and two approaching cards. */
 
 #define ART_THUMB_W      40u
 #define ART_THUMB_H      40u
 #define ART_THUMB_PIXELS (ART_THUMB_W * ART_THUMB_H)
-#define ART_THUMB_SLOTS  24u
+#define ART_THUMB_SLOTS  60u
 
 #define ART_NP_W         128u
 #define ART_NP_H         128u
 #define ART_NP_PIXELS    (ART_NP_W * ART_NP_H)
-#define ART_NP_SLOTS     4u
+#define ART_NP_SLOTS     13u
 
-#define ART_NEG_SLOTS    64u
+#define ART_NEG_SLOTS    256u
 #define ART_QUEUE_CAP    32u
 
 enum art_slot_kind {
@@ -55,7 +43,8 @@ enum art_decode_result {
     ART_DECODE_OK       = 0, /* decoded into out_pixels; insert into LRU cache */
     ART_DECODE_NO_ART   = 1, /* album has no art; insert into negative cache */
     ART_DECODE_IO_ERROR = 2, /* transient error; do not negative-cache */
-    ART_DECODE_MORE     = 3  /* bounded probe yielded; continue on another tick */
+    ART_DECODE_MORE     = 3, /* bounded probe yielded; continue on another tick */
+    ART_DECODE_FULL     = 4  /* thumb probe produced 128x128 in w->decode_scratch */
 };
 
 typedef enum art_decode_result (*art_decode_fn)(void *ctx,
@@ -75,16 +64,15 @@ struct art_thumb_slot {
     uint64_t last_used;
     uint32_t album_id;
     uint8_t valid;
-    uint8_t reserved[3];
-    uint16_t pixels[ART_THUMB_PIXELS];
+    uint16_t *pixels;
 };
 
 struct art_np_slot {
     uint64_t last_used;
     uint32_t album_id;
     uint8_t valid;
-    uint8_t reserved[3];
-    uint16_t pixels[ART_NP_PIXELS];
+    uint32_t serial; /* changes on replacement, not on a lookup */
+    uint16_t *pixels;
 };
 
 struct art_neg_slot {
@@ -99,7 +87,7 @@ struct art_queue_entry {
     uint32_t album_id;
     uint32_t generation;
     uint8_t kind;     /* enum art_slot_kind */
-    uint8_t priority; /* higher decoded first (NP > THUMB) */
+    uint8_t priority; /* visible NP > visible thumb > speculative */
     uint8_t occupied;
     uint8_t reserved;
 };
@@ -123,18 +111,29 @@ struct art_worker {
     struct art_np_slot np[ART_NP_SLOTS];
     struct art_neg_slot neg[ART_NEG_SLOTS];
     struct art_queue_entry queue[ART_QUEUE_CAP];
-    uint16_t decode_scratch[ART_NP_PIXELS];
+    uint16_t *decode_scratch, *thumb_scratch, *warm_pixels;
 
     uint64_t lru_clock;
     uint64_t next_seq;
     uint32_t thumb_gen;
     uint32_t np_gen;
     uint32_t queue_count;
+    uint8_t np_probes; /* consecutive incomplete center-cover turns */
+    bool published_visible;
+    uint32_t invalidation;
+    int32_t browse_row;
+    int8_t browse_direction;
+    uint8_t browse_view;
 
     art_ready_fn on_ready;
     void *on_ready_ctx;
 
     struct art_worker_stats stats;
+
+    /* No pixel initialization on open. One foreground staging buffer per
+     * size plus a separate holding buffer for an idle deferred write. */
+    uint16_t full_pixels[ART_NP_SLOTS + 2][ART_NP_PIXELS];
+    uint16_t thumb_pixels[ART_THUMB_SLOTS + 1][ART_THUMB_PIXELS];
 };
 
 /* Initialize worker and clear all caches, queue, and stats. */
@@ -171,6 +170,13 @@ enum art_request_status art_worker_request_np(struct art_worker *w,
                                               uint32_t album_id,
                                               const uint16_t **out_pixels);
 
+/* Lowest priority, same generation as the matching visible requests. */
+void art_worker_prefetch(struct art_worker *w, uint32_t album_id, enum art_slot_kind kind);
+uint32_t art_worker_visible_count(const struct art_worker *w);
+
+/* Also used to populate the small disk representation from an idle decode. */
+void art_make_thumb(uint16_t *thumb, const uint16_t *full);
+
 /*
  * Pure cache lookups (update LRU recency on hit, never enqueue).
  * Returns NULL on cache miss.
@@ -184,15 +190,17 @@ bool art_worker_is_negative(const struct art_worker *w, uint32_t album_id);
  * Drops any stale or already-resolved entries, pops the highest-priority
  * fresh request (NP before THUMB, FIFO within priority), invokes `decode_cb`,
  * updates the positive or negative cache, and calls `on_ready` if set.
+ * Long NP searches yield a turn to other visible art after two probes.
+ * A generation change during the callback cancels publication.
  *
  * Returns true if a decode callback was executed, false if no fresh work remained.
  */
 bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx);
 
-/* Clear all positive/negative caches (e.g. on database rebuild). */
+/* Clear positive/negative caches and cancel queued or in-flight work. */
 void art_worker_clear_caches(struct art_worker *w);
 
-/* Evict a single album from positive and negative caches. */
+/* Evict a single album from positive/negative caches and pending work. */
 void art_worker_invalidate_album(struct art_worker *w, uint32_t album_id);
 
 /* Number of currently queued non-stale requests. */

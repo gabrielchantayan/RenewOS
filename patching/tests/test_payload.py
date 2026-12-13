@@ -3,6 +3,7 @@
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,9 +29,25 @@ class PayloadTests(unittest.TestCase):
                 "rvx_crash",
                 "rvx_push",
                 "usb_mode",
+                "usb_files",
+                "player",
             ):
                 with self.subTest(fixture=name):
                     executable = directory / name
+                    # The queue fixture uses the real adapter, but not its
+                    # unrelated native audio/volume controls.
+                    flags = []
+                    if name in ("player", "usb_files"):
+                        flags.extend(["-I", str(root / "rvx-sdk")])
+                    if name == "player":
+                        flags.extend(
+                            ["-I", str(root / "renewos/ui"), "-I", str(root / "renewos/lib")]
+                        )
+                        flags.extend(
+                            ["-Wl,-dead_strip"]
+                            if sys.platform == "darwin"
+                            else ["-ffunction-sections", "-Wl,--gc-sections"]
+                        )
                     subprocess.run(
                         [
                             "cc",
@@ -42,6 +59,7 @@ class PayloadTests(unittest.TestCase):
                             "-g",
                             "-I",
                             str(root / "payload"),
+                            *flags,
                             str(Path(__file__).parent / "fixtures" / f"{name}.c"),
                             "-o",
                             str(executable),

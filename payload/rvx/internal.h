@@ -59,7 +59,7 @@ enum {
     RVX_MODULES = 15,
     RVX_FIRMWARE_ID = 0x660eb6ff,
     RVX_API_MAJOR = 2,
-    RVX_API = (RVX_API_MAJOR << 16) | 16,
+    RVX_API = (RVX_API_MAJOR << 16) | 18,
     /* 2.12 makes every descriptor text a text id: an image an older SDK packed
      * holds pointers there. */
     RVX_API_LAYOUT = (RVX_API_MAJOR << 16) | 12
@@ -203,6 +203,7 @@ void rvx_shared_library_bind(void);
 int rvx_shared_catalog_import(void *track_data);
 void rvx_usb_mode_bind(void);
 void rvx_usb_screen_bind(void);
+void rvx_power_screen_bind(void);
 
 u32 rvx_hash(const char *);
 int rvx_load(Pkg *, u32);

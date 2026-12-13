@@ -11,10 +11,19 @@ static void art_zero(void *dst, size_t n)
     }
 }
 
-static void art_copy_pixels(uint16_t *dst, const uint16_t *src, size_t count)
+void art_make_thumb(uint16_t *thumb, const uint16_t *full)
 {
-    for (size_t i = 0u; i < count; i++) {
-        dst[i] = src[i];
+    /* 128 / 40 = 3 + 1/5. Avoid a software division in the inner loop
+     * on ARM9. Sample at the same positions as the album card scaler. */
+    for (unsigned y = 0; y < ART_THUMB_H; ++y) {
+        const uint16_t *row = full + (y * ART_NP_H / ART_THUMB_H) * ART_NP_W;
+        for (unsigned x = 0; x < ART_THUMB_W; x += 5, row += 16) {
+            *thumb++ = row[0];
+            *thumb++ = row[3];
+            *thumb++ = row[6];
+            *thumb++ = row[9];
+            *thumb++ = row[12];
+        }
     }
 }
 
@@ -152,7 +161,14 @@ void art_worker_init(struct art_worker *w,
     if (!w) {
         return;
     }
-    art_zero(w, sizeof(*w));
+    art_zero(w, offsetof(struct art_worker, full_pixels));
+    for (unsigned i = 0; i < ART_NP_SLOTS; ++i)
+        w->np[i].pixels = w->full_pixels[i];
+    for (unsigned i = 0; i < ART_THUMB_SLOTS; ++i)
+        w->thumbs[i].pixels = w->thumb_pixels[i];
+    w->decode_scratch = w->full_pixels[ART_NP_SLOTS];
+    w->warm_pixels = w->full_pixels[ART_NP_SLOTS + 1];
+    w->thumb_scratch = w->thumb_pixels[ART_THUMB_SLOTS];
     w->thumb_gen = 1u;
     w->np_gen = 1u;
     w->on_ready = on_ready;
@@ -188,6 +204,7 @@ uint32_t art_worker_bump_np_gen(struct art_worker *w)
     if (!w) {
         return 0u;
     }
+    w->np_probes = 0;
     w->np_gen++;
     if (w->np_gen == 0u) {
         w->np_gen = 1u;
@@ -244,9 +261,33 @@ bool art_worker_is_negative(const struct art_worker *w, uint32_t album_id)
     return false;
 }
 
+static struct art_thumb_slot *art_store_thumb(struct art_worker *w, uint32_t album_id,
+                                               const uint16_t *full)
+{
+    struct art_thumb_slot *slot = art_find_thumb(w, album_id);
+    if (!slot) {
+        bool evict;
+        slot = art_select_thumb_slot(w, &evict);
+        if (evict)
+            w->stats.evictions_thumb++;
+        slot->album_id = album_id;
+        slot->valid = 1;
+    }
+    if (full) {
+        art_make_thumb(slot->pixels, full);
+    } else {
+        uint16_t *old = slot->pixels;
+        slot->pixels = w->thumb_scratch;
+        w->thumb_scratch = old;
+    }
+    slot->last_used = ++w->lru_clock;
+    return slot;
+}
+
 static enum art_request_status art_request_common(struct art_worker *w,
                                                   uint32_t album_id,
                                                   enum art_slot_kind kind,
+                                                  uint8_t prio,
                                                   const uint16_t **out_pixels)
 {
     if (out_pixels) {
@@ -260,6 +301,11 @@ static enum art_request_status art_request_common(struct art_worker *w,
     const uint16_t *cached = (kind == ART_KIND_NP)
                                  ? art_worker_lookup_np(w, album_id)
                                  : art_worker_lookup_thumb(w, album_id);
+    if (!cached && kind == ART_KIND_THUMB) {
+        struct art_np_slot *np = art_find_np(w, album_id);
+        if (np)
+            cached = art_store_thumb(w, album_id, np->pixels)->pixels;
+    }
     if (cached) {
         w->stats.hits++;
         if (out_pixels) {
@@ -279,7 +325,6 @@ static enum art_request_status art_request_common(struct art_worker *w,
     w->stats.misses++;
 
     const uint32_t active_gen = art_active_gen(w, kind);
-    const uint8_t prio = art_priority_for_kind(kind);
 
     /* 3. Deduplicate if already queued; refresh generation so it stays fresh. */
     uint32_t free_idx = ART_QUEUE_CAP;
@@ -303,7 +348,8 @@ static enum art_request_status art_request_common(struct art_worker *w,
             continue;
         }
         if (e->album_id == album_id && e->kind == (uint8_t)kind) {
-            e->generation = active_gen;
+            if (e->priority < prio)
+                e->priority = prio;
             return ART_REQ_QUEUED;
         }
     }
@@ -324,8 +370,10 @@ static enum art_request_status art_request_common(struct art_worker *w,
                 has_victim = true;
             }
         }
-        free_idx = victim;
         w->stats.dropped_overflow++;
+        if (w->queue[victim].priority > prio)
+            return ART_REQ_INVALID;
+        free_idx = victim;
     } else {
         w->queue_count++;
     }
@@ -345,14 +393,34 @@ enum art_request_status art_worker_request_thumb(struct art_worker *w,
                                                  uint32_t album_id,
                                                  const uint16_t **out_pixels)
 {
-    return art_request_common(w, album_id, ART_KIND_THUMB, out_pixels);
+    return art_request_common(w, album_id, ART_KIND_THUMB, art_priority_for_kind(ART_KIND_THUMB),
+                              out_pixels);
 }
 
 enum art_request_status art_worker_request_np(struct art_worker *w,
                                               uint32_t album_id,
                                               const uint16_t **out_pixels)
 {
-    return art_request_common(w, album_id, ART_KIND_NP, out_pixels);
+    return art_request_common(w, album_id, ART_KIND_NP, art_priority_for_kind(ART_KIND_NP),
+                              out_pixels);
+}
+
+void art_worker_prefetch(struct art_worker *w, uint32_t album_id, enum art_slot_kind kind)
+{
+    /* A speculative hit must not push the visible cards out of the LRU. */
+    if (!w || art_find_np(w, album_id) ||
+        (kind == ART_KIND_THUMB && art_find_thumb(w, album_id)))
+        return;
+    art_request_common(w, album_id, kind, 0, NULL);
+}
+
+uint32_t art_worker_visible_count(const struct art_worker *w)
+{
+    uint32_t count = 0;
+    if (w && w->queue_count)
+        for (unsigned i = 0; i < ART_QUEUE_CAP; i++)
+            count += w->queue[i].occupied && w->queue[i].priority;
+    return count;
 }
 
 bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
@@ -361,8 +429,11 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
         return false;
     }
 
-    for (;;) {
-        /* Pick highest-priority, oldest-FIFO fresh queued request. */
+    w->published_visible = false;
+    while (w->queue_count) {
+        /* Don't let a tagless compilation hide every cached wing while its
+         * center probes hundreds of tracks. Yield one FIFO turn at a time. */
+        bool fifo = w->np_probes >= 2u;
         uint32_t best = ART_QUEUE_CAP;
         for (uint32_t i = 0u; i < ART_QUEUE_CAP; i++) {
             struct art_queue_entry *e = &w->queue[i];
@@ -377,11 +448,16 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
                 w->stats.dropped_stale++;
                 continue;
             }
-            if (best == ART_QUEUE_CAP || e->priority > w->queue[best].priority ||
-                (e->priority == w->queue[best].priority &&
-                 e->seq < w->queue[best].seq)) {
+            /* Fairness only within the visible tier. */
+            if (best == ART_QUEUE_CAP) {
                 best = i;
+                continue;
             }
+            const struct art_queue_entry *b = &w->queue[best];
+            unsigned priority = fifo ? !!e->priority : e->priority;
+            unsigned other = fifo ? !!b->priority : b->priority;
+            if (priority > other || (priority == other && e->seq < b->seq))
+                best = i;
         }
 
         if (best == ART_QUEUE_CAP) {
@@ -417,87 +493,64 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
             continue;
         }
 
-        /*
-         * Decode directly into a free slot when available (zero copy).
-         * When all slots are valid, decode into the worker's static scratch
-         * buffer so a NO_ART or IO_ERROR never evicts a valid cached cover.
-         */
-        if (kind == ART_KIND_NP) {
-            bool is_eviction = false;
-            struct art_np_slot *slot = art_select_np_slot(w, &is_eviction);
-            uint16_t *target = is_eviction ? w->decode_scratch : slot->pixels;
-
-            enum art_decode_result res =
-                decode_cb(ctx, req.album_id, kind, target, (uint16_t)ART_NP_W,
-                          (uint16_t)ART_NP_H);
-
-            if (res == ART_DECODE_MORE) {
-                if (req.generation == art_active_gen(w, kind))
-                    art_request_common(w, req.album_id, kind, NULL);
-            } else if (res == ART_DECODE_OK) {
-                if (is_eviction) {
-                    art_copy_pixels(slot->pixels, target, ART_NP_PIXELS);
-                    w->stats.evictions_np++;
-                }
-                slot->album_id = req.album_id;
-                slot->valid = 1u;
-                slot->last_used = ++w->lru_clock;
-                w->stats.decoded_ok++;
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, slot->pixels, true);
-                }
-            } else if (res == ART_DECODE_NO_ART) {
-                w->stats.decoded_no_art++;
-                art_insert_neg(w, req.album_id);
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, NULL, false);
-                }
-            } else {
-                w->stats.decoded_io_err++;
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, NULL, false);
-                }
-            }
-        } else {
-            bool is_eviction = false;
-            struct art_thumb_slot *slot = art_select_thumb_slot(w, &is_eviction);
-            uint16_t *target = is_eviction ? w->decode_scratch : slot->pixels;
-
-            enum art_decode_result res =
-                decode_cb(ctx, req.album_id, kind, target, (uint16_t)ART_THUMB_W,
-                          (uint16_t)ART_THUMB_H);
-
-            if (res == ART_DECODE_MORE) {
-                if (req.generation == art_active_gen(w, kind))
-                    art_request_common(w, req.album_id, kind, NULL);
-            } else if (res == ART_DECODE_OK) {
-                if (is_eviction) {
-                    art_copy_pixels(slot->pixels, target, ART_THUMB_PIXELS);
-                    w->stats.evictions_thumb++;
-                }
-                slot->album_id = req.album_id;
-                slot->valid = 1u;
-                slot->last_used = ++w->lru_clock;
-                w->stats.decoded_ok++;
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, slot->pixels, true);
-                }
-            } else if (res == ART_DECODE_NO_ART) {
-                w->stats.decoded_no_art++;
-                art_insert_neg(w, req.album_id);
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, NULL, false);
-                }
-            } else {
-                w->stats.decoded_io_err++;
-                if (w->on_ready) {
-                    w->on_ready(w->on_ready_ctx, req.album_id, kind, NULL, false);
-                }
-            }
+        /* Recycle the displaced buffer only after successful publication.
+         * MORE, errors and cancellation never alter a borrowed pixel. */
+        uint16_t *target = kind == ART_KIND_NP ? w->decode_scratch : w->thumb_scratch;
+        uint16_t edge = kind == ART_KIND_NP ? ART_NP_W : ART_THUMB_W;
+        uint32_t epoch = w->invalidation;
+        enum art_decode_result res = decode_cb(ctx, req.album_id, kind, target, edge, edge);
+        if (req.generation != art_active_gen(w, kind) || epoch != w->invalidation) {
+            w->stats.dropped_stale++;
+            return true;
         }
-
+        if (kind != ART_KIND_NP || res != ART_DECODE_MORE || !req.priority)
+            w->np_probes = 0;
+        else if (!fifo)
+            w->np_probes++;
+        if (res == ART_DECODE_MORE) {
+            /* No second LRU or queue search for an ongoing source scan. */
+            if (!w->queue[best].occupied) {
+                req.seq = ++w->next_seq;
+                w->queue[best] = req;
+                w->queue_count++;
+            } else {
+                art_request_common(w, req.album_id, kind, req.priority, NULL);
+            }
+            return true;
+        }
+        const uint16_t *pixels = NULL;
+        if (res == ART_DECODE_OK || res == ART_DECODE_FULL) {
+            const uint16_t *full = NULL;
+            if (kind == ART_KIND_NP || res == ART_DECODE_FULL) {
+                bool evict;
+                struct art_np_slot *np = art_select_np_slot(w, &evict);
+                if (evict)
+                    w->stats.evictions_np++;
+                uint16_t *old = np->pixels;
+                np->pixels = w->decode_scratch;
+                w->decode_scratch = old;
+                np->album_id = req.album_id;
+                np->valid = 1;
+                np->serial++;
+                np->last_used = ++w->lru_clock;
+                full = np->pixels;
+            }
+            struct art_thumb_slot *thumb = art_store_thumb(w, req.album_id, full);
+            pixels = kind == ART_KIND_NP ? full : thumb->pixels;
+            w->stats.decoded_ok++;
+            w->published_visible = req.priority != 0;
+        } else if (res == ART_DECODE_NO_ART) {
+            w->stats.decoded_no_art++;
+            if (!art_find_thumb(w, req.album_id))
+                art_insert_neg(w, req.album_id);
+        } else {
+            w->stats.decoded_io_err++;
+        }
+        if (w->on_ready)
+            w->on_ready(w->on_ready_ctx, req.album_id, kind, pixels, pixels != NULL);
         return true;
     }
+    return false;
 }
 
 void art_worker_clear_caches(struct art_worker *w)
@@ -505,6 +558,9 @@ void art_worker_clear_caches(struct art_worker *w)
     if (!w) {
         return;
     }
+    art_worker_bump_generation(w);
+    ++w->invalidation;
+    w->browse_view = 0;
     for (uint32_t i = 0u; i < ART_THUMB_SLOTS; i++) {
         w->thumbs[i].valid = 0u;
     }
@@ -520,6 +576,14 @@ void art_worker_invalidate_album(struct art_worker *w, uint32_t album_id)
 {
     if (!w) {
         return;
+    }
+    ++w->invalidation;
+    for (unsigned i = 0; i < ART_QUEUE_CAP; i++) {
+        if (w->queue[i].occupied && w->queue[i].album_id == album_id) {
+            w->queue[i].occupied = 0;
+            w->queue_count--;
+            w->stats.dropped_stale++;
+        }
     }
     for (uint32_t i = 0u; i < ART_THUMB_SLOTS; i++) {
         if (w->thumbs[i].valid && w->thumbs[i].album_id == album_id) {

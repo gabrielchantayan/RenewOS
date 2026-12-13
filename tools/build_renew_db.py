@@ -72,6 +72,8 @@ ALWAYS_SKIP_DIRS: frozenset[str] = frozenset({
     ".rockbox",
     "ipod_control",
     "reprise",
+    "revola",
+    "system volume information",
     ".spotlight-v100",
     ".trashes",
     ".fseventsd",
@@ -1441,12 +1443,16 @@ def extract_track_metadata(file_path: Path, rel_path: str) -> TrackInput | None:
 
 def parse_rockbox_scan_paths(config_path: Path) -> list[str]:
     """Read `<volume>/.rockbox/config.cfg` for `database scan paths:`."""
-    if not config_path.is_file():
-        return ["/"]
+    # Missing config means Rockbox defaults. An unreadable config must not
+    # silently broaden a restricted scan to the entire volume.
     try:
-        text = config_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        with config_path.open("rb") as cfg:
+            raw_config = cfg.read(65537)
+    except FileNotFoundError:
         return ["/"]
+    if len(raw_config) > 65536:
+        raise ValueError("Rockbox configuration exceeds the device's 64 KiB limit")
+    text = raw_config.decode("utf-8", errors="replace")
 
     for line in text.splitlines():
         stripped = line.strip()
@@ -1459,8 +1465,24 @@ def parse_rockbox_scan_paths(config_path: Path) -> list[str]:
             raw = val.strip()
             if not raw:
                 return ["/"]
-            parts = [p.strip() for p in raw.split(":") if p.strip()]
-            return parts if parts else ["/"]
+            if len(raw.encode("utf-8")) > 160:
+                raise ValueError("Rockbox scan paths exceed the device's 160-byte limit")
+            parts = []
+            for entry in raw.split(":"):
+                path = entry.strip()
+                if path == "/":
+                    return ["/"]
+                path = path.rstrip("/")
+                if (not path.startswith("/") or "\\" in path or "\ufffd" in path or
+                        any(part in ("", ".", "..") for part in path[1:].split("/")) or
+                        path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS):
+                    continue
+                parts.append(path)
+                if len(parts) == 12:
+                    break
+            if not parts:
+                raise ValueError("No valid Rockbox scan paths")
+            return parts
     return ["/"]
 
 
@@ -1489,11 +1511,8 @@ def _dir_markers(dir_path: Path) -> tuple[bool, bool]:
 
 
 def _apply_markers(inherited: bool, has_ignore: bool, has_unignore: bool) -> bool:
-    if has_unignore:
-        return True
-    if has_ignore:
-        return False
-    return inherited
+    # Like Rockbox and the native walker, opposing markers cancel out.
+    return inherited if has_ignore == has_unignore else has_unignore
 
 
 def _folder_images(dir_path: Path, base_dir: Path) -> Iterator[tuple[str, int]]:
@@ -2237,11 +2256,26 @@ def _art_candidates(
                 yield rel, 0, length
 
 
+def _check_destination(base_dir: Path, destination: Path) -> None:
+    path = destination.resolve()
+    if (path.is_relative_to(base_dir.resolve()) or
+            any(p.lower() in (".rockbox", "ipod_control") for p in path.parts)):
+        raise ValueError("Stage database and cover output outside the source and system directories")
+
+
+def _cover_intact(path: Path, size: int) -> bool:
+    try:
+        return not path.is_symlink() and path.stat().st_size == 2 * size * size
+    except FileNotFoundError:
+        return False
+
+
 def _export_art(
     blob: bytes, base_dir: Path, art_dir: Path, np_size: int, thumb_size: int,
     tracks: Sequence[TrackInput] | None = None, fill: bytearray | None = None,
 ) -> tuple[int, int]:
     hdr = _HEADER_STRUCT.unpack_from(blob)
+    _check_destination(base_dir, art_dir)
     art_dir.mkdir(parents=True, exist_ok=True)
     exported = failed = 0
     root = base_dir.resolve()
@@ -2255,10 +2289,19 @@ def _export_art(
     for album_id in range(hdr[9]):
         off = hdr[15] + album_id * _ALBUM_STRUCT.size
         album = _ALBUM_STRUCT.unpack_from(blob, off)
-        if album[8] == RDB_ART_CACHE or (album[8] == RDB_ART_NONE) != (fill is not None):
+        cached = album[8] == RDB_ART_CACHE
+        if cached:
+            if fill is None:
+                continue
+            cache_id = album[5]
+            if (_cover_intact(art_dir / f"np_{cache_id}.565", np_size) and
+                    _cover_intact(art_dir / f"th_{cache_id}.565", thumb_size)):
+                continue
+        elif (album[8] == RDB_ART_NONE) != (fill is not None):
             continue
-        cache_id = album_id
-        if cache_id in reserved:
+        else:
+            cache_id = album_id
+        if not cached and cache_id in reserved:
             while extra_id in reserved:
                 extra_id += 1
             cache_id = extra_id
@@ -2347,13 +2390,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--output",
         type=Path,
         required=True,
-        help="Output path for the generated RDB1 database file (e.g., library.db).",
+        help="Output RDB1 database (e.g., library.db), outside the scanned tree.",
     )
     parser.add_argument(
         "--art-dir",
         type=Path,
         default=None,
-        help="Optional directory to write pre-decoded RGB565 cover cache (np_<id>.565, th_<id>.565).",
+        help="Dedicated RGB565 cover cache directory outside the scanned tree (np_<id>.565, th_<id>.565).",
     )
     parser.add_argument(
         "-q",
@@ -2364,11 +2407,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser.add_argument(
         "--fill-missing-art", type=Path, metavar="SEED",
-        help="Keep an existing library.db and its numbered covers; export only newly found art "
-             "to --art-dir and write the updated database to --output.",
+        help="Preserve intact cover pairs, repair missing or truncated covers in --art-dir, "
+             "and write the updated database to --output.",
     )
     args = parser.parse_args(argv)
     base_dir = args.volume if args.volume is not None else args.root
+    try:
+        _check_destination(base_dir, args.output)
+        if args.art_dir:
+            _check_destination(base_dir, args.art_dir)
+    except ValueError as error:
+        parser.error(str(error))
     art_msg = ""
     if args.fill_missing_art:
         if not args.art_dir or args.output.resolve() == args.fill_missing_art.resolve():

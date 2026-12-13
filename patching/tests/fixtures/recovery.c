@@ -9,11 +9,13 @@
 #undef _Static_assert
 #include "../../../payload/recovery.h"
 #include "../../../payload/store.h"
+#include "../../../payload/usb_mode.h"
 
 static struct cfw_crash_record retained;
 static uint32_t wheel[8], wheel_buttons;
 static unsigned committed_syncs, writes;
 static int fail_write, fail_read, fail_open, fail_directory, short_write;
+static int owned = 1;
 static uint32_t partial_write;
 
 struct file {
@@ -33,6 +35,7 @@ static struct file *find_file(const char *path)
 
 static int fake_open(const struct osos_path *path, uint32_t mode, void **handle)
 {
+    assert(owned);
     if (fail_open)
         return -99;
     struct file *f = find_file(path->text);
@@ -106,6 +109,7 @@ static void fake_store_set(uint32_t key, const void *data, uint32_t size)
 
 static int fake_directory(const char *path, uint32_t volume)
 {
+    assert(owned);
     assert(!strcmp(path, "/Reprise/Crashes") && !volume);
     return fail_directory ? -1 : 0;
 }
@@ -138,6 +142,7 @@ void cfw_rvx_sync(const void *start, const void *end)
     }
 }
 
+#define cfw_disk_owned() owned
 #define cfw_store_get fake_store_get
 #define cfw_store_set fake_store_set
 #define osos_file_open fake_open
@@ -299,6 +304,33 @@ static void retry_failed_write(uint32_t partial)
     assert(!cfw_recovery_valid());
 }
 
+/* The previous boot could not reserve a filename. Neither an unavailable
+ * disk nor a second allocation failure should let the extension run again. */
+static void retry_missing_id(void)
+{
+    unsigned before = writes;
+    fail_open = 1;
+    cfw_recovery_prepare();
+    assert(!report_id);
+    struct panic_frame frame = {.dfar = 0xcafefeed};
+    cfw_recovery_capture(&frame, &blamed);
+    owned = 0;
+    cfw_recovery_prepare();
+    assert(cfw_recovery_valid() && !retained.report_id && !retained.written);
+    assert(marks() == 1 && stored_marks[0].hash == blamed.hash);
+    owned = 1;
+    cfw_recovery_prepare();
+    assert(cfw_recovery_valid() && !retained.report_id && writes == before);
+    fail_open = 0;
+    cfw_recovery_prepare();
+    assert(cfw_recovery_valid() && retained.report_id && retained.written);
+    assert(report_id && report_id != retained.report_id && writes == before + 1);
+    assert(strstr(report_file()->data, "DFAR: CAFEFEED\n"));
+    cfw_recovery_prepare();
+    assert(!cfw_recovery_valid() && writes == before + 1);
+    cfw_recovery_release(blamed.hash);
+}
+
 int main(void)
 {
     capture();
@@ -401,6 +433,7 @@ int main(void)
     assert(writes == before + 1);
 
     quarantine();
+    retry_missing_id();
 
     /* The longest report fits the buffer. */
     retained.frame.stack_count = PANIC_STACK_WORDS;

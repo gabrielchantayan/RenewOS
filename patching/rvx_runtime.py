@@ -86,6 +86,7 @@ def build_trailer(source, directory, resident, prefix, jobs, defines=()):
         "__aeabi_uidiv",
         "__aeabi_uidivmod",
         "cfw_store_get",
+        "cfw_reprise_scan",
         "cfw_usb_mode_set",
         "cfw_usb_mode_set_debug_override",
         "cfw_recovery_release",
@@ -128,7 +129,8 @@ def build_trailer(source, directory, resident, prefix, jobs, defines=()):
         + """
 SECTIONS {
     . = RVX_BASE;
-    .image : { KEEP(*(.rvx.exports)) *(.text*) *(.rodata*) __rvx_data_start = .; *(.data*) __rvx_data_end = .; . = ALIGN(4); }
+    /* Relocations use 16-bit word offsets. Pointer-free masks go last. */
+    .image : { KEEP(*(.rvx.exports)) *(.text*) *(.rodata*) __rvx_data_start = .; *(.data*) __rvx_data_end = .; *(.rvx.masks) . = ALIGN(4); }
     .bss (NOLOAD) : { *(.bss*) *(COMMON) . = ALIGN(4); }
     __runtime_end = .;
     /DISCARD/ : { *(.comment) *(.ARM.attributes) *(.ARM.exidx*) *(.ARM.extab*) }

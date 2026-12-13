@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 #include "ui_draw.h"
+#include "ui_wheel.h"
+#include "rv_panel.h"
 #include "ui_figma_spec.h"
 
 typedef enum {
@@ -32,14 +34,93 @@ typedef enum {
     UI_SCREEN_ABOUT,
     UI_SCREEN_QUEUE,
     UI_SCREEN_ACTIONS,
-    UI_SCREEN_INSERT
+    UI_SCREEN_INSERT,
+    UI_SCREEN_APPEARANCE,
+    UI_SCREEN_CLICK_WHEEL,
+    UI_SCREEN_CHOICE,
+    UI_SCREEN_EXTENSIONS,
+    UI_SCREEN_PANEL,
+    UI_SCREEN_BUTTON_SHORTCUTS
 } ui_screen_t;
+
+/* Shared with the HAL: these rows dispatch native settings and navigation. */
+typedef enum {
+    UI_SETTING_SHUFFLE,
+    UI_SETTING_REPEAT,
+    UI_SETTING_EQ,
+    UI_SETTING_BACKLIGHT,
+    UI_SETTING_CLICKER,
+    UI_SETTING_UI_MODE,
+    UI_SETTING_SCROBBLING,
+    UI_SETTING_APPEARANCE,
+    UI_SETTING_CLICK_WHEEL,
+    UI_SETTING_PLAY_MODE,
+    UI_SETTING_BUTTON_SHORTCUTS,
+    UI_SETTING_MAIN_MENU,
+    UI_SETTING_MUSIC_MENU,
+    UI_SETTING_BRIGHTNESS,
+    UI_SETTING_AUDIOBOOKS,
+    UI_SETTING_DATE_TIME,
+    UI_SETTING_LANGUAGE,
+    UI_SETTING_DEVICE,
+    UI_SETTING_EXTENSIONS,
+    UI_SETTING_ABOUT,
+    UI_SETTING_COUNT
+} ui_setting_row_t;
+
+/* Button order and action IDs are part of the saved long-press record. */
+typedef enum {
+    UI_BUTTON_MENU, UI_BUTTON_PLAY, UI_BUTTON_CENTER, UI_BUTTON_PREVIOUS,
+    UI_BUTTON_NEXT, UI_BUTTON_COUNT
+} ui_button_t;
+
+typedef enum {
+    UI_SHORTCUT_OFF, UI_SHORTCUT_HOME, UI_SHORTCUT_MUSIC, UI_SHORTCUT_NOW_PLAYING,
+    UI_SHORTCUT_QUEUE, UI_SHORTCUT_COVER_FLOW, UI_SHORTCUT_SETTINGS,
+    UI_SHORTCUT_CONTEXT, /* Center only */
+    UI_SHORTCUT_COUNT
+} ui_shortcut_t;
+
+typedef struct {
+    uint8_t version;
+    uint8_t action[UI_BUTTON_COUNT];
+} ui_shortcuts_t;
+
+typedef enum {
+    UI_APPEARANCE_PRESET,
+    UI_APPEARANCE_MODE,
+    UI_APPEARANCE_ACCENT,
+    UI_APPEARANCE_NOW_PLAYING,
+    UI_APPEARANCE_CONTRAST,
+    UI_APPEARANCE_RESET,
+    UI_APPEARANCE_COUNT
+} ui_appearance_row_t;
+
+/* IDs are stored in Appearance preferences. Append new choices. */
+enum {
+    UI_PRESET_ORIGINAL, UI_PRESET_OCEAN, UI_PRESET_PAPER, UI_PRESET_DUSK,
+    UI_PRESET_BLOSSOM, UI_PRESET_GROVE, UI_PRESET_GLACIER, UI_PRESET_COUNT
+};
+enum {
+    UI_ACCENT_NEUTRAL, UI_ACCENT_BLUE, UI_ACCENT_TEAL, UI_ACCENT_AMBER,
+    UI_ACCENT_VIOLET, UI_ACCENT_ROSE, UI_ACCENT_LIME, UI_ACCENT_COUNT
+};
+
+/* The persisted blob is byte-oriented, independent of enum widths and endianness. */
+typedef struct {
+    uint8_t version;
+    uint8_t preset;
+    uint8_t light;
+    uint8_t accent;
+    uint8_t solid;
+    uint8_t high_contrast;
+} ui_appearance_t;
 
 typedef struct {
     const char     *title;
     const char     *album_artist; /* Rockbox ALBUMARTIST/TPE2/aART fallback ARTIST */
     uint16_t        year;
-    const uint16_t *art_pixels;   /* NULL => #1C1C1C placeholder */
+    const uint16_t *art_pixels;   /* NULL => themed placeholder */
     uint16_t        art_w;
     uint16_t        art_h;
     uint16_t        first_track;
@@ -101,8 +182,9 @@ typedef struct {
     uint8_t is_playing;
     uint8_t is_hold;
     uint8_t battery_pct; /* 0..100 */
-    uint8_t hour_12;     /* 1..12 */
+    uint8_t hour;        /* 0..23 */
     uint8_t minute;      /* 0..59 */
+    uint8_t clock_24, hide_time;
 } ui_status_t;
 
 #define UI_EQ_COUNT 23
@@ -113,9 +195,15 @@ typedef struct {
     uint8_t repeat;        /* 0=Off, 1=One, 2=All */
     uint8_t eq_preset;     /* Native preset menu order, 0=Off */
     uint8_t backlight_idx; /* Off, 2s, 5s, 10s, 15s, 20s, 30s, Always On */
-    uint8_t clicker;       /* 0=Off, 1=On */
+    uint8_t clicker;       /* Off, Speaker, Headphones, Both */
+    uint8_t continuous;    /* zero: restrict album playback to its own tracks */
     uint8_t classic_mode;  /* 0=RenewOS, 1=Classic */
+    ui_wheel_prefs_t wheel;
     int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
+    ui_appearance_t appearance;
+    ui_shortcuts_t shortcuts;
+    int extension_count;
+    const char *(*extension_label)(uint32_t index);
 } ui_settings_t;
 
 typedef enum {
@@ -146,6 +234,11 @@ typedef struct {
     const ui_library_t *lib;
     ui_status_t         status;
     ui_settings_t       settings;
+    ui_wheel_state_t    gesture;
+    rv_panel_fn         panel_fn;
+    struct rv_panel     panel;
+    int                 text_lines;
+    int                 paragraph_start[80]; /* wrap index, never stores borrowed text */
     ui_playback_t       playback;
     ui_nav_frame_t      stack[UI_NAV_MAX_DEPTH];
     int                 depth;      /* 1..UI_NAV_MAX_DEPTH; top is stack[depth - 1] */
@@ -162,11 +255,33 @@ typedef struct {
 /* Initialize shell with library and sensible defaults. */
 void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib);
 
+/* Only model callbacks cross into native Settings. Presentation and navigation
+ * stay in the active shell. Returns an rv_panel_result. */
+int ui_panel_open(ui_shell_t *sh, rv_panel_fn provider, int root);
+int ui_panel_event(ui_shell_t *sh, int event, int arg);
+
+/* Missing, malformed and unsupported records restore Original, not partial overrides. */
+void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
+
+/* Invalid or missing records restore all five long-press defaults. */
+void ui_shell_load_shortcuts(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
+
+/* Returns 1 for a handled action. Navigation disposes an active panel;
+ * the caller handles panel-specific Context and refreshes Queue on entry. */
+int ui_shell_shortcut(ui_shell_t *sh, ui_shortcut_t action);
+
 /* Resolve the highlighted track before Select. The caller starts playback,
  * then dispatches Select on success. Home's Shuffle Songs returns the entire
  * library; the player chooses the random starting position and shuffle mode. */
 int ui_shell_queue(ui_shell_t *sh, const uint16_t **order, unsigned *first,
                    unsigned *count, unsigned *selected);
+
+/* Albums in browse order for Continue mode, empty for a track-only selection. */
+ui_index_t ui_album_scope(const ui_shell_t *sh);
+/* Count, then optionally materialize an album selection. Map `track` from
+ * library ID to its playback index when `selected` is supplied. */
+unsigned ui_album_tracks(const ui_library_t *lib, ui_index_t albums, uint16_t *out,
+                         unsigned track, unsigned *selected);
 
 /* Absolute display row to album ID, or -1 for Random Album or out of range. */
 int ui_visible_album(const ui_shell_t *sh, int row);
@@ -176,12 +291,13 @@ int ui_shell_context(ui_shell_t *sh);
 void ui_shell_set_queue(ui_shell_t *sh, const uint16_t *rows, unsigned count,
                         unsigned current, int focus_current);
 int ui_shell_adjust(ui_shell_t *sh, int delta);
+int ui_shell_wheel(ui_shell_t *sh, int16_t motion, uint32_t now_us);
 
 /* Handle wheel/button input key. */
 void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key);
 
-/* Step smooth UI animations (e.g. Cover Flow glide). Returns 1 while animating, 0 when settled. */
-int ui_shell_tick(ui_shell_t *sh);
+/* Advance Cover Flow by elapsed time. Returns 1 if the deck needs repainting. */
+int ui_shell_tick(ui_shell_t *sh, uint32_t elapsed_us);
 
 /* Render current scene into 320x240 RGB565 framebuffer. */
 void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb);

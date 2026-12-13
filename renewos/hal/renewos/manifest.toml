@@ -5,7 +5,7 @@ version = "1.0.0"
 author = "RenewOS"
 license = "GPL-3.0-only"
 repository = "https://github.com/RepriseOS/repriseos"
-api = "2.16"
+api = "2.18"
 category = "system"
 
 [[module]]

@@ -421,13 +421,16 @@ static void test_osos_disk_mode(void)
     struct usb_mode_policy policy = {0};
     usb_mode_cable(&policy, true, false);
     assert(usb_mode_msc(policy.session, USB_DEBUG_OFF));
-    assert(!usb_mode_allow(policy.session, true)); /* no yield before settings */
+    assert(!usb_mode_allow(&policy, USB_DEBUG_STORAGE)); /* no yield before settings */
     usb_mode_preference(&policy, CFW_USB_MODE_CHARGE_ONLY);
+    policy.ready = true;
     assert(!usb_mode_msc(policy.session, USB_DEBUG_OFF));
     assert(usb_mode_msc(policy.session, USB_DEBUG_ONLY));
     assert(usb_mode_msc(policy.session, USB_DEBUG_STORAGE));
     usb_mode_cable(&policy, false, false);
     usb_mode_cable(&policy, true, true); /* one-connection override */
+    assert(usb_mode_allow(&policy, USB_DEBUG_OFF));
+    assert(!usb_mode_allow(&policy, USB_DEBUG_ONLY));
     assert(usb_mode_msc(policy.session, USB_DEBUG_OFF));
     assert(usb_mode_msc(policy.session, USB_DEBUG_ONLY));
 

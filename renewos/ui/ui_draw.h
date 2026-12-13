@@ -44,8 +44,9 @@ void ui_fill_rrect(ui_fb_t *fb, int x, int y, int w, int h, int r, uint16_t colo
 void ui_blit_rrect_rgb565(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
                           const uint16_t *src, int src_w, int src_h);
 
-/* Fast 20px-equivalent separable box blur + 55% dark scrim backdrop from RGB565 cover. */
-void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h);
+/* Blur the cover under a palette-colored scrim. art_weight is in 32nds. */
+void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h,
+                              uint16_t background, unsigned art_weight);
 
 /* Mirror a flat rounded cover already drawn in the framebuffer. */
 void ui_blit_cover_reflection_flat(ui_fb_t *fb, int dst_x, int dst_y,
@@ -60,6 +61,6 @@ void ui_blit_cover_perspective(ui_fb_t *fb, int x0, int x1, int cy,
 void ui_blit_cover_perspective_refl(ui_fb_t *fb, int x0, int x1, int cy,
                                     int h_left, int h_right, uint8_t shade,
                                     int refl_h, int max_y, int clip_left, int clip_right,
-                                    const uint16_t *src, int src_w, int src_h);
+                                    const uint16_t *src, int src_w, int src_h, uint16_t placeholder);
 
 #endif /* RENEWOS_UI_DRAW_H */

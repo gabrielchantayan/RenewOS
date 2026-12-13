@@ -21,6 +21,7 @@
 #include "art_worker.h"
 #include "boot_diag.h"
 #include "browse.h"
+#include "display.h"
 #include "renew_db.h"
 #include "ui_shell.h"
 #include "usb_debug_proto.h"
@@ -79,6 +80,222 @@ static void down(ui_shell_t *sh, unsigned rows)
     while (rows--) ui_shell_handle_key(sh, UI_KEY_DOWN);
 }
 
+static int wheel_burst(const ui_wheel_prefs_t *prefs, unsigned interval)
+{
+    ui_wheel_state_t wheel = {0};
+    uint32_t now = UINT32_MAX - 9000u;
+    int steps = 0;
+    for (unsigned i = 0; i < 48; ++i) {
+        steps = ui_wheel_steps(&wheel, prefs, 4, now);
+        assert(steps >= 1 && steps <= 32);
+        now += interval;
+    }
+    assert(ui_wheel_steps(&wheel, prefs, -4, now) == -1 && !wheel.repeating);
+    return steps;
+}
+
+static void test_click_wheel(ui_fb_t *fb)
+{
+    ui_wheel_prefs_t prefs = UI_WHEEL_DEFAULTS;
+    ui_wheel_state_t wheel = {0};
+    assert(!ui_wheel_steps(&wheel, &prefs, 3, 100));
+    assert(!ui_wheel_steps(&wheel, &prefs, -1, 200));
+    assert(ui_wheel_steps(&wheel, &prefs, -3, 300) == -1);
+    assert(!ui_wheel_steps(&wheel, &prefs, 2, 400));
+    assert(!ui_wheel_steps(&wheel, &prefs, 2, 250400));
+    assert(ui_wheel_steps(&wheel, &prefs, 2, 250401) == 1);
+    assert(wheel_burst(&prefs, 100000) == 1);
+    assert(wheel_burst(&prefs, 1000) == 32);
+    int rockbox = wheel_burst(&prefs, 35000);
+    ui_wheel_cycle(&prefs, UI_WHEEL_ACCELERATION);
+    int gentle = wheel_burst(&prefs, 35000);
+    assert(rockbox > gentle && gentle > 1);
+    ui_wheel_cycle(&prefs, UI_WHEEL_ACCELERATION);
+    assert(wheel_burst(&prefs, 1000) == 1);
+    ui_wheel_cycle(&prefs, UI_WHEEL_ACCELERATION);
+    ui_wheel_cycle(&prefs, UI_WHEEL_START);
+    assert(wheel_burst(&prefs, 35000) < rockbox);
+    ui_wheel_cycle(&prefs, UI_WHEEL_START);
+    assert(wheel_burst(&prefs, 35000) > rockbox);
+    prefs.version++;
+    assert(!ui_wheel_valid(&prefs));
+    prefs = UI_WHEEL_DEFAULTS;
+    prefs.value[UI_WHEEL_START] = 3;
+    assert(!ui_wheel_valid(&prefs));
+
+    ui_library_t library = {.artist_count = 17, .album_count = 10};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &library);
+    ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+    down(&sh, UI_SETTING_CLICK_WHEEL);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_CLICK_WHEEL);
+    ui_shell_render(&sh, fb);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_wheel(&sh, 2, 0) && ui_shell_selected(&sh) == 1);
+    ui_shell_adjust(&sh, -1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(!ui_shell_wheel(&sh, 5, 500000));
+    assert(ui_shell_wheel(&sh, 1, 505000));
+    down(&sh, UI_WHEEL_WRAP - 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_goto(&sh, UI_SCREEN_ARTISTS, -1);
+    assert(ui_shell_wheel(&sh, -6, 1000000) && ui_shell_selected(&sh) == 17);
+    assert(ui_shell_scroll(&sh) == 11);
+    assert(ui_shell_adjust(&sh, -4) && ui_shell_scroll(&sh) == 7);
+    assert(ui_shell_adjust(&sh, -7) && ui_shell_scroll(&sh) == 0);
+    assert(ui_shell_adjust(&sh, -5));
+    assert(ui_shell_wheel(&sh, -6, 1300000) && ui_shell_selected(&sh) == 0);
+    assert(!ui_shell_wheel(&sh, -6, 1340000)); /* no wrap in mid-gesture */
+    ui_shell_goto(&sh, UI_SCREEN_ALBUMS, -1);
+    assert(ui_shell_adjust(&sh, 4) && ui_shell_scroll(&sh) == 4);
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    assert(!ui_shell_wheel(&sh, -6, 1900000));
+    ui_shell_goto(&sh, UI_SCREEN_CLICK_WHEEL, -1);
+    down(&sh, UI_WHEEL_RESET);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_wheel_valid(&sh.settings.wheel));
+    assert(!memcmp(&sh.settings.wheel, &UI_WHEEL_DEFAULTS, sizeof(ui_wheel_prefs_t)));
+    assert(!ui_shell_wheel(&sh, 4, 2200000));
+}
+
+static void test_button_shortcuts(ui_library_t *lib)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    const ui_shortcuts_t defaults = sh.settings.shortcuts;
+    assert(defaults.action[UI_BUTTON_MENU] == UI_SHORTCUT_HOME);
+    assert(defaults.action[UI_BUTTON_PLAY] == UI_SHORTCUT_NOW_PLAYING);
+    assert(defaults.action[UI_BUTTON_CENTER] == UI_SHORTCUT_CONTEXT);
+    assert(defaults.action[UI_BUTTON_PREVIOUS] == UI_SHORTCUT_OFF);
+    assert(defaults.action[UI_BUTTON_NEXT] == UI_SHORTCUT_OFF);
+
+    down(&sh, 4);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, UI_SETTING_PLAY_MODE + 1);
+    int scroll = ui_shell_scroll(&sh);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_BUTTON_SHORTCUTS);
+    const uint8_t custom[] = {UI_SHORTCUT_SETTINGS, UI_SHORTCUT_MUSIC, UI_SHORTCUT_QUEUE,
+                              UI_SHORTCUT_NOW_PLAYING, UI_SHORTCUT_COVER_FLOW};
+    for (int i = 0; i < UI_BUTTON_COUNT; ++i) {
+        unsigned seen = 0;
+        int options = i == UI_BUTTON_CENTER ? UI_SHORTCUT_COUNT : UI_SHORTCUT_CONTEXT;
+        for (int j = 0; j < options; ++j) {
+            unsigned action = sh.settings.shortcuts.action[i];
+            assert(action < (unsigned)options && !(seen & (1u << action)));
+            seen |= 1u << action;
+            ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        }
+        assert(sh.settings.shortcuts.action[i] == defaults.action[i]);
+        for (int j = 0; j < options && sh.settings.shortcuts.action[i] != custom[i]; ++j)
+            ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        down(&sh, 1);
+    }
+    assert(!memcmp(sh.settings.shortcuts.action, custom, sizeof custom));
+    assert(ui_shell_shortcut(&sh, sh.settings.shortcuts.action[UI_BUTTON_MENU]));
+    assert(sh.depth == 2 && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+    assert(ui_shell_selected(&sh) == UI_SETTING_BUTTON_SHORTCUTS && ui_shell_scroll(&sh) == scroll);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && !ui_shell_is_classic(&sh));
+
+    ui_shortcuts_t saved = sh.settings.shortcuts;
+    ui_shell_init(&sh, lib);
+    uint8_t bytes[sizeof saved + 1] = {0};
+    memcpy(bytes, &saved, sizeof saved);
+    ui_shell_load_shortcuts(&sh, bytes, sizeof saved);
+    assert(!memcmp(sh.settings.shortcuts.action, custom, sizeof custom));
+    assert(ui_shell_shortcut(&sh, sh.settings.shortcuts.action[UI_BUTTON_NEXT]));
+    assert(ui_shell_screen(&sh) == UI_SCREEN_COVER_FLOW);
+
+    /* Reject the entire record, including a Context binding on any other key. */
+    for (unsigned i = 0; i < sizeof saved; ++i) {
+        memcpy(bytes, &saved, sizeof saved);
+        bytes[i] = !i ? saved.version + 1 :
+                   i == UI_BUTTON_CENTER + 1 ? UI_SHORTCUT_COUNT : UI_SHORTCUT_CONTEXT;
+        sh.settings.shortcuts = saved;
+        ui_shell_load_shortcuts(&sh, bytes, sizeof saved);
+        assert(!memcmp(&sh.settings.shortcuts, &defaults, sizeof defaults));
+    }
+    memcpy(bytes, &saved, sizeof saved);
+    const unsigned sizes[] = {0, sizeof saved - 1, sizeof bytes};
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i) {
+        sh.settings.shortcuts = saved;
+        ui_shell_load_shortcuts(&sh, sizes[i] ? bytes : NULL, sizes[i]);
+        assert(!memcmp(&sh.settings.shortcuts, &defaults, sizeof defaults));
+    }
+}
+
+static int shortcut_panel(struct rv_panel *panel, int event, int arg)
+{
+    if (event == RV_PANEL_OPEN) panel->meter = arg;
+    if (event == RV_PANEL_DISPOSE) panel->meter = -1;
+    return RV_PANEL_OK;
+}
+
+static void test_shortcut_navigation(ui_library_t *lib)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    const uint8_t *action = sh.settings.shortcuts.action;
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* Music */
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* Artists */
+    down(&sh, 2);
+    for (int i = 0; i < UI_NAV_MAX_DEPTH; ++i) {
+        assert(ui_shell_shortcut(&sh, action[UI_BUTTON_PLAY]));
+        assert(ui_shell_shortcut(&sh, action[UI_BUTTON_PLAY]));
+        assert(ui_shell_screen(&sh) == UI_SCREEN_NOW_PLAYING);
+        ui_shell_handle_key(&sh, UI_KEY_MENU);
+        assert(ui_shell_screen(&sh) == UI_SCREEN_ARTISTS && ui_shell_selected(&sh) == 2);
+    }
+    assert(ui_shell_shortcut(&sh, action[UI_BUTTON_CENTER]) && sh.target_albums);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_INSERT);
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_QUEUE));
+    assert(!sh.target.count && !sh.target.order);
+    const uint16_t rows[] = {2, 0, 1};
+    ui_shell_set_queue(&sh, rows, 3, 1, 1);
+    assert(ui_shell_shortcut(&sh, action[UI_BUTTON_CENTER]) && sh.target.order == rows);
+    assert(ui_shell_shortcut(&sh, action[UI_BUTTON_PLAY]));
+    assert(!sh.target.order && sh.queue.order == rows);
+    assert(ui_shell_shortcut(&sh, action[UI_BUTTON_CENTER]));
+    assert(ui_shell_screen(&sh) == UI_SCREEN_QUEUE && ui_shell_selected(&sh) == 1);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_ARTISTS && ui_shell_selected(&sh) == 2);
+
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* Albums */
+    down(&sh, 2);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* Album tracks */
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_NOW_PLAYING));
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_QUEUE));
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS));
+    assert(sh.depth == UI_NAV_MAX_DEPTH);
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_COVER_FLOW));
+    assert(ui_shell_screen(&sh) == UI_SCREEN_COVER_FLOW && sh.depth == UI_NAV_MAX_DEPTH);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_COVER_FLOW));
+    assert(ui_shell_selected(&sh) == 1 && sh.cf_anim_q8 == 256);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+    assert(ui_panel_open(&sh, shortcut_panel, 70) == RV_PANEL_OK);
+    assert(!ui_shell_shortcut(&sh, UI_SHORTCUT_OFF) && sh.panel.meter == 70);
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_QUEUE));
+    assert(!sh.panel_fn && sh.panel.meter == -1 && sh.queue.order == rows);
+    for (int i = 0; i < UI_NAV_MAX_DEPTH; ++i) ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && sh.depth == 1);
+
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS));
+    down(&sh, UI_SETTING_PLAY_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 1);
+    assert(ui_shell_shortcut(&sh, action[UI_BUTTON_MENU]));
+    assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && sh.depth == 1 && !sh.settings.continuous);
+}
+
 static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
 {
     static uint16_t full[UI_FB_W * UI_FB_H];
@@ -90,7 +307,7 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     for (unsigned i = 0; i < sizeof lists / sizeof *lists; ++i) {
         ui_shell_goto(&sh, lists[i], -1);
         ui_shell_render(&sh, fb);
-        assert(ui_shell_adjust(&sh, lists[i] == UI_SCREEN_SETTINGS ? 6 : INT32_MAX));
+        assert(ui_shell_adjust(&sh, lists[i] == UI_SCREEN_SETTINGS ? UI_SETTING_SCROBBLING : INT32_MAX));
         int y, h;
         assert(ui_shell_redraw_selection(&sh, fb, 0, 0, &y, &h));
         assert(y == UI_LIST_TOP && y + h <= UI_FB_H);
@@ -105,6 +322,11 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(sh.settings.scrobbling == -1);
             assert(ui_shell_adjust(&sh, 1) && ui_shell_scroll(&sh) == 1);
+            ui_shell_handle_key(&sh, UI_KEY_SELECT);
+            assert(ui_shell_screen(&sh) == UI_SCREEN_APPEARANCE);
+            ui_shell_handle_key(&sh, UI_KEY_MENU);
+            assert(ui_shell_selected(&sh) == UI_SETTING_APPEARANCE && ui_shell_scroll(&sh) == 1);
+            assert(ui_shell_adjust(&sh, INT32_MAX));
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(ui_shell_screen(&sh) == UI_SCREEN_ABOUT);
             ui_shell_handle_key(&sh, UI_KEY_MENU);
@@ -157,7 +379,7 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
     assert(ui_shell_adjust(&sh, 1));
     ui_shell_render(&sh, fb);
-    while (ui_shell_tick(&sh)) {
+    while (ui_shell_tick(&sh, 33000u)) {
         ui_shell_redraw_deck(&sh, fb);
         ui_shell_render(&sh, &expected);
         assert(!memcmp(full, fb->pixels, sizeof full));
@@ -198,6 +420,128 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SONGS);
+}
+
+static void test_motion(ui_library_t *lib, ui_fb_t *fb, struct rdb *db)
+{
+    static uint16_t full[UI_FB_W * UI_FB_H];
+    ui_fb_t expected = {full, UI_FB_W, UI_FB_H};
+    const char *names[] = {"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"};
+    ui_album_t albums[16];
+    for (int i = 0; i < 16; ++i)
+        albums[i] = lib->albums[0]; /* stale slot until rebound */
+    ui_library_t many = {.artist_count = 8, .artists = names, .albums = albums,
+                         .album_count = 16, .tracks = lib->tracks, .track_count = lib->track_count};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &many);
+    ui_shell_goto(&sh, UI_SCREEN_ARTISTS, -1);
+    struct display_motion m = {0};
+    ui_shell_render(&sh, fb);
+    display_painted(&m, &sh);
+
+    /* Lead immediately, then coalesce across wrap. The reversal leaves
+     * scroll advanced even though the selection has returned to row six. */
+    uint32_t t = UINT32_MAX - 9999u;
+    int y, h;
+    assert(ui_shell_adjust(&sh, 6) && display_moved(&m, t));
+    assert(display_advance(&m, &sh, t) == DISPLAY_SELECTION);
+    assert(display_selection(&m, &sh, fb, &y, &h));
+    assert(ui_shell_adjust(&sh, 1) && !display_moved(&m, t + 5000u));
+    assert(ui_shell_adjust(&sh, -1) && !display_moved(&m, t + 10000u));
+    assert(ui_shell_selected(&sh) == 6 && ui_shell_scroll(&sh) == 1);
+    assert(display_advance(&m, &sh, t + 15000u) == DISPLAY_NONE && m.active);
+    assert(display_advance(&m, &sh, t + 33000u) == DISPLAY_SELECTION);
+    if (!display_selection(&m, &sh, fb, &y, &h)) {
+        ui_shell_render(&sh, fb);
+        display_painted(&m, &sh);
+    }
+    ui_shell_render(&sh, &expected);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+    for (int i = 1; i <= 5; i++) {
+        assert(ui_shell_adjust(&sh, -1));
+        assert(!display_moved(&m, t + 33000u + i * 1000u));
+        assert(ui_shell_selected(&sh) == 6 - i && m.row == 6);
+    }
+    assert(display_advance(&m, &sh, t + 66000u) == DISPLAY_SELECTION);
+    assert(display_selection(&m, &sh, fb, &y, &h));
+    ui_shell_render(&sh, &expected);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+    assert(display_advance(&m, &sh, t + 132000u) == DISPLAY_NONE && !m.active);
+
+    /* A large jump costs one frame. A reversal follows the final target,
+     * not each intermediate album, and an arbitrarily late tick settles. */
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    display_painted(&m, &sh);
+    assert(ui_shell_adjust(&sh, INT32_MAX));
+    assert(display_moved(&m, 0) && display_advance(&m, &sh, 0) == DISPLAY_BODY);
+    assert(sh.cf_anim_q8 >= 15 * 256 - 128 && sh.cf_anim_q8 < 15 * 256);
+    display_painted(&m, &sh);
+    assert(ui_shell_adjust(&sh, -12) && !display_moved(&m, 2000));
+    assert(ui_shell_adjust(&sh, 5) && !display_moved(&m, 4000));
+    assert(ui_shell_selected(&sh) == 8);
+    assert(display_advance(&m, &sh, 33000) == DISPLAY_BODY);
+    assert(sh.cf_anim_q8 > 8 * 256 && sh.cf_anim_q8 <= 8 * 256 + 128);
+    display_art(&sh, &g_worker, albums, false);
+    assert(!albums[8].art_pixels && !art_worker_pending_count(&g_worker));
+    ui_shell_render(&sh, fb);
+    display_painted(&m, &sh);
+    assert(display_advance(&m, &sh, 1000000) == DISPLAY_DECK && !m.active);
+    assert(sh.cf_anim_q8 == 8 * 256);
+    ui_shell_redraw_deck(&sh, fb);
+    ui_shell_render(&sh, &expected);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+    display_art(&sh, &g_worker, albums, true);
+    assert(art_worker_visible_count(&g_worker) == 11);
+    assert(art_worker_pending_count(&g_worker) > art_worker_visible_count(&g_worker));
+    assert(art_worker_step(&g_worker, synth_decode, db));
+    assert(art_worker_is_negative(&g_worker, 8)); /* center first */
+    art_worker_bump_generation(&g_worker);
+
+    /* Equal elapsed times give the same glide even after a missed frame. */
+    assert(ui_shell_adjust(&sh, 1));
+    assert(!ui_shell_tick(&sh, 0) && sh.cf_anim_q8 == 8 * 256);
+    assert(ui_shell_tick(&sh, 65536));
+    int32_t late = sh.cf_anim_q8;
+    sh.cf_anim_q8 = 8 * 256;
+    assert(ui_shell_tick(&sh, 32768) && ui_shell_tick(&sh, 32768));
+    assert(sh.cf_anim_q8 == late && late < 9 * 256);
+    assert(ui_shell_tick(&sh, UINT32_MAX) && sh.cf_anim_q8 == 9 * 256);
+
+    ui_shell_goto(&sh, UI_SCREEN_ALBUMS, -1);
+    assert(ui_shell_adjust(&sh, 6));
+    display_art(&sh, &g_worker, albums, true);
+    assert(art_worker_visible_count(&g_worker) == 4);
+    assert(art_worker_pending_count(&g_worker) > art_worker_visible_count(&g_worker));
+    assert(art_worker_step(&g_worker, synth_decode, db));
+    assert(art_worker_is_negative(&g_worker, 5)); /* highlighted album, not first row */
+    art_worker_bump_generation(&g_worker);
+
+    /* A seek/volume snapshot may land on another track, even one with no
+     * art. It must supersede a strip redraw, stale borrowed slot and overlay. */
+    ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+    sh.playback.track_index = 0;
+    ui_playback_t next = {.track_index = 0, .overlay = UI_OVERLAY_VOLUME, .volume_pct = 80};
+    assert(display_player(&sh, next, sh.status) == DISPLAY_PROGRESS);
+    next.track_index = 2;
+    next.volume_pct++;
+    ui_status_t status = sh.status;
+    status.is_playing = 1;
+    assert(display_player(&sh, next, status) == DISPLAY_TRACK);
+    assert(sh.playback.overlay == UI_OVERLAY_NONE && sh.playback.track_index == 2);
+    assert(albums[1].art_pixels);
+    display_art(&sh, &g_worker, albums, true);
+    assert(!albums[1].art_pixels && !albums[1].art_w && !albums[1].art_h);
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[60 * UI_FB_W + 30] == UI_COL_PLACEHOLDER);
+    next.track_index = 0;
+    assert(display_player(&sh, next, status) == DISPLAY_TRACK);
+    display_art(&sh, &g_worker, albums, true);
+    assert(albums[0].art_pixels == art_worker_lookup_np(&g_worker, 0));
+    next.track_index = 1; /* same album, different title */
+    assert(display_player(&sh, next, status) == DISPLAY_TRACK);
+    next.track_index = -1;
+    assert(display_player(&sh, next, status) == DISPLAY_TRACK);
+    assert(display_player(&sh, sh.playback, status) == DISPLAY_NONE);
 }
 
 static void test_browse(ui_library_t *lib, ui_fb_t *fb)
@@ -256,10 +600,61 @@ static void test_browse(ui_library_t *lib, ui_fb_t *fb)
     down(&sh, 2);
     assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
     assert(!order && first == 2 && count == 2 && selected == 1);
+    assert(!ui_album_scope(&sh).count);
+    sh.settings.continuous = 1;
+    ui_index_t scope = ui_album_scope(&sh);
+    uint16_t ids[4];
+    unsigned at = UINT32_MAX;
+    assert(scope.count == 2 && scope.order);
+    assert(ui_album_tracks(lib, scope, NULL, first + selected, &at) == 4 && at == 3);
+    assert(ui_album_tracks(lib, scope, ids, 0, NULL) == 4);
+    assert(ids[0] == 0 && ids[1] == 1 && ids[2] == 2 && ids[at] == 3);
+    sh.settings.continuous = 0;
+    const ui_screen_t sources[] = {UI_SCREEN_ALBUMS, UI_SCREEN_COVER_FLOW};
+    for (unsigned i = 0; i < 2; ++i) {
+        ui_shell_goto(&sh, sources[i], -1);
+        down(&sh, i ? 1 : 2);
+        ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        assert(ui_shell_screen(&sh) == UI_SCREEN_ALBUM_TRACKS);
+        for (int row = 0; row <= 2; ++row) {
+            if (row) down(&sh, 1);
+            for (int shuffle = 0; shuffle < 3; ++shuffle)
+                for (int repeat = 0; repeat < 3; ++repeat) {
+                    sh.settings.shuffle = shuffle;
+                    sh.settings.repeat = repeat;
+                    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+                    assert(!order && first == 2 && count == 2 && selected < 2);
+                    if (row) assert(selected == (unsigned)row - 1);
+                    assert(!ui_album_scope(&sh).count);
+                }
+        }
+        sh.settings.continuous = 1;
+        scope = ui_album_scope(&sh);
+        assert(!scope.order && scope.count == lib->album_count);
+        sh.settings.continuous = sh.settings.shuffle = sh.settings.repeat = 0;
+        ui_shell_handle_key(&sh, UI_KEY_MENU);
+        ui_shell_handle_key(&sh, UI_KEY_PLAY);
+        assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+        assert(!order && first == 2 && count == 2 && selected == 0);
+    }
+    ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+    down(&sh, UI_SETTING_PLAY_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_CHOICE && !ui_shell_selected(&sh));
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(!sh.settings.continuous && ui_shell_selected(&sh) == UI_SETTING_PLAY_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(sh.settings.continuous && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
     ui_shell_goto(&sh, UI_SCREEN_ALBUM_ARTISTS, -1);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_visible_album(&sh, 1) == 0 && ui_visible_album(&sh, 2) == -1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_album_scope(&sh).count == 1);
+    sh.settings.continuous = 0;
 
     ui_shell_goto(&sh, UI_SCREEN_HOME, -1);
     down(&sh, 5);
@@ -381,6 +776,16 @@ static void test_playlists(ui_library_t *lib)
     assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
     const uint16_t expected[] = {2, 0, 1, 2, 1};
     assert(order && selected == 3 && count == 5 && !memcmp(order + first, expected, sizeof expected));
+    /* A second playlist reuses the provider's single track buffer. */
+    assert(ui_shell_shortcut(&sh, UI_SHORTCUT_MUSIC));
+    down(&sh, 6);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 2);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected) && count == 2);
+    for (int i = 0; i < 3; ++i) ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(selected == 3 && count == 5 && !memcmp(order + first, expected, sizeof expected));
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
@@ -398,7 +803,7 @@ static void test_playlists(ui_library_t *lib)
     assert(!rmdir(".rockbox") && !fchdir(cwd) && !close(cwd) && !rmdir(volume));
 }
 
-static void test_progress(ui_shell_t *sh, ui_fb_t *fb)
+static void test_progress(ui_shell_t *sh, ui_fb_t *fb, uint16_t accent)
 {
     static uint16_t clean[UI_FB_W * (UI_FB_H - UI_PROGRESS_TOP)];
     static uint16_t incremental[UI_FB_W * UI_FB_H];
@@ -409,7 +814,7 @@ static void test_progress(ui_shell_t *sh, ui_fb_t *fb)
     uint16_t *strip = fb->pixels + UI_PROGRESS_TOP * UI_FB_W;
     memcpy(strip, clean, sizeof clean);
     ui_draw_progress(sh, fb);
-    assert(fb->pixels[(UI_NP_PROG_Y + 1) * UI_FB_W + 160] == UI_COL_PROG_FILL);
+    assert(fb->pixels[(UI_NP_PROG_Y + 1) * UI_FB_W + 160] == accent);
     memcpy(incremental, fb->pixels, sizeof incremental);
     ui_shell_render(sh, fb);
     assert(!memcmp(incremental, fb->pixels, sizeof incremental));
@@ -417,10 +822,247 @@ static void test_progress(ui_shell_t *sh, ui_fb_t *fb)
     sh->playback.elapsed_sec = 0;
     memcpy(strip, clean, sizeof clean);
     ui_draw_progress(sh, fb);
-    assert(fb->pixels[(UI_NP_PROG_Y - 1) * UI_FB_W + UI_NP_PROG_X] == UI_COL_WHITE);
+    assert(fb->pixels[(UI_NP_PROG_Y - 1) * UI_FB_W + UI_NP_PROG_X] == accent);
     memcpy(incremental, fb->pixels, sizeof incremental);
     ui_shell_render(sh, fb);
     assert(!memcmp(incremental, fb->pixels, sizeof incremental));
+    sh->notice = "Queued";
+    memcpy(strip, clean, sizeof clean);
+    ui_draw_progress(sh, fb);
+    memcpy(incremental, fb->pixels, sizeof incremental);
+    ui_shell_render(sh, fb);
+    assert(!memcmp(incremental, fb->pixels, sizeof incremental));
+    sh->notice = NULL;
+}
+
+static void choose_appearance(ui_shell_t *sh, int row)
+{
+    ui_shell_adjust(sh, row - ui_shell_selected(sh));
+    ui_shell_handle_key(sh, UI_KEY_SELECT);
+}
+
+static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    ui_appearance_t original = sh.settings.appearance;
+    ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+    down(&sh, UI_SETTING_UI_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_is_classic(&sh));
+    down(&sh, UI_SETTING_APPEARANCE - UI_SETTING_UI_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[0] == UI_COL_BLACK);
+    choose_appearance(&sh, UI_APPEARANCE_PRESET);
+    ui_shell_render(&sh, fb);
+    uint16_t ocean = fb->pixels[0];
+    assert(ocean != UI_COL_BLACK && sh.settings.appearance.preset == UI_PRESET_OCEAN);
+    choose_appearance(&sh, UI_APPEARANCE_PRESET);
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[0] != ocean && sh.settings.appearance.light && sh.settings.appearance.solid);
+    uint16_t surfaces[UI_PRESET_COUNT] = {UI_COL_BLACK, ocean, fb->pixels[0]};
+    for (int i = UI_PRESET_PAPER + 1; i < UI_PRESET_COUNT; ++i) {
+        choose_appearance(&sh, UI_APPEARANCE_PRESET);
+        ui_appearance_t stored = sh.settings.appearance;
+        choose_appearance(&sh, UI_APPEARANCE_RESET);
+        ui_shell_load_appearance(&sh, (const uint8_t *)&stored, sizeof stored);
+        ui_shell_render(&sh, fb);
+        surfaces[i] = fb->pixels[0];
+        for (int j = 0; j < i; ++j) assert(surfaces[i] != surfaces[j]);
+    }
+    choose_appearance(&sh, UI_APPEARANCE_PRESET);
+    assert(!memcmp(&original, &sh.settings.appearance, sizeof original));
+    choose_appearance(&sh, UI_APPEARANCE_MODE);
+    choose_appearance(&sh, UI_APPEARANCE_ACCENT);
+    choose_appearance(&sh, UI_APPEARANCE_NOW_PLAYING);
+    choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
+    ui_appearance_t custom = sh.settings.appearance;
+    assert(custom.light && custom.accent == UI_ACCENT_BLUE && custom.solid && custom.high_contrast);
+    choose_appearance(&sh, UI_APPEARANCE_PRESET);
+    assert(sh.settings.appearance.high_contrast);
+    choose_appearance(&sh, UI_APPEARANCE_RESET);
+    assert(!memcmp(&original, &sh.settings.appearance, sizeof original) && ui_shell_is_classic(&sh));
+
+    uint8_t bytes[sizeof custom + 1] = {0};
+    memcpy(bytes, &custom, sizeof custom);
+    ui_shell_load_appearance(&sh, bytes, sizeof custom);
+    assert(!memcmp(&custom, &sh.settings.appearance, sizeof custom));
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[0] == UI_COL_WHITE && ui_shell_is_classic(&sh));
+
+    /* Reject each invalid field, not just bad versions. Don't keep a
+     * previously loaded customization if a replacement is malformed. */
+    const uint8_t invalid[] = {2, UI_PRESET_COUNT, 2, UI_ACCENT_COUNT, 2, 2};
+    for (unsigned i = 0; i < sizeof invalid; ++i) {
+        memcpy(bytes, &custom, sizeof custom);
+        bytes[i] = invalid[i];
+        sh.settings.appearance = custom;
+        ui_shell_load_appearance(&sh, bytes, sizeof custom);
+        assert(!memcmp(&original, &sh.settings.appearance, sizeof original));
+    }
+    memcpy(bytes, &custom, sizeof custom);
+    for (unsigned n = 0; n <= sizeof bytes; ++n) {
+        if (n == sizeof custom) continue;
+        sh.settings.appearance = custom;
+        ui_shell_load_appearance(&sh, bytes, n);
+        assert(!memcmp(&original, &sh.settings.appearance, sizeof original));
+    }
+}
+
+/* The worst covers for text are pure white in Dark and pure black in Light.
+ * Check actual RGB565 extrema, not just how different presets compare. */
+static void test_blur_contrast(ui_fb_t *fb)
+{
+    uint16_t art;
+    ui_album_t album = {.art_pixels = &art, .art_w = 1, .art_h = 1};
+    ui_track_t track = {.title = "Now Playing", .artist = "Artist", .duration_sec = 200};
+    ui_library_t lib = {.albums = &album, .album_count = 1, .tracks = &track, .track_count = 1};
+    for (int light = 0; light <= 1; ++light) {
+        art = light ? UI_COL_BLACK : UI_COL_WHITE;
+        ui_shell_t sh;
+        ui_shell_init(&sh, &lib);
+        sh.playback.track_index = 0;
+        ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        int previous = 0;
+        for (int contrast = 0; contrast <= 1; ++contrast) {
+            if (contrast) choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
+            ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+            ui_shell_render(&sh, fb);
+            /* Invert Light so that larger values always indicate more ink. */
+            int bg = (fb->pixels[0] >> 5) & 63;
+            if (light) bg = 63 - bg;
+            assert(bg > 0 && bg < 26);
+            if (contrast) assert(bg < previous);
+            previous = bg;
+            int darkest = 0;
+            for (int y = 50; y < 150; ++y)
+                for (int x = UI_NP_TEXT_X; x < UI_NP_TEXT_X + UI_NP_TEXT_W; ++x) {
+                    int ink = (fb->pixels[y * UI_FB_W + x] >> 5) & 63;
+                    if (light) ink = 63 - ink;
+                    if (ink > darkest) darkest = ink;
+                }
+            assert(darkest - bg >= 38);
+            ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        }
+    }
+}
+
+static int contains_color(ui_fb_t *fb, int x, int y, int w, int h, uint16_t color)
+{
+    for (int j = y; j < y + h; ++j)
+        for (int i = x; i < x + w; ++i)
+            if (fb->pixels[j * fb->w + i] == color) return 1;
+    return 0;
+}
+
+static void test_accent_surfaces(ui_library_t *lib, ui_fb_t *fb)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    sh.status.battery_pct = 100;
+    for (int light = 0; light < 2; ++light) {
+        sh.settings.appearance.light = light;
+        uint16_t rail[UI_ACCENT_COUNT], thumb[UI_ACCENT_COUNT], unfilled[UI_ACCENT_COUNT];
+        uint16_t numbers[UI_ACCENT_COUNT][UI_TEXT_ROW_H * 24];
+        for (int i = 0; i < UI_ACCENT_COUNT; ++i) {
+            sh.settings.appearance.accent = i;
+            sh.settings.appearance.solid = 1;
+            ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+            sh.playback = (ui_playback_t){.track_index = 0, .elapsed_sec = 5, .volume_pct = 33};
+            ui_shell_render(&sh, fb);
+            int bar = (UI_NP_PROG_Y + 1) * fb->w + UI_NP_PROG_X;
+            uint16_t accent = fb->pixels[bar + 2];
+            assert(contains_color(fb, UI_STATUS_PAUSE_X, UI_STATUS_PAUSE_Y, 14, 15, accent));
+            assert(contains_color(fb, UI_STATUS_BATT_X, UI_STATUS_BATT_Y, 29, 16, accent));
+            unfilled[i] = fb->pixels[bar + UI_NP_PROG_W - 6];
+            assert(unfilled[i] != accent && unfilled[i] != fb->pixels[0]);
+            for (int volume = 0; volume < 2; ++volume) {
+                sh.playback.overlay = volume ? UI_OVERLAY_VOLUME : UI_OVERLAY_SEEK;
+                ui_shell_render(&sh, fb);
+                assert(fb->pixels[bar + UI_NP_PROG_W - 6] == unfilled[i]);
+            }
+            ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+            ui_shell_render(&sh, fb);
+            rail[i] = fb->pixels[(UI_SCROLL_Y + UI_SCROLL_H - 6) * fb->w + UI_SCROLL_X + 1];
+            thumb[i] = fb->pixels[(UI_SCROLL_Y + 5) * fb->w + UI_SCROLL_X + 1];
+            assert(rail[i] != thumb[i] && rail[i] != fb->pixels[0]);
+            ui_shell_goto(&sh, UI_SCREEN_ALBUM_TRACKS, 0);
+            ui_shell_render(&sh, fb);
+            for (int j = 0; j < UI_TEXT_ROW_H; ++j)
+                memcpy(&numbers[i][j * 24], fb->pixels +
+                       (UI_LIST_TOP + UI_TEXT_ROW_PITCH + j) * fb->w + UI_TRACK_NUM_X,
+                       24 * sizeof(uint16_t));
+            for (int j = 0; j < i; ++j) {
+                assert(rail[i] != rail[j] && thumb[i] != thumb[j] && unfilled[i] != unfilled[j]);
+                assert(memcmp(numbers[i], numbers[j], sizeof numbers[i]));
+            }
+        }
+    }
+}
+
+static void test_appearance_pixels(ui_library_t *lib, ui_fb_t *fb)
+{
+    static uint16_t full[UI_FB_W * UI_FB_H];
+    ui_fb_t expected = {full, UI_FB_W, UI_FB_H};
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    for (int light = 0; light <= 1; ++light) {
+        ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        choose_appearance(&sh, UI_APPEARANCE_RESET);
+        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        uint16_t accents[UI_ACCENT_COUNT];
+        for (int i = 0; i < UI_ACCENT_COUNT; ++i) {
+            ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+            sh.playback = (ui_playback_t){.track_index = 0, .elapsed_sec = 60};
+            ui_shell_render(&sh, fb);
+            accents[i] = fb->pixels[(UI_NP_PROG_Y + 1) * UI_FB_W + UI_NP_PROG_X + 8];
+            for (int j = 0; j < i; ++j) assert(accents[i] != accents[j]);
+            ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+            choose_appearance(&sh, UI_APPEARANCE_ACCENT);
+        }
+        assert(accents[UI_ACCENT_NEUTRAL] == (light ? UI_COL_BLACK : UI_COL_WHITE));
+
+        choose_appearance(&sh, UI_APPEARANCE_PRESET); /* Ocean */
+        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        for (int contrast = 0; contrast <= 1; ++contrast) {
+            ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+            if (contrast) choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
+            const ui_screen_t lists[] = {UI_SCREEN_SETTINGS, UI_SCREEN_APPEARANCE,
+                                         UI_SCREEN_BUTTON_SHORTCUTS, UI_SCREEN_ALBUMS};
+            for (unsigned i = 0; i < sizeof lists / sizeof *lists; ++i) {
+                ui_shell_goto(&sh, lists[i], -1);
+                ui_shell_render(&sh, fb);
+                while (1) {
+                    int old = ui_shell_selected(&sh), start = ui_shell_scroll(&sh), y, h;
+                    if (!ui_shell_adjust(&sh, 1)) break;
+                    assert(ui_shell_redraw_selection(&sh, fb, old, start, &y, &h));
+                    ui_shell_render(&sh, &expected);
+                    assert(!memcmp(full, fb->pixels, sizeof full));
+                }
+            }
+            ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+            ui_shell_adjust(&sh, 1);
+            ui_shell_render(&sh, fb);
+            uint16_t background = fb->pixels[0];
+            while (ui_shell_tick(&sh, 16667)) {
+                ui_shell_redraw_deck(&sh, fb);
+                ui_shell_render(&sh, &expected);
+                assert(!memcmp(full, fb->pixels, sizeof full));
+            }
+            for (int solid = 0; solid <= 1; ++solid) {
+                ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+                sh.playback = (ui_playback_t){.track_index = 0};
+                ui_shell_render(&sh, fb);
+                assert((fb->pixels[0] == background) == solid);
+                assert(fb->pixels[(UI_NP_ART_Y + 50) * UI_FB_W + UI_NP_ART_X + 50] != background);
+                test_progress(&sh, fb, accents[UI_ACCENT_TEAL]);
+                ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+                choose_appearance(&sh, UI_APPEARANCE_NOW_PLAYING);
+            }
+        }
+    }
 }
 
 int main(void)
@@ -565,11 +1207,19 @@ int main(void)
         if (fb_pixels[i] != 0)
             non_black++;
     assert(non_black > 40000);
-    test_progress(&shell, &fb);
+    test_progress(&shell, &fb, UI_COL_PROG_FILL);
+    test_appearance_preferences(&lib, &fb);
+    test_appearance_pixels(&lib, &fb);
+    test_accent_surfaces(&lib, &fb);
+    test_blur_contrast(&fb);
     test_browse(&lib, &fb);
     test_random_browse(&lib, &fb);
+    test_click_wheel(&fb);
+    test_button_shortcuts(&lib);
+    test_shortcut_navigation(&lib);
     test_wheel_and_queue(&lib, &fb);
     test_playlists(&lib);
+    test_motion(&lib, &fb, &db);
     browse_close();
 
     /* 4. Pure single-config USB MSC + trial watchdog + commit A/B boot */

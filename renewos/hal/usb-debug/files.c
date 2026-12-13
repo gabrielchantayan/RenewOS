@@ -4,6 +4,7 @@
 #include "rv_api.h"
 #include "rv_libc.h"
 #include "../../../payload/native/bindings.h"
+#include "../../../payload/usb_mode.h"
 
 #define FILE_LIMIT (32u * 1024u * 1024u)
 #define PATH_LIMIT 240u
@@ -146,8 +147,11 @@ RV_ARM static int flush(void)
     uint32_t access[4];
     ((void (*)(void *, unsigned))OSOS_VOLUME_ACCESS_INIT)(access, 0);
     void *fs = ((void *(*)(void *, int))OSOS_VOLUME_ACCESS_GET)(access, 1);
-    void **vtable = *(void ***)fs;
-    int status = ((int (*)(void *))vtable[OSOS_VOLUME_FLUSH_SLOT / 4])(fs);
+    int status = BAD_TRANSFER;
+    if (fs) {
+        void **vtable = *(void ***)fs;
+        status = ((int (*)(void *))vtable[OSOS_VOLUME_FLUSH_SLOT / 4])(fs);
+    }
     ((void (*)(void *))OSOS_VOLUME_ACCESS_DESTROY)(access);
     return status;
 }
@@ -357,6 +361,15 @@ static int begin(void)
 
 static int finish(int rc)
 {
+    /* Normal handoff stops us before unbinding the refusal. After an
+     * unexpected unmount neither a stale handle nor its paths are usable;
+     * a later upload recreates the staging file. */
+    if (!cfw_disk_idle()) {
+        handle = NULL;
+        staging = 0;
+        active = 0;
+        return EXPIRED;
+    }
     rc = close_file(&handle, rc);
     if (staging) {
         int result = File_DeleteLegacyPath(&stage);
@@ -374,7 +387,7 @@ void files_apply(int allowed)
         return;
     __asm__ volatile("" ::: "memory");
     int rc = BAD_TRANSFER;
-    if (allowed) {
+    if (allowed && cfw_disk_idle()) {
         switch (op) {
         case OPEN_READ:
         case OPEN_WRITE:
@@ -418,7 +431,8 @@ void files_stop(void)
 void files_expire(void)
 {
     uint32_t irq = rv_irq_save();
-    int expired = active && state != BUSY && Clock_GetMicroseconds() - last_activity > SESSION_US;
+    int expired = active && (!cfw_disk_idle() ||
+                             (state != BUSY && Clock_GetMicroseconds() - last_activity > SESSION_US));
     if (expired)
         state = BUSY;
     rv_irq_restore(irq);

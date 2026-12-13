@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "shared_track.h"
 #include "../osos.h"
-#include "shared_path.h"
 #include "../../rvx-sdk/rv_libc.h"
 
 enum { TRACK_READ_BUF = 4096 };
@@ -9,13 +8,15 @@ struct input {
     void *file;
     uint32_t size;
     uint32_t buf_start, buf_len;
+    uint32_t position;
+    int io_error;
     uint8_t buf[TRACK_READ_BUF];
 };
 struct span { uint32_t at, end; };
 
 static int read_at(struct input *in, uint32_t at, void *out, uint32_t len)
 {
-    if (at > in->size || len > in->size - at)
+    if (in->io_error || at > in->size || len > in->size - at)
         return 0;
     if (!len)
         return 1;
@@ -23,22 +24,25 @@ static int read_at(struct input *in, uint32_t at, void *out, uint32_t len)
         memcpy(out, in->buf + (at - in->buf_start), len);
         return 1;
     }
-    if (len <= TRACK_READ_BUF) {
-        uint32_t want = in->size - at;
-        if (want > TRACK_READ_BUF)
-            want = TRACK_READ_BUF;
-        uint32_t got = 0;
-        if (osos_file_seek(in->file, at, 0) || osos_file_read(in->file, in->buf, want, &got) ||
-            got < len)
-            return 0;
+    uint32_t want = in->size - at;
+    if (want > TRACK_READ_BUF)
+        want = TRACK_READ_BUF;
+    if (want < len)
+        want = len;
+    uint32_t got;
+    void *buffer = len > TRACK_READ_BUF ? out : in->buf;
+    if ((at != in->position && osos_file_seek(in->file, at, 0)) ||
+        osos_file_read(in->file, buffer, want, &got) || got < len) {
+        in->io_error = 1;
+        return 0;
+    }
+    in->position = at + got;
+    if (buffer != out) {
         in->buf_start = at;
         in->buf_len = got;
-        memcpy(out, in->buf, len);
-        return 1;
+        memcpy(out, buffer, len);
     }
-    uint32_t got = 0;
-    return !osos_file_seek(in->file, at, 0) && !osos_file_read(in->file, out, len, &got) &&
-           got == len;
+    return 1;
 }
 
 static uint32_t be(const uint8_t *b, unsigned count)
@@ -63,16 +67,11 @@ static uint32_t millis(uint64_t units, uint32_t rate)
     return ms <= UINT32_MAX ? ms : 0;
 }
 
-static unsigned lower(unsigned c)
-{
-    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
-}
-
 static int is_text(const char *s, const char *ascii, unsigned len)
 {
     unsigned i;
     for (i = 0; i < len && ascii[i]; i++)
-        if (lower((uint8_t)s[i]) != lower((uint8_t)ascii[i]))
+        if (shared_ascii_lower((uint8_t)s[i]) != shared_ascii_lower((uint8_t)ascii[i]))
             return 0;
     return i == len && !ascii[i];
 }
@@ -340,7 +339,7 @@ static int mp3(struct input *in, struct shared_track *t)
         !mpeg_frame(be(raw, 4), &next) || next.rate != first.rate)
         return 0;
     uint8_t tail[3];
-    if (n >= 128 && read_at(in, in->size - 128, tail, 3) && !memcmp(tail, "TAG", 3))
+    if (!frames && n >= 128 && read_at(in, in->size - 128, tail, 3) && !memcmp(tail, "TAG", 3))
         n -= 128;
     t->sample_rate = first.rate;
     t->duration_ms = frames ? millis((uint64_t)frames * first.samples, first.rate)
@@ -471,17 +470,21 @@ int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int 
                           struct shared_track *track)
 {
     const char *ext = path->text + extension;
-    unsigned len = strlen(ext);
+    int type = shared_audio_type(ext, strlen(ext), allow_flac);
     int (*parse)(struct input *, struct shared_track *) =
-        is_text(ext, "mp3", len) ? mp3 : allow_flac && is_text(ext, "flac", len) ? flac :
-        is_text(ext, "m4a", len) ? m4a : NULL;
+        type == SHARED_MP3 ? mp3 : type == SHARED_FLAC ? flac : type == SHARED_AAC ? m4a : NULL;
     struct input in;
-    if (!parse || osos_file_open(path, 1, &in.file))
+    if (!parse)
         return 0;
-    in.buf_start = in.buf_len = 0;
+    if (osos_file_open(path, 1, &in.file))
+        return -1;
+    in.position = in.buf_start = in.buf_len = 0;
+    in.io_error = osos_file_size(in.file, &in.size) != 0;
     memset(track, 0, sizeof *track);
-    int ok = !osos_file_size(in.file, &in.size) && parse(&in, track);
+    int ok = !in.io_error && parse(&in, track);
     osos_file_close(in.file);
+    if (in.io_error)
+        return -1;
     if (ok)
         track->size = in.size;
     return ok;

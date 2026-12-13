@@ -4,6 +4,8 @@
 
 #include "native/bindings.h"
 #include "patch.h"
+#include "rvx/shared_path.h"
+#include "../rvx-sdk/osos-2.0.5.h"
 
 struct fat_entry {
     uint8_t short_name[11];
@@ -12,11 +14,8 @@ struct fat_entry {
     uint32_t long_slots, last_slot, checksum, long_sector;
 };
 
-struct directory_ref {
-    void *volume;
-    struct fat_entry *entry;
-    uint32_t first_sector, sector, slot, root;
-};
+static struct shared_scan *active_scan;
+static void *scan_task;
 
 struct position {
     void *volume;
@@ -51,6 +50,46 @@ static int is_directory(const struct directory_ref *ref)
     return ref && ref->entry && (ref->entry->attributes & 0x10);
 }
 
+static void *current_task(void)
+{
+    return ((void *(*)(void))ADDR_Thread_GetCurrentRecord)();
+}
+
+void cfw_reprise_scan(struct shared_scan *scan, int enable)
+{
+    void *task = enable ? current_task() : NULL;
+    uint32_t irq = cfw_rvx_lock();
+    if (enable && task && !active_scan) {
+        active_scan = scan;
+        scan_task = task;
+    } else if (!enable && active_scan == scan) {
+        active_scan = NULL;
+        scan_task = NULL;
+    }
+    cfw_rvx_unlock(irq);
+}
+
+/* Only the importing task can dereference its live path. A hint identifies
+ * both ends of one edge of that path, not a globally cached sector/name. */
+static const struct shared_position *scan_position(const struct shared_scan *scan,
+                                                   const struct directory_ref *parent,
+                                                   const char *name)
+{
+    for (unsigned i = 0; i < scan->depth; i++) {
+        const struct shared_hint *h = &scan->path[i];
+        if (!h->position.start || h->volume != parent->volume ||
+            h->parent_sector != parent->sector || h->parent_slot != parent->slot)
+            continue;
+        const char *p = h->name;
+        unsigned j = 0;
+        while (p[j] && p[j] == name[j])
+            j++;
+        if (!p[j] && !name[j])
+            return &h->position;
+    }
+    return NULL;
+}
+
 /* The native matcher builds a fresh reference, including its long-name slots.
  * A seven-letter name fits in one LFN slot, possibly in the preceding sector. */
 PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
@@ -59,6 +98,27 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
                                                    unsigned mode)
 {
     lookup_fn lookup = (lookup_fn)OSOS_FAT_LOOKUP_FROM_SECTOR;
+    if (active_scan && !cursor && !mode) {
+        void *task = current_task();
+        uint32_t state = cfw_rvx_lock();
+        struct shared_scan *scan = task == scan_task ? active_scan : NULL;
+        cfw_rvx_unlock(state);
+        const struct shared_position *pos = scan ? scan_position(scan, parent, name) : NULL;
+        if (pos) {
+            struct directory_ref *match = lookup(NULL, parent, name, work, mode, pos->start);
+            uint32_t irq = cfw_rvx_lock();
+            int valid = active_scan == scan && is_directory(match) &&
+                        match->volume == parent->volume && match->sector == pos->sector &&
+                        match->slot == pos->slot;
+            if (valid)
+                scan->seeded++;
+            cfw_rvx_unlock(irq);
+            if (valid)
+                return match;
+            if (match)
+                ((release_fn)OSOS_FAT_RELEASE_DIRECTORY)(match);
+        }
+    }
     if (cursor || !parent->root || !reprise_name(name))
         return lookup(cursor, parent, name, work, mode, UINT32_MAX);
 
@@ -98,6 +158,11 @@ static void begin_change(void)
 {
     uint32_t irq = cfw_rvx_lock();
     reprise.volume = NULL;
+    if (active_scan) {
+        active_scan->stale = 1;
+        active_scan = NULL;
+        scan_task = NULL;
+    }
     generation++;
     changes_in_progress++;
     cfw_rvx_unlock(irq);

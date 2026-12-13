@@ -16,11 +16,12 @@
 #ifndef RV_API_H
 #define RV_API_H
 #include "rv_text.h"
+#include "rv_panel.h"
 #include <stddef.h>
 #include <stdint.h>
 
 #define RV_API_MAJOR 2
-#define RV_API_MINOR 16
+#define RV_API_MINOR 18
 #define RV_API_VERSION ((RV_API_MAJOR << 16) | RV_API_MINOR)
 
 /* A field of an Apple struct at an offset of the symbols header:
@@ -396,8 +397,13 @@ const struct rv_rect *(rv_gfx_clip)(void);
 /* RV_INPUT_HOLD: the hold switch moved; `delta` is 1 when it locked, 0 when it
  * unlocked. What the input callback returns for it is ignored.
  * RV_INPUT_LONG_PRESS: `button` has been held for about a second; it comes once,
- * and no release follows it. A long press of Menu is the system's. */
-enum rv_input_kind { RV_INPUT_WHEEL, RV_INPUT_PRESS, RV_INPUT_RELEASE, RV_INPUT_HOLD, RV_INPUT_LONG_PRESS };
+ * and no release follows it. Menu goes to the system unless menu_hold is set.
+ * RV_INPUT_MOTION: opt-in signed click-wheel movement before list acceleration.
+ * Consume it to handle the gesture, or return 0 to request normal wheel steps. */
+enum rv_input_kind {
+    RV_INPUT_WHEEL, RV_INPUT_PRESS, RV_INPUT_RELEASE, RV_INPUT_HOLD, RV_INPUT_LONG_PRESS,
+    RV_INPUT_MOTION
+};
 enum rv_button { RV_BUTTON_CENTER, RV_BUTTON_MENU, RV_BUTTON_PREVIOUS, RV_BUTTON_NEXT, RV_BUTTON_PLAY };
 
 struct rv_input {
@@ -462,7 +468,9 @@ struct rv_screen {
     uint8_t kind;
     uint8_t layout;     /* rv_layout, list kinds only */
     uint8_t transition; /* rv_transition, slider and canvas only */
-    uint8_t reserved[3];
+    uint8_t wheel_motion; /* canvas only: offer RV_INPUT_MOTION before RV_INPUT_WHEEL */
+    uint8_t menu_hold;    /* canvas only: offer a held Menu to the input callback */
+    uint8_t reserved;
     const char *(*title_text)(const struct rv_context *ctx);
     union {
         struct {
@@ -781,6 +789,18 @@ void (rv_timer_stop)(rv_extension_handle self, struct rv_timer *timer);
  * for an unknown id. rv_ui_pop closes the top screen when it is the
  * extension's. */
 int (rv_ui_push)(rv_extension_handle self, const char *screen, void *arg);
+/* Visible extra Settings entries, excluding stock and already hosted rows.
+ * UI task only. The borrowed label is NULL past the end. */
+const char *(rv_ui_settings_label)(uint32_t index);
+int (rv_ui_settings_panel)(rv_extension_handle self, struct rv_panel *panel, int event, int arg);
+int (rv_ui_settings_visible)(uint32_t item);
+/* Main (0) and Music (1) editors. Locate yields the native index or
+ * RV_MENU_TOGGLE_ROW + the extension's index. Rows and labels are borrowed. */
+#define RV_MENU_TOGGLE_ROW 0x40000000u
+unsigned (rv_menu_visible_rows)(unsigned menu);
+uint32_t (rv_menu_visible_locate)(unsigned menu, uint32_t position, uint32_t *anchor);
+int (rv_menu_visible_row)(unsigned menu, unsigned row, const char **label);
+void (rv_menu_toggle_row)(unsigned menu, unsigned row);
 void (rv_ui_pop)(rv_extension_handle self);
 /* Redraws the rows of screen `screen` whose text changed and asks a list's
  * `available` again. NULL reads every open screen of the extension again,

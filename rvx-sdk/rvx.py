@@ -71,6 +71,7 @@ WINDOW = 4096
 MIN_MATCH = 3
 CHAIN = 48  # earlier positions tried per match search
 SYMBOLS = ("__data_start", "__data_end", "__bss_end", "rv_module_entry")
+MAX_IMAGE = 2 * 1024 * 1024  # payload/rvx/package.c: link_module includes zero-fill
 RELOCATION_SECTIONS = {
     ".rel.text",
     ".rel.rodata",
@@ -342,6 +343,8 @@ def module_image(values, image, offsets, imports=(), exports=()):
         or bss_end % 4
     ):
         raise ValueError("segment layout is not text, data, bss in order")
+    if bss_end > MAX_IMAGE:
+        raise ValueError(f"module text + data + bss is {bss_end} bytes; limit is {MAX_IMAGE}")
     if (entry & ~1) >= data_start:
         raise ValueError(f"entry outside text: {entry:#x}")
     if entry & 3 == 2:

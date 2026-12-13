@@ -6,6 +6,7 @@
 #include "payload/rvx/internal.h"
 #undef _Static_assert
 #include "payload/rvx/directory.h"
+#include "payload/rvx/shared_path.h"
 #include "rvx-sdk/rv_libc.h"
 
 #include <assert.h>
@@ -37,6 +38,22 @@ static struct listing bounds[20];
 static const struct listing *fixture = tree;
 static unsigned next_calls, open_handles, path_objects;
 static const char *entry_name, *fail_stat;
+static struct shared_scan *running;
+static struct directory_ref current;
+static uint32_t fat_data[0x12c / 4];
+static int fallback, stale;
+static unsigned stat_files, hints;
+
+void cfw_reprise_scan(struct shared_scan *scan, int enable)
+{
+    assert(enable ? !running : running == scan);
+    running = enable ? scan : NULL;
+}
+void rvx_boot_log_u32(const char *prefix, uint32_t value)
+{
+    (void)prefix;
+    (void)value;
+}
 
 static int mock_stat(void *location, void *stat, uint16_t *unused)
 {
@@ -53,6 +70,11 @@ static int mock_stat(void *location, void *stat, uint16_t *unused)
         for (unsigned i = 0; dir->names[i]; i++) {
             if (!strcasecmp(dir->names[i], slash + 1)) {
                 ((uint8_t *)stat)[0] = (dir->directories >> i) & 1;
+                if (!((uint8_t *)stat)[0] && strstr(path->text, ".mp3")) {
+                    stat_files++;
+                    ((uint32_t *)stat)[6] = 100;
+                    ((uint32_t *)stat)[2] = 200;
+                }
                 return 0;
             }
         }
@@ -63,7 +85,22 @@ static int mock_stat(void *location, void *stat, uint16_t *unused)
 static void mock_directory_init(struct osos_directory_iterator *iterator,
                                 const char *path, int recursive)
 {
-    assert(!recursive);
+    assert(!recursive && running);
+    if (stale)
+        running->stale = 1;
+    if (running->depth) {
+        const struct shared_hint *h = &running->path[running->depth - 1];
+        if (h->position.start) {
+            assert(!strcmp(h->name, strrchr(path, '/') + 1));
+            /* Ignored markers can sit between the two retained entries. */
+            assert(h->position.start < h->position.sector);
+            assert((h->position.sector - h->position.start) % 73 == 0);
+            if (!strcmp(path, "/Music"))
+                assert(h->position.start == 333 && h->position.sector == 406);
+            assert(h->position.slot == 1);
+            hints++;
+        }
+    }
     if (!strcmp(path, "/"))
         path = "";
     const struct listing *dir = fixture;
@@ -88,8 +125,16 @@ static int mock_directory_next(struct osos_directory_iterator *iterator,
     *directory = (dir->directories >> index) & 1;
     *hidden = 0;
     *a = 100;
-    *b = 200;
-    *c = 300;
+    *b = *c = 0;
+    current.sector = 333 + index * 73;
+    current.slot = 1;
+    if (entry_name) {
+        uint8_t *bytes = (uint8_t *)fat_data;
+        memcpy(bytes + 0x11, entry_name, strlen(entry_name) + 1);
+        memcpy(bytes + 0x122, &(uint16_t){200}, 2);
+        memcpy(bytes + 0x124, &(uint16_t){300}, 2);
+        fat_data[0x128 / 4] = fallback ? 99 : *a;
+    }
     return entry_name != NULL;
 }
 
@@ -160,7 +205,7 @@ static void mock_file_close(void *handle)
 #define ADDR_File_GetStat mock_stat
 #define osos_directory_init mock_directory_init
 #define MUSIC_TREE_NEXT mock_directory_next
-#define fat_time(dir, name, length, metadata) 1
+#define fat_cursor(dir, hint) ((void)(hint), (struct fat_cursor){(uint8_t *)fat_data, &current})
 #define osos_import_alloc malloc
 #define osos_import_free free
 #define osos_directory_destroy mock_directory_destroy
@@ -178,7 +223,8 @@ static int visit_file(void *context, const struct osos_path *path, unsigned leng
                       unsigned name_offset, unsigned extension_offset, const uint32_t metadata[3])
 {
     struct expectation *expected = context;
-    assert(metadata[0] == 100 && metadata[1] == 200 && metadata[2] == 300);
+    assert(metadata[0] == 100 && metadata[1] == 200 &&
+           metadata[2] == (fallback ? UINT32_MAX : 300));
     const char *text = expected->paths[expected->count++];
     assert(text && !path->volume && !strcmp(path->text, text) && strlen(text) == length);
     const char *name = strrchr(text, '/') + 1;
@@ -213,7 +259,30 @@ int main(int argc, char **argv)
         {NULL, {NULL}, 0},
     };
     const char *const configured[] = {"/Archive/Live/original.flac", "/Music/first.mp3", NULL};
-    if (!strcmp(argv[1], "visitor-cancellation")) {
+    if (!strcmp(argv[1], "storage-changes")) {
+        /* Reuse the same process for successive mounts. Keep the parent
+         * listing and the surviving file unchanged while policy changes. */
+        bounds[0] = (struct listing){"", {"Music", "Archive"}, 3};
+        bounds[1] = (struct listing){"/Music", {"first.mp3"}, 0};
+        bounds[2] = (struct listing){"/Archive", {"new.mp3"}, 0};
+        fixture = bounds;
+        expected.paths = configured + 1;
+        config = "database scan paths: /Music";
+        assert(rvx_music_tree_walk(visit_file, NULL, &expected) == RVX_MUSIC_TREE_COMPLETE);
+        assert(expected.count == 1 && !running);
+        config = "database scan paths: /Music:/Archive";
+        bounds[1].names[1] = "database.ignore";
+        const char *const changed[] = {"/Archive/new.mp3", NULL};
+        expected.paths = changed;
+        expected.count = 0;
+        assert(rvx_music_tree_walk(visit_file, NULL, &expected) == RVX_MUSIC_TREE_COMPLETE);
+        assert(expected.count == 1 && !running);
+        bounds[1].names[1] = NULL;
+        bounds[2].names[0] = NULL;
+        expected.paths = configured + 1;
+        expected.count = 0;
+        found = 1;
+    } else if (!strcmp(argv[1], "visitor-cancellation")) {
         expected.stop_after = found = 1;
         want = RVX_MUSIC_TREE_CANCELLED;
     } else if (!strcmp(argv[1], "poll-cancellation")) {
@@ -255,6 +324,15 @@ int main(int argc, char **argv)
         fixture = bounds;
         expected.paths = bounded;
         found = 1;
+    } else if (!strcmp(argv[1], "stat-fallback") || !strcmp(argv[1], "stale")) {
+        fixture = custom;
+        expected.paths = configured + 1;
+        found = 1;
+        config = "database scan paths: /Music";
+        fallback = !strcmp(argv[1], "stat-fallback");
+        stale = !fallback;
+        if (stale)
+            want = RVX_MUSIC_TREE_UNAVAILABLE;
     } else if (!strcmp(argv[1], "configured-roots") || !strcmp(argv[1], "volume-root") ||
                !strcmp(argv[1], "default-volume-root")) {
         fixture = custom;
@@ -268,7 +346,10 @@ int main(int argc, char **argv)
         assert(!strcmp(argv[1], "marker-inheritance"));
     }
     assert(rvx_music_tree_walk(visit_file, cancel, &expected) == want);
-    assert(expected.count == found && !open_handles && !path_objects);
+    assert(expected.count == found && !open_handles && !path_objects && !running);
+    assert(stat_files == (unsigned)fallback);
+    if (!strcmp(argv[1], "default-volume-root"))
+        assert(hints == 1);
     if (cancel)
         assert(next_calls == expected.cancel_after);
     return 0;

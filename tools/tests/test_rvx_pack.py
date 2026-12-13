@@ -39,6 +39,14 @@ class PackTests(unittest.TestCase):
                 "", Path(directory) / "probe.rvx", toml, [], manifest.OLDEST_API, None
             )
 
+    def test_module_size_includes_zero_fill(self):
+        symbols = dict(zip(rvx.SYMBOLS, (4, 8, 2 * 1024 * 1024, 0)))
+        image = rvx.module_image(symbols, bytes(8), [])
+        self.assertEqual(sum(rvx.MODULE.unpack_from(image)[:3]), 2 * 1024 * 1024)
+        symbols["__bss_end"] += 4
+        with self.assertRaisesRegex(ValueError, "limit is 2097152"):
+            rvx.module_image(symbols, bytes(8), [])
+
     def test_refuses_a_manifest_below_the_layout_floor(self):
         for api in ("1.101", "2.11"):
             with (
