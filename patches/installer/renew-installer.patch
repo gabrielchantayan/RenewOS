@@ -18,7 +18,7 @@ index ac5d782..82d6496 100644
 @@ -1,5 +1,6 @@
  {
    "name": "repriseos-installer",
-+  "version": "0.3.5",
++  "version": "0.3.6",
    "private": true,
    "license": "GPL-3.0-only",
    "type": "module",
@@ -47,7 +47,7 @@ index 84f9e1b..a209cc9 100644
  [[package]]
  name = "repriseos-installer"
 -version = "0.3.4"
-+version = "0.3.5"
++version = "0.3.6"
  dependencies = [
 + "cc",
   "plist",
@@ -61,7 +61,7 @@ index f5b813b..8409485 100644
  [package]
  name = "repriseos-installer"
 -version = "0.3.4"
-+version = "0.3.5"
++version = "0.3.6"
  license = "GPL-3.0-only"
 -description = "RepriseOS installer for iPod Classic"
 +description = "RenewOS installer for iPod Classic"
@@ -159,7 +159,7 @@ diff --git a/src-tauri/src/install/migration.rs b/src-tauri/src/install/migratio
 index 6152466..26d57b1 100644
 --- a/src-tauri/src/install/migration.rs
 +++ b/src-tauri/src/install/migration.rs
-@@ -1,10 +1,18 @@
+@@ -1,10 +1,22 @@
 -use super::{transfer::Upload, Result};
 +use super::{private_assets::PrivateAssets, transfer::Upload, Result};
  use crate::extensions::package::{parse, Package};
@@ -171,6 +171,10 @@ index 6152466..26d57b1 100644
 +const LEGACY: &str = "/Revola/Extensions/";
 +const MANAGED: &[&str] = &[
 +    "appearance",
++    "renewos-v2",
++    "usb-debug",
++    "codec",
++    "flac",
 +    "album-artists",
 +    "library-sorting",
 +    "playback-log",
@@ -380,7 +384,7 @@ new file mode 100644
 index 0000000..ffa7a1d
 --- /dev/null
 +++ b/src-tauri/src/install/migration/tests/renewos.rs
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,364 @@
 +use super::*;
 +use reprise_bundle::{sha256, Asset, Component, Manifest, Purpose};
 +use reprise_device::firmware::Compatibility;
@@ -391,7 +395,6 @@ index 0000000..ffa7a1d
 +const FIRMWARE: u32 = 0x660eb6ff;
 +const CORE: &[&str] = &[
 +    "album_artists",
-+    "appearance",
 +    "clicker_modes",
 +    "dsp",
 +    "equalizer",
@@ -425,7 +428,7 @@ index 0000000..ffa7a1d
 +        (0, 0x464d5652u32),
 +        (4, 5),
 +        (8, API),
-+        (12, if id == "dsp" { 4 } else { 0 }),
++        (12, if matches!(id, "dsp" | "codec") { 4 } else { 0 }),
 +        (16, 1),
 +        (24, strings.len() as u32),
 +    ] {
@@ -476,7 +479,7 @@ index 0000000..ffa7a1d
 +        (
 +            "extensions".into(),
 +            component(
-+                "reprise-core-extensions-v1",
++                "renewos-core-extensions-v2",
 +                CORE.iter()
 +                    .map(|&key| {
 +                        (
@@ -494,8 +497,12 @@ index 0000000..ffa7a1d
 +        (
 +            "renewos_assets".into(),
 +            component(
-+                "renewos-assets-v1",
++                "renewos-assets-v2",
 +                vec![
++                    ("renewos_v2", rvx("renewos-v2", FIRMWARE, None)),
++                    ("usb_debug", rvx("usb-debug", FIRMWARE, None)),
++                    ("codec", rvx("codec", FIRMWARE, None)),
++                    ("flac", rvx("flac", FIRMWARE, Some("codec"))),
 +                    ("library_sorting", rvx("library-sorting", FIRMWARE, None)),
 +                    ("playback_log", rvx("playback-log", FIRMWARE, Some("dsp"))),
 +                    ("theme", THEME.to_vec()),
@@ -507,7 +514,7 @@ index 0000000..ffa7a1d
 +        schema: 2,
 +        purpose: Purpose::Development,
 +        version: "1.0.0".into(),
-+        minimum_installer_version: "0.3.5".into(),
++        minimum_installer_version: "0.3.6".into(),
 +        compatibility: Compatibility {
 +            target: "classic".into(),
 +            hardware_versions: vec![0x00130000],
@@ -531,7 +538,7 @@ index 0000000..ffa7a1d
 +        zip.write_all(&data).unwrap();
 +    }
 +    zip.finish().unwrap();
-+    VerifiedBundle::load_local_zip(&path, "0.3.5").unwrap()
++    VerifiedBundle::load_local_zip(&path, "0.3.6").unwrap()
 +}
 +
 +fn existing(path: &str, id: &str) -> DiskExtension {
@@ -567,6 +574,8 @@ index 0000000..ffa7a1d
 +            existing("/Revola/Extensions/Renamed Queue.RVX", "playback-queue"),
 +            existing("/Reprise/Extensions/Library-Sorting.RVX", "unrelated"),
 +            existing("/Reprise/Extensions/other.rvx", "homebrew"),
++            existing("/Reprise/Extensions/Renamed Shell.rvx", "renewos-v2"),
++            existing("/Reprise/Extensions/USB-DEBUG.rvx", "usb-debug"),
 +        ],
 +    };
 +    let bundle = bundle(None);
@@ -576,7 +585,10 @@ index 0000000..ffa7a1d
 +    assert_eq!(
 +        planned(&migration),
 +        BTreeMap::from([
-+            (inventory.files[0].path.clone(), true),
++            (inventory.files[4].path.clone(), true),
++            (inventory.files[5].path.clone(), true),
++            ("/Reprise/Extensions/codec.rvx".into(), false),
++            ("/Reprise/Extensions/flac.rvx".into(), false),
 +            (inventory.files[1].path.clone(), true),
 +            ("/Reprise/Extensions/album-artists.rvx".into(), false),
 +            (
@@ -601,7 +613,7 @@ index 0000000..ffa7a1d
 +    let first = plan(&bundle, Some(&inventory), None).unwrap();
 +    assert!(first.record);
 +    let paths = planned(&first);
-+    assert!(paths.contains_key(&inventory.files[0].path));
++    assert!(!paths.contains_key(&inventory.files[0].path));
 +    assert!(paths.contains_key(&inventory.files[1].path));
 +    assert!(!paths.contains_key(&inventory.files[3].path));
 +    assert!(!paths.contains_key("/Reprise/Extensions/homebrew.rvx"));
@@ -616,7 +628,7 @@ index 0000000..ffa7a1d
 +    let fresh: BTreeMap<_, _> = CORE
 +        .iter()
 +        .copied()
-+        .chain(["library_sorting", "playback_log"])
++        .chain(["library_sorting", "playback_log", "renewos_v2", "usb_debug", "codec", "flac"])
 +        .map(|key| {
 +            (
 +                format!("/Reprise/Extensions/{}.rvx", key.replace('_', "-")),
@@ -666,15 +678,15 @@ index 0000000..ffa7a1d
 +        .to_string()
 +        .contains("extension inventory"));
 +    assert!(inventory_error(vec![
-+        existing("/Reprise/Extensions/appearance.rvx", "appearance"),
-+        existing("/Revola/Extensions/renamed.rvx", "appearance"),
++        existing("/Reprise/Extensions/renewos-v2.rvx", "renewos-v2"),
++        existing("/Revola/Extensions/renamed.rvx", "renewos-v2"),
 +    ])
 +    .contains("Multiple installed files"));
 +    for path in [
 +        "/Revola/Extensions/Custom?.rvx",
 +        "/Revola/Extensions/Subfolder/Custom.rvx",
 +    ] {
-+        assert!(inventory_error(vec![existing(path, "appearance")]).contains("Cannot replace"));
++        assert!(inventory_error(vec![existing(path, "renewos-v2")]).contains("Cannot replace"));
 +    }
 +}
 +
@@ -717,7 +729,7 @@ index 0000000..ffa7a1d
 +            .unwrap();
 +    let inventory = ExtensionInventory::default();
 +    let fresh = plan(&bundle, Some(&inventory), None).unwrap();
-+    assert_eq!(fresh.files.len(), 13);
++    assert_eq!(fresh.files.len(), 16);
 +    assert!(fresh.record);
 +    assert!(fresh.files.iter().any(|file| file.name == "clicker_modes"));
 +
@@ -730,7 +742,7 @@ index 0000000..ffa7a1d
 +        None,
 +    )
 +    .unwrap();
-+    assert_eq!(repeat.files.len(), 6);
++    assert_eq!(repeat.files.len(), 9);
 +    assert!(!repeat.record);
 +    assert!(repeat
 +        .files
@@ -1149,7 +1161,7 @@ index e908e3b..528bee6 100644
 +    let hash = format!("{:x}", Sha256::digest(asset));
 +    let manifest = serde_json::json!({
 +        "schema": 2, "purpose": "development", "version": "1.0.0",
-+        "minimum_installer_version": "0.3.5",
++        "minimum_installer_version": "0.3.6",
 +        "compatibility": firmware::current().compatibility,
 +        "components": {
 +            "osos": {"format": "reprise-osos-recipe-v2", "files": {"recipe": hash, "data": hash}}
@@ -1410,7 +1422,7 @@ index 085ec2a..88f5eab 100644
 -  "productName": "RepriseOS Installer",
 -  "identifier": "com.lukasgreicius.repriseos.installer",
 +  "productName": "RenewOS Installer",
-+  "version": "0.3.5",
++  "version": "0.3.6",
 +  "identifier": "com.gabrielchantayan.renewos.installer",
    "build": {
      "beforeDevCommand": "pnpm dev",

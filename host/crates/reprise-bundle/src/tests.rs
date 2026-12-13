@@ -130,7 +130,7 @@ fn renewos_assets_validate_exact_set_and_installer_floor() {
     assert!(bad.validate("0.3.5").is_err());
     for (key, value) in [
         ("theme", None),
-        ("font", Some(hash)),
+        ("font", Some(hash.clone())),
         ("theme", Some("0".repeat(64))),
     ] {
         let mut bad = manifest.clone();
@@ -142,6 +142,35 @@ fn renewos_assets_validate_exact_set_and_installer_floor() {
         }
         assert!(bad.validate("0.3.5").is_err(), "{key}");
     }
+
+    let assets = manifest.components.get_mut("renewos_assets").unwrap();
+    assets.format = "renewos-assets-v2".into();
+    let added = ["renewos_v2", "usb_debug", "codec", "flac"];
+    for key in added {
+        assets.files.insert(key.into(), hash.clone());
+    }
+    let core = manifest.components.get_mut("extensions").unwrap();
+    core.format = "renewos-core-extensions-v2".into();
+    core.files.remove("appearance");
+    assert!(manifest.validate("0.3.6").is_err());
+    manifest.minimum_installer_version = "0.3.6".into();
+    assert!(manifest.validate("0.3.5").is_err());
+    assert!(manifest.validate("0.3.6").is_ok());
+    for key in added {
+        let mut bad = manifest.clone();
+        bad.components
+            .get_mut("renewos_assets")
+            .unwrap()
+            .files
+            .remove(key);
+        assert!(bad.validate("0.3.6").is_err(), "{key}");
+    }
+    let mut bad = manifest.clone();
+    bad.components.remove("renewos_assets");
+    assert!(bad.validate("0.3.6").is_err());
+    let core = manifest.components.get_mut("extensions").unwrap();
+    core.files.insert("appearance".into(), hash);
+    assert!(manifest.validate("0.3.6").is_err());
 }
 
 #[test]

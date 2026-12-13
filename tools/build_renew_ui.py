@@ -11,14 +11,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-from core_extensions import PINS
+from core_extensions import PINS, RENEW_EXTRAS, local_rvx
 from renew_apple_assets import add_symbols, copy_font, inputs
 from renew_sources import ROOT, publish, stage, stage_native_flac
 
 SDK = ROOT / "rvx-sdk"
 THEME = ROOT / "themes/renew-dark"
 PRIVATE = ROOT / "build/renew-ui-private"
-EXTRA_EXTENSIONS = ("library-sorting", "playback-log")
+HAL = ROOT / "renewos-v2/hal"
+IN_TREE = {"renewos-v2": HAL / "renewos_v2_rvx", "usb-debug": HAL / "usb-debug"}
+CODECS = ("codec", "flac")
 
 
 def cross_prefix(prefix):
@@ -57,32 +59,33 @@ def compile_theme(source, folder, work, output, extension=None):
     shutil.copyfile(work / "renew-dark/renew-dark.rvt", output / "renew-dark.rvt")
 
 
-def _build_native_flac(work, output, make_args):
+def _build_extensions(work, output, make_args):
     source = stage_native_flac(output.parent / "Native-FLAC-Source")
-    for package in ("codec", "flac"):
-        obj = work / "native-flac" / package
+    packages = {name: source / "extensions" / name for name in CODECS}
+    for package, directory in (packages | IN_TREE).items():
+        obj = work / "obj" / package
         subprocess.run(
             ["make", "-j", "4", "all", *make_args, f"OUT={obj}"],
-            cwd=source / "extensions" / package,
+            cwd=directory,
             check=True,
         )
         artifact = f"{package}.rvx"
-        shutil.copyfile(obj / artifact, output / "Extensions" / artifact)
+        (obj / artifact).rename(output / "Extensions" / artifact)
 
 
-def build(prefix, private_apple_assets=False, *, with_flac=False):
+def build(prefix, private_apple_assets=False):
     private = inputs() if private_apple_assets else None
     prefix = cross_prefix(prefix)
-    variant = "renew-ui-flac" if with_flac else "renew-ui"
-    source = stage("extensions", ROOT / ".build" / variant / "extensions")
-    # The old migration binaries predate the current descriptor ABI. Rebuild
-    # the same IDs alongside the fork's packages at the pinned source revision.
-    extensions = (*json.loads(PINS.read_text()), *EXTRA_EXTENSIONS)
+    source = stage("extensions", ROOT / ".build/renew-ui/extensions")
+    # The pinned patch includes the read-only Album Artists lookup. Appearance
+    # is built for the legacy evidence record and private theme catalog only.
+    packages = (*json.loads(PINS.read_text()), *RENEW_EXTRAS)
+    extensions = [name for name in packages if name not in IN_TREE and name not in CODECS]
     appearance = source / "extensions/appearance"
     shutil.copyfile(
         THEME / "assets/lossless-mark.png", appearance / "assets/lossless-mark.png"
     )
-    destination = ROOT / "build" / variant
+    destination = ROOT / "build/renew-ui"
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".renew-ui-", dir=destination.parent
@@ -106,9 +109,15 @@ def build(prefix, private_apple_assets=False, *, with_flac=False):
             cwd=source,
             check=True,
         )
-        shutil.copytree(work / "obj/Extensions", output / "Extensions")
-        if with_flac:
-            _build_native_flac(work, output, make_args)
+        output.mkdir(parents=True)
+        (work / "obj/Extensions").rename(output / "Extensions")
+        disabled = output / "Extensions.disabled/appearance.rvx"
+        disabled.parent.mkdir()
+        local_rvx(output, "appearance").rename(disabled)
+        _build_extensions(work, output, make_args)
+        for name in packages:
+            if name != "appearance":
+                local_rvx(output, name)
         theme = work / "theme"
         stage_theme(source, theme)
         compile_theme(source, theme, work / "theme-output", output / "Themes")
@@ -124,7 +133,7 @@ def build(prefix, private_apple_assets=False, *, with_flac=False):
                         sys.executable,
                         SDK / "assets.py",
                         appearance / "manifest.toml",
-                        output / "Extensions/appearance.rvx",
+                        disabled,
                     ],
                     stdout=stream,
                     check=True,
@@ -144,14 +153,9 @@ def main():
         action="store_true",
         help="Use separately licensed local SF font and symbol inputs on macOS",
     )
-    parser.add_argument(
-        "--with-flac",
-        action="store_true",
-        help="Build experimental native FLAC and its Codec library for manual installation",
-    )
     args = parser.parse_args()
     try:
-        print(build(args.cross_prefix, args.private_apple_assets, with_flac=args.with_flac))
+        print(build(args.cross_prefix, args.private_apple_assets))
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

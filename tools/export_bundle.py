@@ -18,7 +18,7 @@ from patching.recipes import INTERFACE, fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM_INSTALLER_VERSION = "0.3.4"
-RENEW_MINIMUM_INSTALLER_VERSION = "0.3.5"
+RENEW_MINIMUM_INSTALLER_VERSION = "0.3.6"
 PUBLIC_RENEW_UI = ROOT / "build/renew-ui/Reprise"
 
 
@@ -78,14 +78,12 @@ def export(
         )
         if renew_ui_dir is not None:
             spec["components"]["renewos_assets"] = {
-                "format": "renewos-assets-v1",
+                "format": "renewos-assets-v2",
                 "files": {
-                    "library_sorting": str(
-                        core_extensions.local_rvx(renew_ui_dir, "library-sorting")
-                    ),
-                    "playback_log": str(
-                        core_extensions.local_rvx(renew_ui_dir, "playback-log")
-                    ),
+                    **{
+                        name.replace("-", "_"): str(core_extensions.local_rvx(renew_ui_dir, name))
+                        for name in core_extensions.RENEW_EXTRAS
+                    },
                     "theme": str(
                         core_extensions.public_asset(
                             renew_ui_dir, "Themes/renew-dark.rvt"

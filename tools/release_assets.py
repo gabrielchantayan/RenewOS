@@ -10,6 +10,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import bundle
+from export_bundle import PUBLIC_RENEW_UI
+from renew_acceptance import verify_device_evidence
 from release import ROOT, sdk_name
 
 
@@ -24,7 +27,7 @@ def invoke(reprise, *arguments):
     return json.loads(result.stdout)
 
 
-def collect(directory, output, reprise, seed, key, version):
+def collect(directory, output, reprise, seed, key, version, *, renew_device_evidence=None):
     if output.exists() or output.is_symlink():
         raise ValueError(f"Release asset directory already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +40,13 @@ def collect(directory, output, reprise, seed, key, version):
         target = "classic"
         package = staging / target
         shutil.copytree(directory / target / "package", package)
+        manifest = json.loads(bundle.read(package / "manifest.json", 256 * 1024))
+        if "renewos_assets" in manifest["components"]:
+            if not renew_device_evidence:
+                raise ValueError("Signing RenewOS requires --renew-device-evidence")
+            verify_device_evidence(
+                renew_device_evidence, directory / target, PUBLIC_RENEW_UI, manifest
+            )
         invoke(reprise, "sign", "--directory", package, "--seed", seed)
         report = invoke(reprise, "inspect", "--directory", package, "--key", key)
         manifest = report["manifest"]
@@ -83,6 +93,7 @@ def main():
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--renew-device-evidence", type=Path)
     args = parser.parse_args()
     collect(
         args.directory,
@@ -91,6 +102,7 @@ def main():
         args.seed,
         args.key,
         args.version,
+        renew_device_evidence=args.renew_device_evidence,
     )
 
 

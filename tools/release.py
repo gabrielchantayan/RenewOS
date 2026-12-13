@@ -19,6 +19,7 @@ from version import identity, valid_version
 
 import build
 import firmware
+from renew_acceptance import verify_device_evidence
 
 ROOT = build.ROOT
 
@@ -154,9 +155,17 @@ def main():
     parser.add_argument(
         "--renew-ui-dir", type=Path, help="Public build/renew-ui/Reprise directory"
     )
+    parser.add_argument(
+        "--renew-device-evidence", type=Path,
+        help="Device acceptance JSON for the exact RenewOS recipe, extensions, disabled Appearance and theme",
+    )
     parser.add_argument("--minimum-installer-version")
     parser.add_argument("--out", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args()
+    if args.renew_device_evidence and not args.renew_ui_dir:
+        parser.error("--renew-device-evidence requires --renew-ui-dir")
+    if args.tag and args.renew_ui_dir and not args.renew_device_evidence:
+        parser.error("Tagged RenewOS publication requires --renew-device-evidence")
     minimum = export_bundle.minimum_installer_version(
         args.minimum_installer_version, args.renew_ui_dir
     )
@@ -191,12 +200,24 @@ def main():
             args.extension_dir,
             renew_ui_dir=renew_ui_dir,
         )
+        if args.renew_device_evidence:
+            try:
+                verify_device_evidence(
+                    args.renew_device_evidence,
+                    output / "classic",
+                    renew_ui_dir,
+                    json.loads((output / "classic/package/manifest.json").read_text()),
+                )
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
         archive_sdk(output, args.tag or "HEAD")
         if args.tag:
             archive_sources(output, args.tag, rockbox, dependencies)
         destination = args.out.absolute()
         publish(output, destination)
     print(f"Built {info['version']}: {destination / 'classic' / 'repriseos.zip'}")
+    if renew_ui_dir and not args.renew_device_evidence:
+        print("RenewOS candidate only: on-device acceptance not verified.")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import rvx
 ROOT = Path(__file__).resolve().parents[1]
 PINS = ROOT / "firmware/core-extensions.json"
 MAX_RVX_BYTES = 16 * 1024 * 1024
+RENEW_EXTRAS = ("library-sorting", "playback-log", "renewos-v2", "usb-debug", "codec", "flac")
 
 
 def public_asset(directory, relative):
@@ -70,13 +71,19 @@ def local_rvx(directory, identifier):
 
 def resolve(directory, local=None, *, renew_ui_dir=None):
     files = {}
+    if renew_ui_dir is not None:
+        if (renew_ui_dir / "Extensions/appearance.rvx").exists():
+            raise ValueError("Remove active Appearance and rebuild the RenewOS UI")
+        return {
+            "format": "renewos-core-extensions-v2",
+            "files": {
+                package_id.replace("-", "_"): str(local_rvx(renew_ui_dir, package_id))
+                for package_id in json.loads(PINS.read_text())
+                if package_id != "appearance"
+            },
+        }
     for package_id, pin in json.loads(PINS.read_text()).items():
         filename = f"{package_id}.rvx"
-        if renew_ui_dir is not None:
-            files[package_id.replace("-", "_")] = str(
-                local_rvx(renew_ui_dir, package_id)
-            )
-            continue
         if local is None:
             tag = f"{package_id}/v{pin['version']}"
             url = f"https://github.com/RepriseOS/extensions/releases/download/{tag}/{filename}"
