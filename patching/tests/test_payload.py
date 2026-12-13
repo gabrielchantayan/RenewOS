@@ -41,7 +41,12 @@ class PayloadTests(unittest.TestCase):
                         flags.extend(["-I", str(root / "rvx-sdk")])
                     if name == "player":
                         flags.extend(
-                            ["-I", str(root / "renewos/ui"), "-I", str(root / "renewos/lib")]
+                            [
+                                "-I",
+                                str(root / "renewos/ui"),
+                                "-I",
+                                str(root / "renewos/lib"),
+                            ]
                         )
                         flags.extend(
                             ["-Wl,-dead_strip"]

@@ -344,7 +344,9 @@ def module_image(values, image, offsets, imports=(), exports=()):
     ):
         raise ValueError("segment layout is not text, data, bss in order")
     if bss_end > MAX_IMAGE:
-        raise ValueError(f"module text + data + bss is {bss_end} bytes; limit is {MAX_IMAGE}")
+        raise ValueError(
+            f"module text + data + bss is {bss_end} bytes; limit is {MAX_IMAGE}"
+        )
     if (entry & ~1) >= data_start:
         raise ValueError(f"entry outside text: {entry:#x}")
     if entry & 3 == 2:

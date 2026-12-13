@@ -158,7 +158,8 @@ def main():
         "--renew-ui-dir", type=Path, help="Public build/renew-ui/Reprise directory"
     )
     parser.add_argument(
-        "--renew-device-evidence", type=Path,
+        "--renew-device-evidence",
+        type=Path,
         help="Device acceptance JSON for the exact RenewOS recipe, extensions, disabled Appearance and theme",
     )
     parser.add_argument("--minimum-installer-version")

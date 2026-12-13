@@ -12,8 +12,8 @@ from pathlib import Path
 
 import bundle
 from export_bundle import PUBLIC_RENEW_UI
-from renew_acceptance import verify_device_evidence
 from release import ROOT, sdk_name
+from renew_acceptance import verify_device_evidence
 
 
 def invoke(reprise, *arguments):
@@ -27,7 +27,9 @@ def invoke(reprise, *arguments):
     return json.loads(result.stdout)
 
 
-def collect(directory, output, reprise, seed, key, version, *, renew_device_evidence=None):
+def collect(
+    directory, output, reprise, seed, key, version, *, renew_device_evidence=None
+):
     if output.exists() or output.is_symlink():
         raise ValueError(f"Release asset directory already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -114,7 +114,13 @@ fn renewos_assets_validate_exact_set_and_installer_floor() {
     assert!(manifest.validate("0.3.4").is_ok());
 
     let required = [
-        "library_sorting", "playback_log", "theme", "renewos", "usb_debug", "codec", "flac",
+        "library_sorting",
+        "playback_log",
+        "theme",
+        "renewos",
+        "usb_debug",
+        "codec",
+        "flac",
     ];
     manifest.components.insert(
         "renewos_assets".into(),

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import struct
 import subprocess
 import sys
@@ -25,25 +24,34 @@ if str(TOOLS_DIR) not in sys.path:
 
 import build_renew_db as rdb  # noqa: E402
 
-
 # --- Synthetic minimal valid binary media builders ---
 
-FAKE_JPEG_FLAC = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FLAC_FRONT_COVER_BYTES_0123456789\xff\xd9"
-FAKE_JPEG_BACK = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FLAC_BACK_COVER_NOT_PREFERRED\xff\xd9"
-FAKE_JPEG_MP3 = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01MP3_ID3V23_APIC_COVER_BYTES_ABCDEF\xff\xd9"
+FAKE_JPEG_FLAC = (
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FLAC_FRONT_COVER_BYTES_0123456789\xff\xd9"
+)
+FAKE_JPEG_BACK = (
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FLAC_BACK_COVER_NOT_PREFERRED\xff\xd9"
+)
+FAKE_JPEG_MP3 = (
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01MP3_ID3V23_APIC_COVER_BYTES_ABCDEF\xff\xd9"
+)
 FAKE_PNG_MP3_V24 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR_ID3V24_PNG_COVER_BYTES"
 FAKE_PNG_ALAC = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR_ALAC_COVR_PNG_BYTES_987654"
 FAKE_JPEG_FOLDER = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FOLDER_COVER_JPG_BYTES\xff\xd9"
-FAKE_JPEG_FOLDER_LOW = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01LOWER_PRIORITY_FOLDER_JPG\xff\xd9"
+FAKE_JPEG_FOLDER_LOW = (
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01LOWER_PRIORITY_FOLDER_JPG\xff\xd9"
+)
 
 
 def _syncsafe_encode(val: int) -> bytes:
-    return bytes([
-        (val >> 21) & 0x7F,
-        (val >> 14) & 0x7F,
-        (val >> 7) & 0x7F,
-        val & 0x7F,
-    ])
+    return bytes(
+        [
+            (val >> 21) & 0x7F,
+            (val >> 14) & 0x7F,
+            (val >> 7) & 0x7F,
+            val & 0x7F,
+        ]
+    )
 
 
 def make_flac(
@@ -84,7 +92,7 @@ def make_flac(
         blocks.append((4, bytes(vc)))
 
     # PICTURE blocks
-    for pic_type, mime, img_bytes in (pictures or []):
+    for pic_type, mime, img_bytes in pictures or []:
         mime_b = mime.encode("ascii")
         desc_b = b"cover"
         pb = bytearray()
@@ -109,7 +117,9 @@ def make_flac(
     return bytes(out)
 
 
-def _id3_text_frame(fid: bytes, text: str, version: int = 3, encoding: int = 3) -> bytes:
+def _id3_text_frame(
+    fid: bytes, text: str, version: int = 3, encoding: int = 3
+) -> bytes:
     if version == 3 and encoding == 3:
         # ID3v2.3 standard encodings are 0 (latin-1) or 1 (UTF-16 with BOM)
         encoding = 1
@@ -119,7 +129,11 @@ def _id3_text_frame(fid: bytes, text: str, version: int = 3, encoding: int = 3) 
         payload = b"\x01" + text.encode("utf-16")
     else:
         payload = b"\x03" + text.encode("utf-8")
-    size_bytes = struct.pack(">I", len(payload)) if version == 3 else _syncsafe_encode(len(payload))
+    size_bytes = (
+        struct.pack(">I", len(payload))
+        if version == 3
+        else _syncsafe_encode(len(payload))
+    )
     return fid + size_bytes + b"\x00\x00" + payload
 
 
@@ -147,8 +161,19 @@ def _id3_apic_frame(
         desc_b = desc.encode("utf-8") + b"\x00"
     else:
         desc_b = desc.encode("latin-1") + b"\x00"
-    payload = bytes([encoding]) + mime.encode("ascii") + b"\x00" + bytes([pic_type]) + desc_b + img_bytes
-    size_bytes = struct.pack(">I", len(payload)) if version == 3 else _syncsafe_encode(len(payload))
+    payload = (
+        bytes([encoding])
+        + mime.encode("ascii")
+        + b"\x00"
+        + bytes([pic_type])
+        + desc_b
+        + img_bytes
+    )
+    size_bytes = (
+        struct.pack(">I", len(payload))
+        if version == 3
+        else _syncsafe_encode(len(payload))
+    )
     return b"APIC" + size_bytes + b"\x00\x00" + payload
 
 
@@ -220,11 +245,15 @@ def make_m4a(
     ftyp = _mp4_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42isom")
 
     # mvhd (v0): 4B ver/flags, 4B ctime, 4B mtime, 4B timescale, 4B duration, rest zeros
-    mvhd_payload = struct.pack(">IIIII", 0, 0, 0, 1000, duration_sec * 1000) + (b"\x00" * 80)
+    mvhd_payload = struct.pack(">IIIII", 0, 0, 0, 1000, duration_sec * 1000) + (
+        b"\x00" * 80
+    )
     mvhd = _mp4_box(b"mvhd", mvhd_payload)
 
     # mdhd (v0)
-    mdhd_payload = struct.pack(">IIIIIHH", 0, 0, 0, sample_rate, sample_rate * duration_sec, 0, 0)
+    mdhd_payload = struct.pack(
+        ">IIIIIHH", 0, 0, 0, sample_rate, sample_rate * duration_sec, 0, 0
+    )
     mdhd = _mp4_box(b"mdhd", mdhd_payload)
 
     # hdlr (soun)
@@ -276,7 +305,9 @@ def make_m4a(
         ilst_items.extend(_mp4_ilst_covr(cover[0], cover[1]))
 
     ilst = _mp4_box(b"ilst", bytes(ilst_items))
-    meta_hdlr = _mp4_box(b"hdlr", b"\x00\x00\x00\x00\x00\x00\x00\x00mdirappl" + (b"\x00" * 9))
+    meta_hdlr = _mp4_box(
+        b"hdlr", b"\x00\x00\x00\x00\x00\x00\x00\x00mdirappl" + (b"\x00" * 9)
+    )
     meta = _mp4_box(b"meta", b"\x00\x00\x00\x00" + meta_hdlr + ilst)
     udta = _mp4_box(b"udta", meta)
     moov = _mp4_box(b"moov", mvhd + trak + udta)
@@ -631,17 +662,24 @@ class BuildRenewDbTests(unittest.TestCase):
         rb_dir = vol / ".rockbox"
         rb_dir.mkdir(parents=True)
         (rb_dir / "config.cfg").write_text(
-            "# Rockbox config\n"
-            "volume: -12\n"
-            "database scan paths: /Music:/Bonus\n",
+            "# Rockbox config\nvolume: -12\ndatabase scan paths: /Music:/Bonus\n",
             encoding="utf-8",
         )
         # Hidden/system files inside always-skipped dirs (must NEVER be scanned)
-        for skip_name in (".rockbox", "iPod_Control", "Reprise", ".Spotlight-V100", ".Trashes", ".fseventsd"):
+        for skip_name in (
+            ".rockbox",
+            "iPod_Control",
+            "Reprise",
+            ".Spotlight-V100",
+            ".Trashes",
+            ".fseventsd",
+        ):
             d = vol / skip_name
             d.mkdir(parents=True, exist_ok=True)
             (d / "should_not_scan.flac").write_bytes(
-                make_flac(comments=[("TITLE", f"Skip {skip_name}"), ("ARTIST", "System")])
+                make_flac(
+                    comments=[("TITLE", f"Skip {skip_name}"), ("ARTIST", "System")]
+                )
             )
 
         # File outside `database scan paths` (must NOT be scanned when --volume is used)
@@ -680,7 +718,10 @@ class BuildRenewDbTests(unittest.TestCase):
                 comments=[
                     ("TITLE", "LOYALTY."),
                     ("ARTIST", "Kendrick Lamar feat. Rihanna"),
-                    ("ALBUM ARTIST", "kendrick lamar"),  # case-insensitive merge + space variant
+                    (
+                        "ALBUM ARTIST",
+                        "kendrick lamar",
+                    ),  # case-insensitive merge + space variant
                     ("ALBUM", "damn."),
                     ("GENRE", "hip-hop"),
                     ("DISCNUMBER", "1"),
@@ -727,7 +768,9 @@ class BuildRenewDbTests(unittest.TestCase):
                     _id3_text_frame(b"TRCK", "1/19", version=3),
                     _id3_text_frame(b"TPOS", "1/1", version=3),
                     _id3_text_frame(b"TYER", "2011", version=3),
-                    _id3_apic_frame("image/jpeg", 3, "Front", FAKE_JPEG_MP3, version=3, encoding=1),
+                    _id3_apic_frame(
+                        "image/jpeg", 3, "Front", FAKE_JPEG_MP3, version=3, encoding=1
+                    ),
                 ],
             )
         )
@@ -745,7 +788,9 @@ class BuildRenewDbTests(unittest.TestCase):
                     _id3_text_frame(b"TCON", "Synthpop", version=4, encoding=3),
                     _id3_text_frame(b"TRCK", "2/22", version=4, encoding=3),
                     _id3_text_frame(b"TDRC", "2011-10-18", version=4, encoding=3),
-                    _id3_apic_frame("image/png", 3, "Cover", FAKE_PNG_MP3_V24, version=4, encoding=3),
+                    _id3_apic_frame(
+                        "image/png", 3, "Cover", FAKE_PNG_MP3_V24, version=4, encoding=3
+                    ),
                 ],
             )
         )
@@ -829,7 +874,14 @@ class BuildRenewDbTests(unittest.TestCase):
 
             out_db = tmp_path / "out" / "library.db"
             proc = subprocess.run(
-                [sys.executable, str(BUILD_SCRIPT), "--volume", str(vol), "--output", str(out_db)],
+                [
+                    sys.executable,
+                    str(BUILD_SCRIPT),
+                    "--volume",
+                    str(vol),
+                    "--output",
+                    str(out_db),
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -839,7 +891,9 @@ class BuildRenewDbTests(unittest.TestCase):
 
             # Verify ZERO original files inside volume were modified or created
             after = _snapshot_tree(vol)
-            self.assertEqual(before, after, "Scanner modified or touched scanned volume!")
+            self.assertEqual(
+                before, after, "Scanner modified or touched scanned volume!"
+            )
 
             # Write expected artwork payloads for C byte-for-byte verification
             exp_flac = tmp_path / "exp_flac.jpg"
@@ -875,7 +929,15 @@ class BuildRenewDbTests(unittest.TestCase):
             empty_root.mkdir()
             out_db = tmp_path / "empty.db"
             subprocess.run(
-                [sys.executable, str(BUILD_SCRIPT), "--root", str(empty_root), "--output", str(out_db), "--quiet"],
+                [
+                    sys.executable,
+                    str(BUILD_SCRIPT),
+                    "--root",
+                    str(empty_root),
+                    "--output",
+                    str(out_db),
+                    "--quiet",
+                ],
                 check=True,
             )
             subprocess.run([str(self.verifier_bin), "--empty", str(out_db)], check=True)
@@ -900,7 +962,9 @@ class BuildRenewDbTests(unittest.TestCase):
             )
             # Malformed / truncated files (must NEVER raise)
             (root / "bad.flac").write_bytes(b"fLaC\x00\xff\xff\xff\x01\x02")
-            (root / "bad.mp3").write_bytes(b"ID3\x03\x00\x00\x00\x00\x00\x20TIT2\xff\xff\xff\xff")
+            (root / "bad.mp3").write_bytes(
+                b"ID3\x03\x00\x00\x00\x00\x00\x20TIT2\xff\xff\xff\xff"
+            )
             (root / "bad.m4a").write_bytes(b"\x00\x00\x00\x08ftyp\x00\x00\x00\x04moov")
             (root / "empty.flac").write_bytes(b"")
 
@@ -921,7 +985,9 @@ class BuildRenewDbTests(unittest.TestCase):
             # Verify via C mount in a quick check (CRC + referential integrity)
             # Reuse --root CLI with valid build_rdb output
             self.assertEqual(struct.unpack_from("<I", blob, 0)[0], rdb.RDB_MAGIC)
-            self.assertEqual(rdb.rdb_compute_blob_crc(blob), struct.unpack_from("<I", blob, 16)[0])
+            self.assertEqual(
+                rdb.rdb_compute_blob_crc(blob), struct.unpack_from("<I", blob, 16)[0]
+            )
 
     def test_album_artist_precedence_and_fallback(self) -> None:
         self.assertEqual(
@@ -998,11 +1064,24 @@ class BuildRenewDbTests(unittest.TestCase):
             alias = volume / "alias"
             alias.symlink_to(root, target_is_directory=True)
             before = _snapshot_tree(root)
-            for path in (track, volume / ".rockbox/config.cfg", volume / "iPod_Control/iTunes/iTunesDB"):
+            for path in (
+                track,
+                volume / ".rockbox/config.cfg",
+                volume / "iPod_Control/iTunes/iTunesDB",
+            ):
                 with self.assertRaises(SystemExit):
                     rdb.main(["--root", str(root), "-o", str(path)])
             with self.assertRaises(SystemExit):
-                rdb.main(["--root", str(root), "-o", str(volume / "library.db"), "--art-dir", str(alias / "art")])
+                rdb.main(
+                    [
+                        "--root",
+                        str(root),
+                        "-o",
+                        str(volume / "library.db"),
+                        "--art-dir",
+                        str(alias / "art"),
+                    ]
+                )
             self.assertEqual(_snapshot_tree(root), before)
             self.assertFalse((volume / "library.db").exists())
             cfg = volume / ".rockbox/config.cfg"
@@ -1041,29 +1120,61 @@ class BuildRenewDbTests(unittest.TestCase):
             for name in ("Clean", "Conflicting", "Folder", "Later", "Untouched"):
                 directory = root / "Band" / name
                 directory.mkdir(parents=True)
-                records.append(rdb.TrackInput(
-                    path=f"/Band/{name[:3]}/01.mp3", album=name, album_artist="Band",
-                    art_kind=rdb.RDB_ART_CACHE if name == "Untouched" else rdb.RDB_ART_NONE,
-                    art_offset=0,  # a previous sort mapped "Untouched" to cover 0
-                ))
-                tags = [_id3_text_frame(b"TALB", "Wrong" if name == "Conflicting" else name),
-                        _id3_text_frame(b"TPE1", "Band")]
+                records.append(
+                    rdb.TrackInput(
+                        path=f"/Band/{name[:3]}/01.mp3",
+                        album=name,
+                        album_artist="Band",
+                        art_kind=rdb.RDB_ART_CACHE
+                        if name == "Untouched"
+                        else rdb.RDB_ART_NONE,
+                        art_offset=0,  # a previous sort mapped "Untouched" to cover 0
+                    )
+                )
+                tags = [
+                    _id3_text_frame(
+                        b"TALB", "Wrong" if name == "Conflicting" else name
+                    ),
+                    _id3_text_frame(b"TPE1", "Band"),
+                ]
                 if name == "Folder":
                     (directory / "cover.jpg").write_bytes(FAKE_JPEG_FOLDER)
                     (directory / "FoLdEr.WeBp").write_bytes(blue)
                 elif name == "Later":
                     tags.append(_id3_apic_frame("image/jpeg", 3, "", FAKE_JPEG_MP3))
-                    records.append(rdb.TrackInput(path="/Band/Later/02.mp3", album=name, album_artist="Band"))
-                    (directory / "02.mp3").write_bytes(make_mp3(frames=tags[:2] + [
-                        _id3_apic_frame("image/webp", 3, "", blue)]))
+                    records.append(
+                        rdb.TrackInput(
+                            path="/Band/Later/02.mp3", album=name, album_artist="Band"
+                        )
+                    )
+                    (directory / "02.mp3").write_bytes(
+                        make_mp3(
+                            frames=tags[:2]
+                            + [_id3_apic_frame("image/webp", 3, "", blue)]
+                        )
+                    )
                 else:
                     tags.append(_id3_apic_frame("image/webp", 3, "", blue))
                 (directory / "01.mp3").write_bytes(make_mp3(frames=tags))
             old = rdb.build_rdb(records)
             seed.write_bytes(old)
             before = _snapshot_tree(root)
-            self.assertEqual(rdb.main(["--root", str(root), "--fill-missing-art", str(seed),
-                                       "--art-dir", str(art), "-o", str(target), "-q"]), 0)
+            self.assertEqual(
+                rdb.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--fill-missing-art",
+                        str(seed),
+                        "--art-dir",
+                        str(art),
+                        "-o",
+                        str(target),
+                        "-q",
+                    ]
+                ),
+                0,
+            )
             self.assertEqual(_snapshot_tree(root), before)
             self.assertEqual(seed.read_bytes(), old)
             updated = target.read_bytes()
@@ -1079,7 +1190,10 @@ class BuildRenewDbTests(unittest.TestCase):
                     self.assertEqual(al[8], rdb.RDB_ART_CACHE)
                     self.assertNotEqual(al[5], 0)
                     for prefix, size in (("np", 128), ("th", 40)):
-                        self.assertEqual((art / f"{prefix}_{al[5]}.565").read_bytes(), b"\x1f\x00" * size**2)
+                        self.assertEqual(
+                            (art / f"{prefix}_{al[5]}.565").read_bytes(),
+                            b"\x1f\x00" * size**2,
+                        )
             self.assertEqual((art / "np_0.565").read_bytes(), b"\x1f\x00" * 128**2)
             (art / "th_0.565").write_bytes(b"short")
             intact = art / "th_2.565"
@@ -1093,7 +1207,8 @@ class BuildRenewDbTests(unittest.TestCase):
     def test_art_export_skips_undecodable_sources(self) -> None:
         blue = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAQMAAACTPww9AAAABlBMVEUAAAAAAP+IZVZC"
-            "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg==")
+            "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg=="
+        )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "Album"
             root.mkdir()
@@ -1113,12 +1228,18 @@ class BuildRenewDbTests(unittest.TestCase):
 
     def test_rgb565_art_cache_export(self) -> None:
         """Verify --art-dir exports exact 128x128 & 40x40 little-endian RGB565 artwork."""
+
         # Build a valid solid-red 4x4 PNG (no third-party deps needed to craft PNG)
         def make_solid_png(r: int, g: int, b: int, w: int = 4, h: int = 4) -> bytes:
             import zlib as _z
 
             def chunk(tag: bytes, data: bytes) -> bytes:
-                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", _z.crc32(tag + data) & 0xFFFFFFFF)
+                return (
+                    struct.pack(">I", len(data))
+                    + tag
+                    + data
+                    + struct.pack(">I", _z.crc32(tag + data) & 0xFFFFFFFF)
+                )
 
             raw_rows = b"".join(b"\x00" + bytes([r, g, b]) * w for _ in range(h))
             ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
@@ -1139,19 +1260,37 @@ class BuildRenewDbTests(unittest.TestCase):
             alb_fld.mkdir(parents=True)
             (alb_emb / "01.flac").write_bytes(
                 make_flac(
-                    comments=[("TITLE", "Red Song"), ("ARTIST", "A"), ("ALBUM", "Alpha Red")],
+                    comments=[
+                        ("TITLE", "Red Song"),
+                        ("ARTIST", "A"),
+                        ("ALBUM", "Alpha Red"),
+                    ],
                     pictures=[(3, "image/png", red_png)],
                 )
             )
             (alb_fld / "cover.png").write_bytes(blue_png)
             (alb_fld / "01.flac").write_bytes(
                 make_flac(
-                    comments=[("TITLE", "Blue Song"), ("ARTIST", "B"), ("ALBUM", "Beta Blue")]
+                    comments=[
+                        ("TITLE", "Blue Song"),
+                        ("ARTIST", "B"),
+                        ("ALBUM", "Beta Blue"),
+                    ]
                 )
             )
             out_db = Path(tmp) / "library.db"
             art_dir = Path(tmp) / "art"
-            rc = rdb.main(["--root", str(root), "-o", str(out_db), "--art-dir", str(art_dir), "-q"])
+            rc = rdb.main(
+                [
+                    "--root",
+                    str(root),
+                    "-o",
+                    str(out_db),
+                    "--art-dir",
+                    str(art_dir),
+                    "-q",
+                ]
+            )
             self.assertEqual(rc, 0)
             # Album 0 = "Alpha Red" (embedded red), Album 1 = "Beta Blue" (folder blue)
             np0 = (art_dir / "np_0.565").read_bytes()
@@ -1178,31 +1317,75 @@ class BuildRenewDbTests(unittest.TestCase):
                 "AQEAAAAAAAAAAAAAAAAAAAcJ/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AnRDG"
                 "qYAAAAAAAAAAAAAAD//Z"
             )
-            (root / "apic.mp3").write_bytes(make_mp3(
-                frames=[_id3_apic_frame("image/jpeg", 3, "front", red_jpeg)]))
+            (root / "apic.mp3").write_bytes(
+                make_mp3(frames=[_id3_apic_frame("image/jpeg", 3, "front", red_jpeg)])
+            )
             (root / "cover.m4a").write_bytes(make_m4a(cover=(blue_png, 14)))
-            (root / "unsync.mp3").write_bytes(make_mp3(tag_unsync=True, frames=[
-                _id3_text_frame(b"TIT2", "Escaped", encoding=1),
-                _id3_apic_frame("image/jpeg", 3, "Front", red_jpeg, encoding=1)]))
-            (root / "bad.mp3").write_bytes(make_mp3(frames=[
-                _id3_apic_frame("image/jpeg", 3, "", red_jpeg[:-18])]))
+            (root / "unsync.mp3").write_bytes(
+                make_mp3(
+                    tag_unsync=True,
+                    frames=[
+                        _id3_text_frame(b"TIT2", "Escaped", encoding=1),
+                        _id3_apic_frame("image/jpeg", 3, "Front", red_jpeg, encoding=1),
+                    ],
+                )
+            )
+            (root / "bad.mp3").write_bytes(
+                make_mp3(frames=[_id3_apic_frame("image/jpeg", 3, "", red_jpeg[:-18])])
+            )
             packed = base64.b64decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAQMAAACTPww9AAAABlBMVEUAAAAAAP+IZVZC"
-                "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg==")
-            (root / "direct.aac").write_bytes(_mp4_box(b"moov", _mp4_box(
-                b"meta", _mp4_box(b"ilst", _mp4_ilst_covr(packed)))))
+                "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg=="
+            )
+            (root / "direct.aac").write_bytes(
+                _mp4_box(
+                    b"moov",
+                    _mp4_box(b"meta", _mp4_box(b"ilst", _mp4_ilst_covr(packed))),
+                )
+            )
             pic = b"\x00PNG\x03\x00" + packed
-            (root / "v22.mp3").write_bytes(make_mp3(
-                version=2, frames=[b"PIC" + len(pic).to_bytes(3, "big") + pic]))
+            (root / "v22.mp3").write_bytes(
+                make_mp3(version=2, frames=[b"PIC" + len(pic).to_bytes(3, "big") + pic])
+            )
             payload = b"\x00image/png\x00\x03\x00" + blue_png
-            frame = b"APIC" + _syncsafe_encode(len(payload) + 4) + b"\x00\x01" + _syncsafe_encode(len(payload))
+            frame = (
+                b"APIC"
+                + _syncsafe_encode(len(payload) + 4)
+                + b"\x00\x01"
+                + _syncsafe_encode(len(payload))
+            )
             id3 = make_mp3(version=4, frames=[frame + payload])
-            pcm = b"WAVEdata\x01\x00\x00\x00\x00\x00id3 " + struct.pack("<I", len(id3)) + id3
+            pcm = (
+                b"WAVEdata\x01\x00\x00\x00\x00\x00id3 "
+                + struct.pack("<I", len(id3))
+                + id3
+            )
             (root / "pcm.wav").write_bytes(b"RIFF" + struct.pack("<I", len(pcm)) + pcm)
             (root / "tagged.flac").write_bytes(
-                id3[:-417] + make_flac(comments=[("TITLE", "Tag before FLAC")]))
-            bmp = struct.pack("<2sIHHIIiiHHIIiiII", b"BM", 78, 0, 0, 54, 40, 3, -2,
-                              1, 24, 0, 24, 0, 0, 0, 0) + (b"\x00\xff\x00" * 3 + bytes(3)) * 2
+                id3[:-417] + make_flac(comments=[("TITLE", "Tag before FLAC")])
+            )
+            bmp = (
+                struct.pack(
+                    "<2sIHHIIiiHHIIiiII",
+                    b"BM",
+                    78,
+                    0,
+                    0,
+                    54,
+                    40,
+                    3,
+                    -2,
+                    1,
+                    24,
+                    0,
+                    24,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                + (b"\x00\xff\x00" * 3 + bytes(3)) * 2
+            )
             (root / "BMP").mkdir()
             (root / "BMP/folder.bmp").write_bytes(bmp)
             (root / "Artist/Album").mkdir(parents=True)
@@ -1211,24 +1394,49 @@ class BuildRenewDbTests(unittest.TestCase):
             (art_dir / "np_98.565").write_bytes(np1)
             (art_dir / "th_98.565").write_bytes(th0[:17])
             (art_dir / "th_99.565").write_bytes(th0)
-            for file, wanted in (("unsync.mp3", th0), ("direct.aac", th1),
-                                 ("v22.mp3", th1), ("pcm.wav", th1), ("tagged.flac", th1)):
+            for file, wanted in (
+                ("unsync.mp3", th0),
+                ("direct.aac", th1),
+                ("v22.mp3", th1),
+                ("pcm.wav", th1),
+                ("tagged.flac", th1),
+            ):
                 tr = rdb.extract_track_metadata(root / file, "/" + file)
                 self.assertEqual(tr.art_kind, rdb.RDB_ART_EMBEDDED, file)
-                self.assertEqual(rdb.export_rgb565_art_cache(
-                    rdb.build_rdb([tr]), root, Path(tmp) / "extra"), (1, 0))
-                self.assertEqual((Path(tmp) / "extra/th_0.565").read_bytes(), wanted, file)
+                self.assertEqual(
+                    rdb.export_rgb565_art_cache(
+                        rdb.build_rdb([tr]), root, Path(tmp) / "extra"
+                    ),
+                    (1, 0),
+                )
+                self.assertEqual(
+                    (Path(tmp) / "extra/th_0.565").read_bytes(), wanted, file
+                )
             app = Path(tmp) / "catalog_art"
-            subprocess.run([
-                "cc", "-std=c11", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all",
-                "-I", str(REPO_ROOT / "rvx-sdk"), "-I", str(RENEW_DB_DIR),
-                str(RENEW_DB_C), str(RENEW_DB_DIR / "art_worker.c"), str(RENEW_DB_DIR / "catalog_art.c"),
-                str(Path(__file__).with_name("catalog_art_host.c")), "-o", str(app),
-            ], check=True)
+            subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-O1",
+                    "-fsanitize=undefined",
+                    "-fno-sanitize-recover=all",
+                    "-I",
+                    str(REPO_ROOT / "rvx-sdk"),
+                    "-I",
+                    str(RENEW_DB_DIR),
+                    str(RENEW_DB_C),
+                    str(RENEW_DB_DIR / "art_worker.c"),
+                    str(RENEW_DB_DIR / "catalog_art.c"),
+                    str(Path(__file__).with_name("catalog_art_host.c")),
+                    "-o",
+                    str(app),
+                ],
+                check=True,
+            )
             subprocess.run([str(app)], cwd=tmp, check=True)
             self.assertEqual((art_dir / "th_1.565").read_bytes(), th1)
             slide = (art_dir / "live_np_2.565").read_bytes()
-            self.assertEqual(slide[-len(th0)-len(np0):], th0 + np0)
+            self.assertEqual(slide[-len(th0) - len(np0) :], th0 + np0)
 
 
 if __name__ == "__main__":

@@ -80,7 +80,9 @@ def build(prefix, private_apple_assets=False):
     # The pinned patch includes the read-only Album Artists lookup. Appearance
     # is built for the legacy evidence record and private theme catalog only.
     packages = (*json.loads(PINS.read_text()), *RENEW_EXTRAS)
-    extensions = [name for name in packages if name not in IN_TREE and name not in CODECS]
+    extensions = [
+        name for name in packages if name not in IN_TREE and name not in CODECS
+    ]
     appearance = source / "extensions/appearance"
     shutil.copyfile(
         THEME / "assets/lossless-mark.png", appearance / "assets/lossless-mark.png"

@@ -981,10 +981,19 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                     "remote": remote, "local": local, "bytes": bytes.len(), "sha256": sha256,
                 }))?;
             } else {
-                writeln!(out, "Read {} bytes from {remote} to {local}\nSHA-256: {sha256}", bytes.len())?;
+                writeln!(
+                    out,
+                    "Read {} bytes from {remote} to {local}\nSHA-256: {sha256}",
+                    bytes.len()
+                )?;
             }
         }
-        Action::Put { local, remote, install, reset } => {
+        Action::Put {
+            local,
+            remote,
+            install,
+            reset,
+        } => {
             let data = read_bounded(&local, Debugger::MAX_FILE_BYTES)?;
             let verified = debugger.info().file_readback;
             let wrote = if install {
@@ -1043,12 +1052,20 @@ mod tests {
 
     #[test]
     fn reset_requires_explicit_install_and_is_not_a_path() {
-        for cmd in ["put a b --reset", "get a b --reset", "install a b --reset --reset",
-                    "install a --reset", "get a", "put a b --reset yes"] {
+        for cmd in [
+            "put a b --reset",
+            "get a b --reset",
+            "install a b --reset --reset",
+            "install a --reset",
+            "get a",
+            "put a b --reset yes",
+        ] {
             assert!(parse_line(cmd).is_err(), "{cmd}");
         }
         assert_eq!(
-            parse_line("install a /Reprise/Data/x --reset --device 1:2").unwrap().action,
+            parse_line("install a /Reprise/Data/x --reset --device 1:2")
+                .unwrap()
+                .action,
             Action::Put {
                 local: "a".into(),
                 remote: "/Reprise/Data/x".into(),

@@ -170,7 +170,10 @@ fn install_checks_every_byte_even_with_a_short_final_block() {
         device.reply(FILE_DATA, tail);
         let result = device.debugger().install_file("/Reprise/Data/test", &input);
         if corrupt {
-            assert!(result.unwrap_err().to_string().contains("Readback mismatch"));
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("Readback mismatch"));
         } else {
             assert_eq!(result.unwrap(), 69);
         }
@@ -202,11 +205,18 @@ fn bad_write_count_aborts_before_commit() {
 fn readback_rejects_missing_bytes_and_oversized_files() {
     let device = file_device(&[4, 4]);
     device.reply(FILE_DATA, vec![1, 2, 3]);
-    assert!(device.debugger().get_file("/Reprise/test").unwrap_err()
-        .to_string().contains("Short read"));
+    assert!(device
+        .debugger()
+        .get_file("/Reprise/test")
+        .unwrap_err()
+        .to_string()
+        .contains("Short read"));
     let device = file_device(&[u32::MAX]);
     assert!(device.debugger().get_file("/Reprise/test").is_err());
-    assert!(device.requests(FILE_DATA).iter().all(|req| req.0 == VENDOR_OUT));
+    assert!(device
+        .requests(FILE_DATA)
+        .iter()
+        .all(|req| req.0 == VENDOR_OUT));
 }
 
 #[test]
@@ -219,7 +229,10 @@ fn scrobbler_export_is_read_only_and_matches_an_exact_path() {
         assert!(device.debugger().put_file(path, b"").is_err());
         assert!(device.debugger().install_file(path, b"x").is_err());
         assert!(device.debugger().get_file("/.scrobbler.log.bak").is_err());
-        assert!(device.debugger().get_file("/.scrobbler.log/../file").is_err());
+        assert!(device
+            .debugger()
+            .get_file("/.scrobbler.log/../file")
+            .is_err());
         assert!(device.requests(FILE_DATA).is_empty());
     }
 }
@@ -227,9 +240,16 @@ fn scrobbler_export_is_read_only_and_matches_an_exact_path() {
 #[test]
 fn invalid_destinations_and_legacy_installs_fail_before_any_write() {
     let device = file_device(&[]);
-    for path in ["/Music/t", "/Reprise/a/../t", "/Reprise//x", "/Reprise/t\0",
-                 "/Reprise/dir\\t", "/Reprise/Firmware/reprise.bin",
-                 "/Reprise/Extensions/bad.rvx", "/Reprise/x.rvbak"] {
+    for path in [
+        "/Music/t",
+        "/Reprise/a/../t",
+        "/Reprise//x",
+        "/Reprise/t\0",
+        "/Reprise/dir\\t",
+        "/Reprise/Firmware/reprise.bin",
+        "/Reprise/Extensions/bad.rvx",
+        "/Reprise/x.rvbak",
+    ] {
         assert!(device.debugger().install_file(path, b"x").is_err());
         assert!(device.requests(FILE_DATA).is_empty());
     }

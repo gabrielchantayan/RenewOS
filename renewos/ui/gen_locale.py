@@ -3,9 +3,9 @@
 
 import json
 import sys
-import tomllib
 from pathlib import Path
 
+import tomllib
 from translations import Catalog
 
 
@@ -32,7 +32,11 @@ def generate(host):
         for tag in catalog.tags:
             print("    {", quote(tag), ", {")
             for key in catalog.keys:
-                print("        " + quote(catalog.lookup(tag, key, catalog.english[key])) + ",")
+                print(
+                    "        "
+                    + quote(catalog.lookup(tag, key, catalog.english[key]))
+                    + ","
+                )
             print("    }},")
         print("};")
     print("static const struct label labels[] = {")

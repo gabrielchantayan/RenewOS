@@ -14,7 +14,14 @@ import rvx
 ROOT = Path(__file__).resolve().parents[1]
 PINS = ROOT / "firmware/core-extensions.json"
 MAX_RVX_BYTES = 16 * 1024 * 1024
-RENEW_EXTRAS = ("library-sorting", "playback-log", "renewos", "usb-debug", "codec", "flac")
+RENEW_EXTRAS = (
+    "library-sorting",
+    "playback-log",
+    "renewos",
+    "usb-debug",
+    "codec",
+    "flac",
+)
 
 
 def public_asset(directory, relative):

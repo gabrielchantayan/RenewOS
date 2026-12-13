@@ -23,18 +23,42 @@ OUTPUT = Path(__file__).resolve().parents[1] / "ui/ui_cjk_data.h"
 # Dense blocks, most frequent first. The modern Hangul syllables have their
 # own two-part index. Avoid Unifont's visible placeholders for unassigned slots.
 RANGES = (
-    (0x4E00, 0x9FFF), (0x3041, 0x3096), (0x3099, 0x30FF), (0x3000, 0x303F),
-    (0x3400, 0x4DBF), (0xFF01, 0xFFBE), (0xFFC2, 0xFFC7), (0xFFCA, 0xFFCF),
-    (0xFFD2, 0xFFD7), (0xFFDA, 0xFFDC), (0xFFE0, 0xFFE6),
-    (0x3105, 0x312F), (0x31A0, 0x31BF), (0x31F0, 0x31FF),
-    (0x3131, 0x318E), (0x1100, 0x11FF), (0xA960, 0xA97C),
-    (0xD7B0, 0xD7C6), (0xD7CB, 0xD7FB),
-    (0xF900, 0xFA6D), (0xFA70, 0xFAD9), (0xFE10, 0xFE19), (0xFE30, 0xFE4F),
-    (0x3200, 0x321E), (0x3220, 0x33FF),
+    (0x4E00, 0x9FFF),
+    (0x3041, 0x3096),
+    (0x3099, 0x30FF),
+    (0x3000, 0x303F),
+    (0x3400, 0x4DBF),
+    (0xFF01, 0xFFBE),
+    (0xFFC2, 0xFFC7),
+    (0xFFCA, 0xFFCF),
+    (0xFFD2, 0xFFD7),
+    (0xFFDA, 0xFFDC),
+    (0xFFE0, 0xFFE6),
+    (0x3105, 0x312F),
+    (0x31A0, 0x31BF),
+    (0x31F0, 0x31FF),
+    (0x3131, 0x318E),
+    (0x1100, 0x11FF),
+    (0xA960, 0xA97C),
+    (0xD7B0, 0xD7C6),
+    (0xD7CB, 0xD7FB),
+    (0xF900, 0xFA6D),
+    (0xFA70, 0xFAD9),
+    (0xFE10, 0xFE19),
+    (0xFE30, 0xFE4F),
+    (0x3200, 0x321E),
+    (0x3220, 0x33FF),
     # Bopomofo tones, Korean won, and punctuation/symbols used in track titles.
-    (0x02C7, 0x02C7), (0x02C9, 0x02CB), (0x02D9, 0x02D9), (0x203B, 0x203B),
-    (0x20A9, 0x20A9), (0x2605, 0x2606), (0x2661, 0x2661), (0x2665, 0x2665),
-    (0x2669, 0x266F), (0x2764, 0x2764),
+    (0x02C7, 0x02C7),
+    (0x02C9, 0x02CB),
+    (0x02D9, 0x02D9),
+    (0x203B, 0x203B),
+    (0x20A9, 0x20A9),
+    (0x2605, 0x2606),
+    (0x2661, 0x2661),
+    (0x2665, 0x2665),
+    (0x2669, 0x266F),
+    (0x2764, 0x2764),
 )
 
 
@@ -49,7 +73,9 @@ def load(name):
         raise ValueError(f"Unexpected SHA-256 for {filename}")
     return {
         int(cp, 16): bytes.fromhex(bits)
-        for cp, bits in (line.split(":") for line in gzip.decompress(raw).decode().splitlines())
+        for cp, bits in (
+            line.split(":") for line in gzip.decompress(raw).decode().splitlines()
+        )
     }
 
 
@@ -115,12 +141,16 @@ def generate():
     hangul = []
     for cp in range(0xAC00, 0xD7A4):
         data = bitmap(cp, standard[cp])
-        hangul.append(tuple(halves.setdefault(data[i : i + 16], len(halves)) for i in (0, 16)))
+        hangul.append(
+            tuple(halves.setdefault(data[i : i + 16], len(halves)) for i in (0, 16))
+        )
     pieces = [encode(data) for data in halves]
     if max(map(len, (*tiles, halves, glyphs))) > 65536:
         raise ValueError("CJK atlas exceeds 16-bit indices")
 
-    size = 4 * sum(map(len, tiles)) + 16 * len(glyphs) + 8 * len(pieces) + 4 * len(hangul)
+    size = (
+        4 * sum(map(len, tiles)) + 16 * len(glyphs) + 8 * len(pieces) + 4 * len(hangul)
+    )
     size += 2 * sum(len(keys) for _, _, keys in sparse)
     if size > 1100 * 1024:
         raise ValueError(f"CJK atlas exceeds native image budget: {size} bytes")
@@ -158,8 +188,10 @@ def generate():
             out.write("};\n\n")
         out.write("static const uint16_t *ui_cjk_bitmap(uint32_t cp) {\n")
         for first, last, offset in ranges:
-            out.write(f"    if (cp >= 0x{first:04X}u && cp <= 0x{last:04X}u) "
-                      f"return ui_cjk_glyphs[{offset}u + cp - 0x{first:04X}u];\n")
+            out.write(
+                f"    if (cp >= 0x{first:04X}u && cp <= 0x{last:04X}u) "
+                f"return ui_cjk_glyphs[{offset}u + cp - 0x{first:04X}u];\n"
+            )
         out.write("    return NULL;\n}\n\n#endif /* RENEWOS_UI_CJK_DATA_H */\n")
     print(f"{OUTPUT.name}: {len(glyphs) + len(hangul)} glyphs, {size} B")
 

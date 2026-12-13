@@ -124,5 +124,10 @@ def stage_native_flac(destination):
         "extensions",
         destination,
         NATIVE_FLAC,
-        members=(("COPYING",), ("NOTICE",), ("extensions", "codec"), ("extensions", "flac")),
+        members=(
+            ("COPYING",),
+            ("NOTICE",),
+            ("extensions", "codec"),
+            ("extensions", "flac"),
+        ),
     )

@@ -9,25 +9,54 @@ from pathlib import Path
 import core_extensions
 
 SCREENS = (
-    "home", "music", "settings", "artists", "album_artists", "albums", "album_tracks",
-    "now_playing_short", "now_playing_long", "cover_flow", "cover_flow_glide", "classic_restore",
+    "home",
+    "music",
+    "settings",
+    "artists",
+    "album_artists",
+    "albums",
+    "album_tracks",
+    "now_playing_short",
+    "now_playing_long",
+    "cover_flow",
+    "cover_flow_glide",
+    "classic_restore",
 )
 CHECKS = (
-    "cold_boot", "navigation_and_scroll", "english_settings", "automatic_rockbox_library",
-    "original_files_unchanged", "apple_library_preserved", "native_playback",
-    "album_order_and_queue", "artwork_fallback_and_blur", "lossless_format_badge", "rollback",
-    "auto_launch", "classic_switch", "fullscreen_and_clock",
-    "native_flac", "native_mp3", "native_aac", "seek_and_transport",
-    "debug_put_readback", "debug_restart", "usb_mass_storage", "mixed_library",
+    "cold_boot",
+    "navigation_and_scroll",
+    "english_settings",
+    "automatic_rockbox_library",
+    "original_files_unchanged",
+    "apple_library_preserved",
+    "native_playback",
+    "album_order_and_queue",
+    "artwork_fallback_and_blur",
+    "lossless_format_badge",
+    "rollback",
+    "auto_launch",
+    "classic_switch",
+    "fullscreen_and_clock",
+    "native_flac",
+    "native_mp3",
+    "native_aac",
+    "seek_and_transport",
+    "debug_put_readback",
+    "debug_restart",
+    "usb_mass_storage",
+    "mixed_library",
 )
 IMAGE_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 320, 240)
+
 
 def sha256(path: Path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_device_evidence(record_path: Path, built: Path, renew_ui_dir: Path, manifest: dict):
+def verify_device_evidence(
+    record_path: Path, built: Path, renew_ui_dir: Path, manifest: dict
+):
     record = json.loads(record_path.read_text())
     if not isinstance(record, dict) or record.get("schema") != 1:
         raise ValueError("Expected RenewOS device evidence schema 1")
@@ -48,7 +77,10 @@ def verify_device_evidence(record_path: Path, built: Path, renew_ui_dir: Path, m
         "osos_data": built / "osos.data",
         "theme": core_extensions.public_asset(renew_ui_dir, "Themes/renew-dark.rvt"),
     }
-    if "appearance" in required or (renew_ui_dir / "Extensions/appearance.rvx").exists():
+    if (
+        "appearance" in required
+        or (renew_ui_dir / "Extensions/appearance.rvx").exists()
+    ):
         raise ValueError("Appearance must be disabled for RenewOS")
     required["appearance"] = sha256(
         core_extensions.public_asset(renew_ui_dir, "Extensions.disabled/appearance.rvx")
@@ -57,7 +89,9 @@ def verify_device_evidence(record_path: Path, built: Path, renew_ui_dir: Path, m
     if not isinstance(artifacts, dict):
         raise ValueError("Device evidence does not identify the tested artifacts")
     for name, digest in required.items():
-        if artifacts.get(name) != digest or (name in paths and digest != sha256(paths[name])):
+        if artifacts.get(name) != digest or (
+            name in paths and digest != sha256(paths[name])
+        ):
             raise ValueError(f"Device evidence is for different bytes: {name}")
     results = record.get("results")
     if not isinstance(results, dict):
@@ -69,10 +103,19 @@ def verify_device_evidence(record_path: Path, built: Path, renew_ui_dir: Path, m
         if not isinstance(entry, dict) or entry.get("status") != "pass":
             raise ValueError(f"Missing passing device evidence: {name}")
         observed, filename = entry.get("observed"), entry.get("file")
-        if not isinstance(observed, str) or not observed.strip() or not isinstance(filename, str):
+        if (
+            not isinstance(observed, str)
+            or not observed.strip()
+            or not isinstance(filename, str)
+        ):
             raise ValueError(f"Missing observation or evidence file: {name}")
         path = (root / filename).resolve()
-        if Path(filename).is_absolute() or not path.is_relative_to(root) or not path.is_file() or not path.stat().st_size:
+        if (
+            Path(filename).is_absolute()
+            or not path.is_relative_to(root)
+            or not path.is_file()
+            or not path.stat().st_size
+        ):
             raise ValueError(f"Missing or out-of-tree evidence file: {name}")
         digest = sha256(path)
         if entry.get("sha256") != digest:

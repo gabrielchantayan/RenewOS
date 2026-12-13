@@ -81,7 +81,9 @@ def export(
                 "format": "renewos-assets",
                 "files": {
                     **{
-                        name.replace("-", "_"): str(core_extensions.local_rvx(renew_ui_dir, name))
+                        name.replace("-", "_"): str(
+                            core_extensions.local_rvx(renew_ui_dir, name)
+                        )
                         for name in core_extensions.RENEW_EXTRAS
                     },
                     "theme": str(

@@ -462,7 +462,9 @@ impl Debugger {
             loop {
                 sleep(Duration::from_millis(25));
                 let mut status = [0];
-                let n = self.transport.read(VENDOR_IN, RESET_CHECK, 0, 0, &mut status)?;
+                let n = self
+                    .transport
+                    .read(VENDOR_IN, RESET_CHECK, 0, 0, &mut status)?;
                 if n != 1 {
                     return Err(invalid("Short RESET_CHECK reply"));
                 }
@@ -470,7 +472,11 @@ impl Debugger {
                     1 if Instant::now() < deadline => continue,
                     1 => return Err(invalid("Reset preflight timed out")),
                     2 => break,
-                    3 => return Err(invalid("Unlock the physical Hold switch before resetting; Hold boots Apple OS")),
+                    3 => {
+                        return Err(invalid(
+                            "Unlock the physical Hold switch before resetting; Hold boots Apple OS",
+                        ))
+                    }
                     4 => return Err(invalid("Release all click wheel buttons before resetting")),
                     _ => return Err(invalid("Could not check the iPod's physical boot controls")),
                 }
@@ -591,7 +597,9 @@ impl Debugger {
         let disconnect = deadline.min(Instant::now() + Duration::from_secs(10));
         while self.clock().is_ok() {
             if Instant::now() >= disconnect {
-                return Err(invalid("iPod stayed online after reset; check physical Hold and release all buttons"));
+                return Err(invalid(
+                    "iPod stayed online after reset; check physical Hold and release all buttons",
+                ));
             }
             sleep(Duration::from_millis(100));
         }

@@ -48,23 +48,31 @@ class ElfImage:
             raise ValueError(f"{path}: expected 32-bit little-endian ELF")
         e_shoff = struct.unpack_from("<I", raw, 32)[0]
         e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 46)
-        shstr_off = struct.unpack_from("<I", raw, e_shoff + e_shstrndx * e_shentsize + 16)[0]
+        shstr_off = struct.unpack_from(
+            "<I", raw, e_shoff + e_shstrndx * e_shentsize + 16
+        )[0]
         sections: List[ElfSection] = []
         for idx in range(e_shnum):
             off = e_shoff + idx * e_shentsize
-            sh_name, sh_type, _sh_flags, sh_addr, sh_offset, sh_size = struct.unpack_from(
-                "<IIIIII", raw, off
+            sh_name, sh_type, _sh_flags, sh_addr, sh_offset, sh_size = (
+                struct.unpack_from("<IIIIII", raw, off)
             )
             if sh_type == 1 and sh_size > 0:  # SHT_PROGBITS
                 end = raw.index(b"\x00", shstr_off + sh_name)
                 name = raw[shstr_off + sh_name : end].decode("ascii", errors="replace")
-                sections.append(ElfSection(name=name, vma=sh_addr, file_offset=sh_offset, size=sh_size))
+                sections.append(
+                    ElfSection(
+                        name=name, vma=sh_addr, file_offset=sh_offset, size=sh_size
+                    )
+                )
         return cls(data=raw, sections=sections)
 
     def read_u32(self, addr: int) -> Optional[int]:
         for sec in self.sections:
             if sec.vma <= addr and addr + 4 <= sec.vma + sec.size:
-                return struct.unpack_from("<I", self.data, sec.file_offset + (addr - sec.vma))[0]
+                return struct.unpack_from(
+                    "<I", self.data, sec.file_offset + (addr - sec.vma)
+                )[0]
         return None
 
 
@@ -151,13 +159,17 @@ def parse_site_table(path: Path) -> List[SiteEntry]:
         r"\s*,?\s*(?:/\*\s*([^*]+?)\s*\*/)?\s*$"
     )
     entries: List[SiteEntry] = []
-    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_no, raw_line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("/*") or stripped.startswith("//"):
             continue
         m = entry_re.match(raw_line)
         if not m:
-            raise ValueError(f"{path}:{line_no}: failed to parse site_table entry: {stripped}")
+            raise ValueError(
+                f"{path}:{line_no}: failed to parse site_table entry: {stripped}"
+            )
         entries.append(
             SiteEntry(
                 line_no=line_no,
@@ -408,14 +420,18 @@ def _extract_param_names(params: str) -> Optional[List[str]]:
     return names
 
 
-def _collect_struct_forwards(audits: Sequence[SymbolAudit], protos: Dict[str, FunctionProto]) -> List[str]:
+def _collect_struct_forwards(
+    audits: Sequence[SymbolAudit], protos: Dict[str, FunctionProto]
+) -> List[str]:
     structs: Set[str] = set()
     for audit in audits:
         for name in audit.names:
             proto = protos.get(name)
             if not proto:
                 continue
-            for m in re.finditer(r"\bstruct\s+(\w+)\b", proto.return_type + " " + proto.params):
+            for m in re.finditer(
+                r"\bstruct\s+(\w+)\b", proto.return_type + " " + proto.params
+            ):
                 structs.add(m.group(1))
     return sorted(structs)
 
@@ -469,7 +485,9 @@ def generate_veneers_header(
         lines.append("")
 
     for audit in audits:
-        hazard_desc = "; ".join(f"{h.kind}@0x{h.pc:08x}({h.detail})" for h in audit.hazards[:3])
+        hazard_desc = "; ".join(
+            f"{h.kind}@0x{h.pc:08x}({h.detail})" for h in audit.hazards[:3]
+        )
         for name in audit.names:
             lines.append(f"/* {name} @ 0x{audit.address:08x}: {hazard_desc} */")
             lines.append(f"#define OSOS_NEEDS_ARM_VENEER_{name} 1")
@@ -479,9 +497,7 @@ def generate_veneers_header(
                 lines.append(
                     f"/* No C prototype in osos-2.0.5.h; invoke 0x{audit.address:08x}u from an RV_ARM function. */"
                 )
-                lines.append(
-                    f"typedef void (*osos_veneer_raw_{name}_fn)(void);"
-                )
+                lines.append(f"typedef void (*osos_veneer_raw_{name}_fn)(void);")
                 lines.append("")
                 continue
 
@@ -508,12 +524,14 @@ def generate_veneers_header(
             lines.append("{")
             if proto.return_type == "void":
                 lines.append(f"    {fn_ptr}({call_args});")
-                lines.append('#if defined(__arm__)')
+                lines.append("#if defined(__arm__)")
                 lines.append('    __asm__ volatile("" ::: "memory");')
                 lines.append("#endif")
             else:
-                lines.append(f"    {proto.return_type}{ret_sep}res = {fn_ptr}({call_args});")
-                lines.append('#if defined(__arm__)')
+                lines.append(
+                    f"    {proto.return_type}{ret_sep}res = {fn_ptr}({call_args});"
+                )
+                lines.append("#if defined(__arm__)")
                 lines.append('    __asm__ volatile("" ::: "memory");')
                 lines.append("#endif")
                 lines.append("    return res;")
@@ -549,7 +567,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--objdump",
         type=Path,
-        default=repo_root / ".build" / "renew-arm-toolchain" / "bin" / "arm-elf-eabi-objdump",
+        default=repo_root
+        / ".build"
+        / "renew-arm-toolchain"
+        / "bin"
+        / "arm-elf-eabi-objdump",
         help="Path to arm-elf-eabi-objdump",
     )
     parser.add_argument(
@@ -558,7 +580,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=None,
         help="Generate RV_ARM trampoline header at this path",
     )
-    parser.add_argument("--verbose", action="store_true", help="Print all detected hazards")
+    parser.add_argument(
+        "--verbose", action="store_true", help="Print all detected hazards"
+    )
     args = parser.parse_args(argv)
 
     elf = ElfImage.load(args.elf)
@@ -593,7 +617,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for addr in func_addrs:
         hazards = audit_function_entry(addr, elf, disasm, bad_thunks)
         if hazards:
-            audits.append(SymbolAudit(address=addr, names=addr_to_names[addr], hazards=hazards))
+            audits.append(
+                SymbolAudit(address=addr, names=addr_to_names[addr], hazards=hazards)
+            )
 
     total_flagged_symbols = sum(len(a.names) for a in audits)
     print(
@@ -605,7 +631,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.verbose:
         for audit in audits:
-            desc = "; ".join(f"{h.kind}@0x{h.pc:08x}({h.detail})" for h in audit.hazards[:3])
+            desc = "; ".join(
+                f"{h.kind}@0x{h.pc:08x}({h.detail})" for h in audit.hazards[:3]
+            )
             print(f"  0x{audit.address:08x} {', '.join(audit.names)}: {desc}")
 
     if args.generate is not None:

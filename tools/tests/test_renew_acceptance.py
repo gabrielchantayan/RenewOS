@@ -8,20 +8,27 @@ import unittest
 import zlib
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TOOLS))
-import renew_acceptance as acceptance
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import release_assets
+import renew_acceptance as acceptance
 
 
 def capture(shade, width=320):
     def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data))
+        )
 
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 240, 8, 0, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress((b"\0" + bytes([shade]) * width) * 240))
-            + chunk(b"IEND", b""))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 240, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\0" + bytes([shade]) * width) * 240))
+        + chunk(b"IEND", b"")
+    )
 
 
 class RenewAcceptanceTests(unittest.TestCase):
@@ -30,7 +37,8 @@ class RenewAcceptanceTests(unittest.TestCase):
             root = Path(temp).resolve()
             built, ui = root / "classic", root / "Reprise"
             paths = {
-                "osos_recipe": built / "osos.json", "osos_data": built / "osos.data",
+                "osos_recipe": built / "osos.json",
+                "osos_data": built / "osos.data",
                 "appearance": ui / "Extensions.disabled/appearance.rvx",
                 "theme": ui / "Themes/renew-dark.rvt",
             }
@@ -41,10 +49,16 @@ class RenewAcceptanceTests(unittest.TestCase):
                 record["artifacts"][name] = acceptance.sha256(path)
 
             for i, name in enumerate((*acceptance.SCREENS, *acceptance.CHECKS)):
-                path = root / (name + (".png" if name in acceptance.SCREENS else ".txt"))
-                path.write_bytes(capture(i) if name in acceptance.SCREENS else name.encode())
+                path = root / (
+                    name + (".png" if name in acceptance.SCREENS else ".txt")
+                )
+                path.write_bytes(
+                    capture(i) if name in acceptance.SCREENS else name.encode()
+                )
                 record["results"][name] = {
-                    "status": "pass", "observed": name, "file": path.name,
+                    "status": "pass",
+                    "observed": name,
+                    "file": path.name,
                     "sha256": acceptance.sha256(path),
                 }
 
@@ -53,15 +67,24 @@ class RenewAcceptanceTests(unittest.TestCase):
             hashes = record["artifacts"]
             hashes["renewos"] = "a" * 64
             components = {
-                "osos": {"files": {"recipe": hashes["osos_recipe"], "data": hashes["osos_data"]}},
+                "osos": {
+                    "files": {
+                        "recipe": hashes["osos_recipe"],
+                        "data": hashes["osos_data"],
+                    }
+                },
                 "extensions": {"files": {}},
-                "renewos_assets": {"format": "renewos-assets", "files": {
-                    "theme": hashes["theme"], "renewos": hashes["renewos"]}},
+                "renewos_assets": {
+                    "format": "renewos-assets",
+                    "files": {"theme": hashes["theme"], "renewos": hashes["renewos"]},
+                },
             }
 
             def verify():
                 record_path.write_text(json.dumps(record))
-                acceptance.verify_device_evidence(record_path, built, ui, {"components": components})
+                acceptance.verify_device_evidence(
+                    record_path, built, ui, {"components": components}
+                )
 
             verify()
             results = record["results"]
@@ -81,8 +104,11 @@ class RenewAcceptanceTests(unittest.TestCase):
             results["settings"] = original
             wrong_size = root / "wrong.png"
             wrong_size.write_bytes(capture(4, 319))
-            results["settings"] = {**original, "file": wrong_size.name,
-                                   "sha256": acceptance.sha256(wrong_size)}
+            results["settings"] = {
+                **original,
+                "file": wrong_size.name,
+                "sha256": acceptance.sha256(wrong_size),
+            }
             with self.assertRaisesRegex(ValueError, "distinct native.*settings"):
                 verify()
             results["settings"] = original
@@ -98,7 +124,8 @@ class RenewAcceptanceTests(unittest.TestCase):
             root = Path(temp).resolve()
             built, ui = root / "classic", root / "Reprise"
             paths = {
-                "osos_recipe": built / "osos.json", "osos_data": built / "osos.data",
+                "osos_recipe": built / "osos.json",
+                "osos_data": built / "osos.data",
                 "appearance": ui / "Extensions.disabled/appearance.rvx",
                 "theme": ui / "Themes/renew-dark.rvt",
             }
@@ -106,26 +133,44 @@ class RenewAcceptanceTests(unittest.TestCase):
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_text(name)
             hashes = {name: acceptance.sha256(path) for name, path in paths.items()}
-            extras = {name.replace("-", "_"): str(i) * 64
-                      for i, name in enumerate(acceptance.core_extensions.RENEW_EXTRAS)}
+            extras = {
+                name.replace("-", "_"): str(i) * 64
+                for i, name in enumerate(acceptance.core_extensions.RENEW_EXTRAS)
+            }
             core = {"album_artists": "f" * 64}
-            manifest = {"components": {
-                "osos": {"files": {"recipe": hashes["osos_recipe"], "data": hashes["osos_data"]}},
-                "extensions": {"files": core},
-                "renewos_assets": {"format": "renewos-assets", "files": {**extras, "theme": hashes["theme"]}},
-            }}
+            manifest = {
+                "components": {
+                    "osos": {
+                        "files": {
+                            "recipe": hashes["osos_recipe"],
+                            "data": hashes["osos_data"],
+                        }
+                    },
+                    "extensions": {"files": core},
+                    "renewos_assets": {
+                        "format": "renewos-assets",
+                        "files": {**extras, "theme": hashes["theme"]},
+                    },
+                }
+            }
             results = {}
             for i, name in enumerate((*acceptance.SCREENS, *acceptance.CHECKS)):
                 path = root / name
-                path.write_bytes(capture(i) if name in acceptance.SCREENS else name.encode())
+                path.write_bytes(
+                    capture(i) if name in acceptance.SCREENS else name.encode()
+                )
                 results[name] = {
-                    "status": "pass", "observed": name, "file": path.name,
+                    "status": "pass",
+                    "observed": name,
+                    "file": path.name,
                     "sha256": acceptance.sha256(path),
                 }
             record = root / "device.json"
 
             def verify():
-                record.write_text(json.dumps({"schema": 1, "artifacts": hashes, "results": results}))
+                record.write_text(
+                    json.dumps({"schema": 1, "artifacts": hashes, "results": results})
+                )
                 acceptance.verify_device_evidence(record, built, ui, manifest)
 
             with self.assertRaisesRegex(ValueError, "different bytes: album_artists"):
@@ -142,7 +187,12 @@ class RenewAcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"different bytes: {key}"):
                     verify()
                 hashes[key] = previous
-            for key in ("cover_flow_glide", "cold_boot", "native_flac", "debug_restart"):
+            for key in (
+                "cover_flow_glide",
+                "cold_boot",
+                "native_flac",
+                "debug_restart",
+            ):
                 previous = results.pop(key)
                 with self.assertRaisesRegex(ValueError, f"Missing passing.*{key}"):
                     verify()
@@ -158,11 +208,16 @@ class RenewAcceptanceTests(unittest.TestCase):
                 release_assets.collect(root, root / "assets", None, None, None, "1.0.0")
 
     def test_tagged_fork_cannot_skip_evidence(self):
-        release = TOOLS / "release.py"
+        release = Path(__file__).resolve().parents[1] / "release.py"
         for flags, error in (
-            (["--tag", "v0.4.0", "--renew-ui-dir", "unused"], "Tagged RenewOS publication requires"),
+            (
+                ["--tag", "v0.4.0", "--renew-ui-dir", "unused"],
+                "Tagged RenewOS publication requires",
+            ),
             (["--renew-device-evidence", "unused.json"], "requires --renew-ui-dir"),
         ):
-            result = subprocess.run([sys.executable, str(release), *flags], capture_output=True, text=True)
+            result = subprocess.run(
+                [sys.executable, str(release), *flags], capture_output=True, text=True
+            )
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(error, result.stderr)

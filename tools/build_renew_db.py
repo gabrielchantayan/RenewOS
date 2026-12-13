@@ -10,15 +10,15 @@ fallback. Zero third-party dependencies (Python 3.11 stdlib only).
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unicodedata
 import zlib
-import io
-import subprocess
 from array import array
 from bisect import bisect_left
 from dataclasses import dataclass
@@ -68,26 +68,32 @@ assert _GENRE_STRUCT.size == 12
 
 # --- Discovery constants ---
 
-ALWAYS_SKIP_DIRS: frozenset[str] = frozenset({
-    ".rockbox",
-    "ipod_control",
-    "reprise",
-    "revola",
-    "system volume information",
-    ".spotlight-v100",
-    ".trashes",
-    ".fseventsd",
-})
+ALWAYS_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        ".rockbox",
+        "ipod_control",
+        "reprise",
+        "revola",
+        "system volume information",
+        ".spotlight-v100",
+        ".trashes",
+        ".fseventsd",
+    }
+)
 
-IGNORE_MARKERS: frozenset[str] = frozenset({
-    "database.ignore",
-    ".database.ignore",
-})
+IGNORE_MARKERS: frozenset[str] = frozenset(
+    {
+        "database.ignore",
+        ".database.ignore",
+    }
+)
 
-UNIGNORE_MARKERS: frozenset[str] = frozenset({
-    ".database.unignore",
-    "database.unignore",
-})
+UNIGNORE_MARKERS: frozenset[str] = frozenset(
+    {
+        ".database.unignore",
+        "database.unignore",
+    }
+)
 
 FOLDER_ART_NAMES: tuple[str, ...] = (
     "cover.jpg",
@@ -115,19 +121,21 @@ FOLDER_ART_NAMES: tuple[str, ...] = (
 
 _MAX_ART_BYTES = 16 * 1024 * 1024
 
-SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({
-    ".flac",
-    ".mp3",
-    ".m4a",
-    ".mp4",
-    ".m4b",
-    ".aac",
-    ".wav",
-    ".aiff",
-    ".aif",
-    ".ogg",
-    ".opus",
-})
+SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".flac",
+        ".mp3",
+        ".m4a",
+        ".mp4",
+        ".m4b",
+        ".aac",
+        ".wav",
+        ".aiff",
+        ".aif",
+        ".ogg",
+        ".opus",
+    }
+)
 
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -135,32 +143,154 @@ _YEAR_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
 
 # Standard ID3v1 genre list (0..147)
 _ID3V1_GENRES: tuple[str, ...] = (
-    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge",
-    "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B",
-    "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska",
-    "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient",
-    "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical",
-    "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
-    "AlternRock", "Bass", "Soul", "Punk", "Space", "Meditative",
-    "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
-    "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream",
-    "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40", "Christian Rap",
-    "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave",
-    "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal",
-    "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll",
-    "Hard Rock", "Folk", "Folk-Rock", "National Folk", "Swing", "Fast Fusion",
-    "Bebop", "Latin", "Revival", "Celtic", "Bluegrass", "Avantgarde",
-    "Gothic Rock", "Progressive Rock", "Psychedelic Rock", "Symphonic Rock",
-    "Slow Rock", "Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour",
-    "Speech", "Chanson", "Opera", "Chamber Music", "Sonata", "Symphony",
-    "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam", "Club",
-    "Tango", "Samba", "Folklore", "Ballad", "Power Ballad", "Rhythmic Soul",
-    "Freestyle", "Duet", "Punk Rock", "Drum Solo", "A Cappella", "Euro-House",
-    "Dance Hall", "Goa", "Drum & Bass", "Club-House", "Hardcore", "Terror",
-    "Indie", "BritPop", "Negerpunk", "Polsk Punk", "Beat",
-    "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover",
-    "Contemporary Christian", "Christian Rock", "Merengue", "Salsa",
-    "Thrash Metal", "Anime", "JPop", "Synthpop",
+    "Blues",
+    "Classic Rock",
+    "Country",
+    "Dance",
+    "Disco",
+    "Funk",
+    "Grunge",
+    "Hip-Hop",
+    "Jazz",
+    "Metal",
+    "New Age",
+    "Oldies",
+    "Other",
+    "Pop",
+    "R&B",
+    "Rap",
+    "Reggae",
+    "Rock",
+    "Techno",
+    "Industrial",
+    "Alternative",
+    "Ska",
+    "Death Metal",
+    "Pranks",
+    "Soundtrack",
+    "Euro-Techno",
+    "Ambient",
+    "Trip-Hop",
+    "Vocal",
+    "Jazz+Funk",
+    "Fusion",
+    "Trance",
+    "Classical",
+    "Instrumental",
+    "Acid",
+    "House",
+    "Game",
+    "Sound Clip",
+    "Gospel",
+    "Noise",
+    "AlternRock",
+    "Bass",
+    "Soul",
+    "Punk",
+    "Space",
+    "Meditative",
+    "Instrumental Pop",
+    "Instrumental Rock",
+    "Ethnic",
+    "Gothic",
+    "Darkwave",
+    "Techno-Industrial",
+    "Electronic",
+    "Pop-Folk",
+    "Eurodance",
+    "Dream",
+    "Southern Rock",
+    "Comedy",
+    "Cult",
+    "Gangsta",
+    "Top 40",
+    "Christian Rap",
+    "Pop/Funk",
+    "Jungle",
+    "Native American",
+    "Cabaret",
+    "New Wave",
+    "Psychedelic",
+    "Rave",
+    "Showtunes",
+    "Trailer",
+    "Lo-Fi",
+    "Tribal",
+    "Acid Punk",
+    "Acid Jazz",
+    "Polka",
+    "Retro",
+    "Musical",
+    "Rock & Roll",
+    "Hard Rock",
+    "Folk",
+    "Folk-Rock",
+    "National Folk",
+    "Swing",
+    "Fast Fusion",
+    "Bebop",
+    "Latin",
+    "Revival",
+    "Celtic",
+    "Bluegrass",
+    "Avantgarde",
+    "Gothic Rock",
+    "Progressive Rock",
+    "Psychedelic Rock",
+    "Symphonic Rock",
+    "Slow Rock",
+    "Big Band",
+    "Chorus",
+    "Easy Listening",
+    "Acoustic",
+    "Humour",
+    "Speech",
+    "Chanson",
+    "Opera",
+    "Chamber Music",
+    "Sonata",
+    "Symphony",
+    "Booty Bass",
+    "Primus",
+    "Porn Groove",
+    "Satire",
+    "Slow Jam",
+    "Club",
+    "Tango",
+    "Samba",
+    "Folklore",
+    "Ballad",
+    "Power Ballad",
+    "Rhythmic Soul",
+    "Freestyle",
+    "Duet",
+    "Punk Rock",
+    "Drum Solo",
+    "A Cappella",
+    "Euro-House",
+    "Dance Hall",
+    "Goa",
+    "Drum & Bass",
+    "Club-House",
+    "Hardcore",
+    "Terror",
+    "Indie",
+    "BritPop",
+    "Negerpunk",
+    "Polsk Punk",
+    "Beat",
+    "Christian Gangsta Rap",
+    "Heavy Metal",
+    "Black Metal",
+    "Crossover",
+    "Contemporary Christian",
+    "Christian Rock",
+    "Merengue",
+    "Salsa",
+    "Thrash Metal",
+    "Anime",
+    "JPop",
+    "Synthpop",
 )
 
 
@@ -250,7 +380,7 @@ def _path_basename(path: str) -> str:
     if _is_blank(path):
         return "Untitled"
     idx = max(path.rfind("/"), path.rfind("\\"))
-    base = path[idx + 1:] if idx >= 0 else path
+    base = path[idx + 1 :] if idx >= 0 else path
     return path if _is_blank(base) else base
 
 
@@ -338,7 +468,9 @@ def _is_supported_image(mime: str, magic: bytes) -> bool:
     ml = mime.strip().lower()
     if ml == "-->":
         return False
-    if magic.startswith((_JPEG_MAGIC, _PNG_MAGIC, b"BM")) or (magic.startswith(b"RIFF") and ml == "image/webp"):
+    if magic.startswith((_JPEG_MAGIC, _PNG_MAGIC, b"BM")) or (
+        magic.startswith(b"RIFF") and ml == "image/webp"
+    ):
         return True
     if ml in ("image/jpeg", "image/jpg", "image/png", "jpg", "jpeg", "png"):
         return True
@@ -423,7 +555,9 @@ def parse_flac(path: Path, rel_path: str = "") -> TrackInput:
                         tr.sample_rate = sample_rate
                         tr.bit_depth = bit_depth
                         if sample_rate > 0 and total_samples > 0:
-                            tr.duration_ms = _clamp_u32((total_samples * 1000) // sample_rate)
+                            tr.duration_ms = _clamp_u32(
+                                (total_samples * 1000) // sample_rate
+                            )
 
                 elif block_type == 4 and block_len >= 8:
                     # VORBIS_COMMENT (little-endian)
@@ -444,7 +578,9 @@ def parse_flac(path: Path, rel_path: str = "") -> TrackInput:
                                 cur += 4
                                 if cur + clen > len(vc):
                                     break
-                                entry = vc[cur : cur + clen].decode("utf-8", errors="replace")
+                                entry = vc[cur : cur + clen].decode(
+                                    "utf-8", errors="replace"
+                                )
                                 cur += clen
                                 k, sep, v = entry.partition("=")
                                 if not sep:
@@ -457,15 +593,24 @@ def parse_flac(path: Path, rel_path: str = "") -> TrackInput:
                                     tr.title = val
                                 elif key == "ARTIST" and not tr.artist:
                                     tr.artist = val
-                                elif key in ("ALBUMARTIST", "ALBUM ARTIST") and not album_artist_tag:
+                                elif (
+                                    key in ("ALBUMARTIST", "ALBUM ARTIST")
+                                    and not album_artist_tag
+                                ):
                                     album_artist_tag = val
                                 elif key == "ALBUM" and not tr.album:
                                     tr.album = val
                                 elif key == "GENRE" and not tr.genre:
                                     tr.genre = val
-                                elif key in ("TRACKNUMBER", "TRACK") and tr.track_number == 0:
+                                elif (
+                                    key in ("TRACKNUMBER", "TRACK")
+                                    and tr.track_number == 0
+                                ):
                                     tr.track_number = _parse_int_pair(val)
-                                elif key in ("DISCNUMBER", "DISC") and tr.disc_number == 0:
+                                elif (
+                                    key in ("DISCNUMBER", "DISC")
+                                    and tr.disc_number == 0
+                                ):
                                     tr.disc_number = _parse_int_pair(val)
                                 elif key == "DATE" and not date_tag:
                                     date_tag = val
@@ -481,7 +626,9 @@ def parse_flac(path: Path, rel_path: str = "") -> TrackInput:
                         if len(hdr4) == 8:
                             pic_type, mime_len = struct.unpack(">II", hdr4)
                             if mime_len <= block_len - 32:
-                                mime = f.read(mime_len).decode("latin-1", errors="replace")
+                                mime = f.read(mime_len).decode(
+                                    "latin-1", errors="replace"
+                                )
                                 dlen_b = f.read(4)
                                 if len(dlen_b) == 4:
                                     desc_len = struct.unpack(">I", dlen_b)[0]
@@ -492,17 +639,26 @@ def parse_flac(path: Path, rel_path: str = "") -> TrackInput:
                                         if len(img_len_b) == 4:
                                             img_len = struct.unpack(">I", img_len_b)[0]
                                             img_rel = after_desc_rel + 20
-                                            if img_len > 0 and img_rel + img_len <= block_len:
+                                            if (
+                                                img_len > 0
+                                                and img_rel + img_len <= block_len
+                                            ):
                                                 img_file_off = payload_off + img_rel
                                                 magic_peek = f.read(min(8, img_len))
-                                                if _is_supported_image(mime, magic_peek):
+                                                if _is_supported_image(
+                                                    mime, magic_peek
+                                                ):
                                                     prio = 2 if pic_type == 3 else 1
                                                     if prio > best_art_prio:
                                                         best_art_prio = prio
                                                         tr.art_kind = RDB_ART_EMBEDDED
                                                         tr.art_path = rel_path
-                                                        tr.art_offset = _clamp_u32(img_file_off)
-                                                        tr.art_length = _clamp_u32(img_len)
+                                                        tr.art_offset = _clamp_u32(
+                                                            img_file_off
+                                                        )
+                                                        tr.art_length = _clamp_u32(
+                                                            img_len
+                                                        )
                     except OSError:
                         pass
 
@@ -553,7 +709,9 @@ def _syncsafe_to_int(b: bytes) -> int | None:
     return (b[0] << 21) | (b[1] << 14) | (b[2] << 7) | b[3]
 
 
-def _deunsync_with_offsets(raw: bytes, base_off: int) -> tuple[bytes, Callable[[int], int]]:
+def _deunsync_with_offsets(
+    raw: bytes, base_off: int
+) -> tuple[bytes, Callable[[int], int]]:
     """Map logical ID3 offsets back to disk without storing an int per image byte."""
     escapes = array("I")
     start = 0
@@ -598,7 +756,9 @@ def _decode_id3_text(encoding: int, data: bytes) -> str:
     return _clean_tag_str(data.decode("latin-1", errors="replace"))
 
 
-def _split_id3_encoded_nul(encoding: int, data: bytes, start: int = 0) -> tuple[str, int]:
+def _split_id3_encoded_nul(
+    encoding: int, data: bytes, start: int = 0
+) -> tuple[str, int]:
     """Split a NUL-terminated ID3 string starting at `start`; returns (decoded, next_offset)."""
     n = len(data)
     if encoding in (0, 3):
@@ -648,7 +808,9 @@ def _is_valid_id3_frame_id(fid: bytes) -> bool:
     return all((0x41 <= b <= 0x5A) or (0x30 <= b <= 0x39) for b in fid)
 
 
-def _probe_mpeg_audio(f: BinaryIO, start_off: int, file_size: int) -> tuple[int, int, int]:
+def _probe_mpeg_audio(
+    f: BinaryIO, start_off: int, file_size: int
+) -> tuple[int, int, int]:
     """Probe first valid MPEG audio frame -> (sample_rate, bitrate_kbps, duration_ms)."""
     if start_off >= file_size:
         return 0, 0, 0
@@ -713,13 +875,17 @@ def _probe_mpeg_audio(f: BinaryIO, start_off: int, file_size: int) -> tuple[int,
             if xflags & 0x01:
                 total_frames = struct.unpack_from(">I", buf, xing_off + 8)[0]
                 if total_frames > 0:
-                    duration_ms = _clamp_u32((total_frames * samples_per_frame * 1000) // sample_rate)
+                    duration_ms = _clamp_u32(
+                        (total_frames * samples_per_frame * 1000) // sample_rate
+                    )
                     if duration_ms > 0 and audio_bytes > 0:
                         bitrate_kbps = _clamp_u16((audio_bytes * 8) // duration_ms)
         elif i + 36 + 18 <= n and buf[i + 36 : i + 40] == b"VBRI":
             total_frames = struct.unpack_from(">I", buf, i + 50)[0]
             if total_frames > 0:
-                duration_ms = _clamp_u32((total_frames * samples_per_frame * 1000) // sample_rate)
+                duration_ms = _clamp_u32(
+                    (total_frames * samples_per_frame * 1000) // sample_rate
+                )
                 if duration_ms > 0 and audio_bytes > 0:
                     bitrate_kbps = _clamp_u16((audio_bytes * 8) // duration_ms)
 
@@ -731,7 +897,9 @@ def _probe_mpeg_audio(f: BinaryIO, start_off: int, file_size: int) -> tuple[int,
     return 0, 0, 0
 
 
-def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length: int | None = None) -> TrackInput:
+def parse_mp3(
+    path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length: int | None = None
+) -> TrackInput:
     """Read an MP3, or only its ID3 tag when embedded in a different container."""
     tr = TrackInput(path=rel_path, codec=RDB_CODEC_MP3)
     try:
@@ -755,7 +923,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                 tag_size = _syncsafe_to_int(hdr[6:10])
                 if ver_major in (2, 3, 4) and tag_size is not None and tag_size > 0:
                     tag_end = min(id3_start + 10 + tag_size, file_size)
-                    audio_start = tag_end + (10 if (ver_major == 4 and (tag_flags & 0x10)) else 0)
+                    audio_start = tag_end + (
+                        10 if (ver_major == 4 and (tag_flags & 0x10)) else 0
+                    )
                     tag_unsync = bool(tag_flags & 0x80)
                     has_ext_hdr = bool(tag_flags & 0x40)
 
@@ -765,17 +935,26 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                         file_off: int | None,
                         on_disk: Callable[[int], int] | None,
                     ) -> None:
-                        nonlocal txxx_album_artist, tpe2_val, tdrc_val, tyer_val, best_art_prio
+                        nonlocal \
+                            txxx_album_artist, \
+                            tpe2_val, \
+                            tdrc_val, \
+                            tyer_val, \
+                            best_art_prio
                         if not payload:
                             return
                         if fid in (b"APIC", b"PIC"):
                             enc = payload[0]
-                            type_pos = 4 if fid == b"PIC" else payload.find(b"\x00", 1) + 1
+                            type_pos = (
+                                4 if fid == b"PIC" else payload.find(b"\x00", 1) + 1
+                            )
                             if not type_pos or type_pos >= len(payload):
                                 return
                             mime = payload[1:type_pos].rstrip(b"\x00").decode("latin-1")
                             pic_type = payload[type_pos]
-                            _, img_rel = _split_id3_encoded_nul(enc, payload, type_pos + 1)
+                            _, img_rel = _split_id3_encoded_nul(
+                                enc, payload, type_pos + 1
+                            )
                             if img_rel >= len(payload):
                                 return
                             img_len = len(payload) - img_rel
@@ -805,7 +984,11 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                             desc, val_off = _split_id3_encoded_nul(enc, payload, 1)
                             val = _decode_id3_text(enc, payload[val_off:])
                             dl = desc.strip().upper()
-                            if dl in ("ALBUMARTIST", "ALBUM ARTIST") and val and not txxx_album_artist:
+                            if (
+                                dl in ("ALBUMARTIST", "ALBUM ARTIST")
+                                and val
+                                and not txxx_album_artist
+                            ):
                                 txxx_album_artist = val
                             elif dl == "COMPILATION" and _parse_bool_tag(val):
                                 tr.flags |= RDB_TRACK_FLAG_COMPILATION
@@ -839,13 +1022,24 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                     if ver_major == 2 or (ver_major == 3 and tag_unsync):
                         body_start = id3_start + 10
                         raw_body = f.read(min(tag_end - body_start, _MAX_ART_BYTES))
-                        body, body_offs = (_deunsync_with_offsets(raw_body, body_start)
-                                           if tag_unsync else (raw_body, None))
+                        body, body_offs = (
+                            _deunsync_with_offsets(raw_body, body_start)
+                            if tag_unsync
+                            else (raw_body, None)
+                        )
                         cur = 0
                         if ver_major == 2:
-                            aliases = {b"TT2": b"TIT2", b"TP1": b"TPE1", b"TP2": b"TPE2",
-                                       b"TAL": b"TALB", b"TRK": b"TRCK", b"TYE": b"TYER",
-                                       b"TCO": b"TCON", b"TPA": b"TPOS", b"PIC": b"PIC"}
+                            aliases = {
+                                b"TT2": b"TIT2",
+                                b"TP1": b"TPE1",
+                                b"TP2": b"TPE2",
+                                b"TAL": b"TALB",
+                                b"TRK": b"TRCK",
+                                b"TYE": b"TYER",
+                                b"TCO": b"TCON",
+                                b"TPA": b"TPOS",
+                                b"PIC": b"PIC",
+                            }
                             while not has_ext_hdr and cur + 6 <= len(body):
                                 old_id = body[cur : cur + 3]
                                 length = int.from_bytes(body[cur + 3 : cur + 6], "big")
@@ -853,8 +1047,12 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                 if not length or cur + length > len(body):
                                     break
                                 if old_id in aliases:
-                                    process_frame(aliases[old_id], body[cur : cur + length],
-                                                  cur if tag_unsync else body_start + cur, body_offs)
+                                    process_frame(
+                                        aliases[old_id],
+                                        body[cur : cur + length],
+                                        cur if tag_unsync else body_start + cur,
+                                        body_offs,
+                                    )
                                 cur += length
                             cur = len(body)
                         if has_ext_hdr and cur + 4 <= len(body):
@@ -862,7 +1060,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                             cur += 4 + ext_sz
                         while cur + 10 <= len(body):
                             fid = body[cur : cur + 4]
-                            if fid == b"\x00\x00\x00\x00" or not _is_valid_id3_frame_id(fid):
+                            if fid == b"\x00\x00\x00\x00" or not _is_valid_id3_frame_id(
+                                fid
+                            ):
                                 break
                             fsize = struct.unpack_from(">I", body, cur + 4)[0]
                             flags1 = body[cur + 9]
@@ -909,10 +1109,20 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                     pos = tag_end
 
                         wanted_frames = {
-                            b"TIT2", b"TPE1", b"TPE2", b"TALB", b"TCON",
-                            b"TRCK", b"TPOS", b"TDRC", b"TYER", b"TCMP",
-                            b"TXXX", b"APIC",
+                            b"TIT2",
+                            b"TPE1",
+                            b"TPE2",
+                            b"TALB",
+                            b"TCON",
+                            b"TRCK",
+                            b"TPOS",
+                            b"TDRC",
+                            b"TYER",
+                            b"TCMP",
+                            b"TXXX",
+                            b"APIC",
                         }
+
                         def try_fast_apic(data_pos: int, data_len: int) -> bool:
                             nonlocal best_art_prio
                             for peek_cap in (512, 4096):
@@ -927,9 +1137,13 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                     if peek_len < data_len:
                                         continue
                                     return True
-                                mime = peek[1:mime_nul].decode("latin-1", errors="replace")
+                                mime = peek[1:mime_nul].decode(
+                                    "latin-1", errors="replace"
+                                )
                                 pic_type = peek[mime_nul + 1]
-                                img_rel = _find_id3_encoded_nul_end(enc, peek, mime_nul + 2)
+                                img_rel = _find_id3_encoded_nul_end(
+                                    enc, peek, mime_nul + 2
+                                )
                                 if img_rel is None:
                                     if peek_len < data_len:
                                         continue
@@ -960,7 +1174,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                             if len(fh) < 10:
                                 break
                             fid = fh[0:4]
-                            if fid == b"\x00\x00\x00\x00" or not _is_valid_id3_frame_id(fid):
+                            if fid == b"\x00\x00\x00\x00" or not _is_valid_id3_frame_id(
+                                fid
+                            ):
                                 break
                             if ver_major == 3:
                                 fsize = struct.unpack(">I", fh[4:8])[0]
@@ -987,7 +1203,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                 has_group = bool(flags1 & 0x20)
                                 if encrypted:
                                     continue
-                                extra = (4 if compressed else 0) + (1 if has_group else 0)
+                                extra = (4 if compressed else 0) + (
+                                    1 if has_group else 0
+                                )
                                 if extra >= fsize:
                                     continue
                                 data_pos = payload_pos + extra
@@ -1007,7 +1225,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                         raw = zlib.decompress(raw)
                                     except zlib.error:
                                         continue
-                                process_frame(fid, raw, data_pos if not compressed else None, None)
+                                process_frame(
+                                    fid, raw, data_pos if not compressed else None, None
+                                )
                             else:
                                 # ID3v2.4
                                 has_group = bool(flags1 & 0x40)
@@ -1023,11 +1243,17 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                 data_pos = payload_pos + extra
                                 data_len = fsize - extra
 
-                                if fid == b"APIC" and not compressed and not frame_unsync:
+                                if (
+                                    fid == b"APIC"
+                                    and not compressed
+                                    and not frame_unsync
+                                ):
                                     if try_fast_apic(data_pos, data_len):
                                         continue
 
-                                max_read = 16 * 1024 * 1024 if fid == b"APIC" else 1024 * 1024
+                                max_read = (
+                                    16 * 1024 * 1024 if fid == b"APIC" else 1024 * 1024
+                                )
                                 if data_len > max_read:
                                     continue
                                 f.seek(data_pos)
@@ -1035,7 +1261,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                                 orig_offs = None
                                 exact_base: int | None = data_pos
                                 if frame_unsync:
-                                    raw, orig_offs = _deunsync_with_offsets(raw, data_pos)
+                                    raw, orig_offs = _deunsync_with_offsets(
+                                        raw, data_pos
+                                    )
                                     exact_base = 0
                                 if compressed:
                                     if fid == b"APIC":
@@ -1054,13 +1282,21 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
                 v1 = f.read(128)
                 if len(v1) == 128 and v1[:3] == b"TAG":
                     if not tr.title:
-                        tr.title = _clean_tag_str(v1[3:33].decode("latin-1", errors="replace"))
+                        tr.title = _clean_tag_str(
+                            v1[3:33].decode("latin-1", errors="replace")
+                        )
                     if not tr.artist:
-                        tr.artist = _clean_tag_str(v1[33:63].decode("latin-1", errors="replace"))
+                        tr.artist = _clean_tag_str(
+                            v1[33:63].decode("latin-1", errors="replace")
+                        )
                     if not tr.album:
-                        tr.album = _clean_tag_str(v1[63:93].decode("latin-1", errors="replace"))
+                        tr.album = _clean_tag_str(
+                            v1[63:93].decode("latin-1", errors="replace")
+                        )
                     if not tyer_val and not tdrc_val:
-                        tyer_val = _clean_tag_str(v1[93:97].decode("latin-1", errors="replace"))
+                        tyer_val = _clean_tag_str(
+                            v1[93:97].decode("latin-1", errors="replace")
+                        )
                     if tr.track_number == 0 and v1[125] == 0 and v1[126] != 0:
                         tr.track_number = v1[126]
                     if not tr.genre and v1[127] < len(_ID3V1_GENRES):
@@ -1087,7 +1323,9 @@ def parse_mp3(path: Path, rel_path: str = "", *, id3_start: int = 0, id3_length:
 # --- M4A / MP4 / ALAC parser ---
 
 
-def _iter_mp4_boxes(f: BinaryIO, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+def _iter_mp4_boxes(
+    f: BinaryIO, start: int, end: int
+) -> Iterator[tuple[bytes, int, int]]:
     """Yield (box_type, payload_start, box_end) safely bounded within [start, end]."""
     pos = start
     while pos + 8 <= end:
@@ -1164,7 +1402,9 @@ def _parse_mp4_ilst(
                     continue
                 if sub_type == b"name" and slen > 4:
                     f.seek(s_start + 4)
-                    name_str = _clean_tag_str(f.read(slen - 4).decode("utf-8", errors="replace"))
+                    name_str = _clean_tag_str(
+                        f.read(slen - 4).decode("utf-8", errors="replace")
+                    )
                 elif sub_type == b"data" and slen > 8:
                     f.seek(s_start)
                     dbuf = f.read(slen)
@@ -1192,9 +1432,17 @@ def _parse_mp4_ilst(
             type_ind = struct.unpack(">I", dhdr[:4])[0] & 0xFFFFFF
 
             if atom_type == b"covr":
-                if tr.art_kind == RDB_ART_NONE and val_len > 0 and val_off + val_len <= file_size:
+                if (
+                    tr.art_kind == RDB_ART_NONE
+                    and val_len > 0
+                    and val_off + val_len <= file_size
+                ):
                     magic_peek = f.read(min(8, val_len))
-                    mime = "image/jpeg" if type_ind == 13 else ("image/png" if type_ind == 14 else "")
+                    mime = (
+                        "image/jpeg"
+                        if type_ind == 13
+                        else ("image/png" if type_ind == 14 else "")
+                    )
                     if _is_supported_image(mime, magic_peek):
                         tr.art_kind = RDB_ART_EMBEDDED
                         tr.art_path = rel_path
@@ -1256,7 +1504,9 @@ def _parse_mp4_meta(
     return "", ""
 
 
-def _parse_mp4_stsd(f: BinaryIO, stsd_start: int, stsd_end: int, tr: TrackInput) -> None:
+def _parse_mp4_stsd(
+    f: BinaryIO, stsd_start: int, stsd_end: int, tr: TrackInput
+) -> None:
     if stsd_end - stsd_start < 16:
         return
     # Skip 4B version/flags + 4B entry_count
@@ -1327,21 +1577,42 @@ def parse_mp4(path: Path, rel_path: str = "") -> TrackInput:
                             trak_sr = 0
                             is_sound = True
                             stsd_range: tuple[int, int] | None = None
-                            for ttype, t_start, t_end in _iter_mp4_boxes(f, m_start, m_end):
+                            for ttype, t_start, t_end in _iter_mp4_boxes(
+                                f, m_start, m_end
+                            ):
                                 if ttype == b"mdia":
-                                    for dtype, d_start, d_end in _iter_mp4_boxes(f, t_start, t_end):
+                                    for dtype, d_start, d_end in _iter_mp4_boxes(
+                                        f, t_start, t_end
+                                    ):
                                         if dtype == b"mdhd":
-                                            trak_sr, trak_dur = _parse_mp4_mvhd_or_mdhd(f, d_start, d_end)
-                                        elif dtype == b"hdlr" and (d_end - d_start) >= 12:
+                                            trak_sr, trak_dur = _parse_mp4_mvhd_or_mdhd(
+                                                f, d_start, d_end
+                                            )
+                                        elif (
+                                            dtype == b"hdlr" and (d_end - d_start) >= 12
+                                        ):
                                             f.seek(d_start + 8)
                                             if f.read(4) != b"soun":
                                                 is_sound = False
                                         elif dtype == b"minf":
-                                            for ntype, n_start, n_end in _iter_mp4_boxes(f, d_start, d_end):
+                                            for (
+                                                ntype,
+                                                n_start,
+                                                n_end,
+                                            ) in _iter_mp4_boxes(f, d_start, d_end):
                                                 if ntype == b"stbl":
-                                                    for stype, s_start, s_end in _iter_mp4_boxes(f, n_start, n_end):
+                                                    for (
+                                                        stype,
+                                                        s_start,
+                                                        s_end,
+                                                    ) in _iter_mp4_boxes(
+                                                        f, n_start, n_end
+                                                    ):
                                                         if stype == b"stsd":
-                                                            stsd_range = (s_start, s_end)
+                                                            stsd_range = (
+                                                                s_start,
+                                                                s_end,
+                                                            )
                             if is_sound:
                                 if trak_dur > 0 and mdhd_dur_ms == 0:
                                     mdhd_dur_ms = trak_dur
@@ -1350,15 +1621,21 @@ def parse_mp4(path: Path, rel_path: str = "") -> TrackInput:
                                 if tr.sample_rate == 0 and trak_sr > 0:
                                     tr.sample_rate = trak_sr
                         elif mtype == b"udta":
-                            for utype, u_start, u_end in _iter_mp4_boxes(f, m_start, m_end):
+                            for utype, u_start, u_end in _iter_mp4_boxes(
+                                f, m_start, m_end
+                            ):
                                 if utype == b"meta":
-                                    faa, aa = _parse_mp4_meta(f, u_start, u_end, file_size, rel_path, tr)
+                                    faa, aa = _parse_mp4_meta(
+                                        f, u_start, u_end, file_size, rel_path, tr
+                                    )
                                     if faa and not freeform_aa:
                                         freeform_aa = faa
                                     if aa and not aart_val:
                                         aart_val = aa
                         elif mtype == b"meta":
-                            faa, aa = _parse_mp4_meta(f, m_start, m_end, file_size, rel_path, tr)
+                            faa, aa = _parse_mp4_meta(
+                                f, m_start, m_end, file_size, rel_path, tr
+                            )
                             if faa and not freeform_aa:
                                 freeform_aa = faa
                             if aa and not aart_val:
@@ -1466,16 +1743,22 @@ def parse_rockbox_scan_paths(config_path: Path) -> list[str]:
             if not raw:
                 return ["/"]
             if len(raw.encode("utf-8")) > 160:
-                raise ValueError("Rockbox scan paths exceed the device's 160-byte limit")
+                raise ValueError(
+                    "Rockbox scan paths exceed the device's 160-byte limit"
+                )
             parts = []
             for entry in raw.split(":"):
                 path = entry.strip()
                 if path == "/":
                     return ["/"]
                 path = path.rstrip("/")
-                if (not path.startswith("/") or "\\" in path or "\ufffd" in path or
-                        any(part in ("", ".", "..") for part in path[1:].split("/")) or
-                        path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS):
+                if (
+                    not path.startswith("/")
+                    or "\\" in path
+                    or "\ufffd" in path
+                    or any(part in ("", ".", "..") for part in path[1:].split("/"))
+                    or path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS
+                ):
                     continue
                 parts.append(path)
                 if len(parts) == 12:
@@ -1538,8 +1821,10 @@ def _folder_images(dir_path: Path, base_dir: Path) -> Iterator[tuple[str, int]]:
                     yield _normalize_rel_posix(base_dir, p), sz
             except OSError:
                 continue
-    if dir_path.parent != base_dir and dir_path != base_dir and re.match(
-        r"^(cd|disc|disk)[ _-]*[0-9]", dir_path.name, re.I
+    if (
+        dir_path.parent != base_dir
+        and dir_path != base_dir
+        and re.match(r"^(cd|disc|disk)[ _-]*[0-9]", dir_path.name, re.I)
     ):
         yield from _folder_images(dir_path.parent, base_dir)
 
@@ -1672,8 +1957,11 @@ def scan_library(
 
     for tr in tracks:
         artist_str = (
-            tr.artist if not _is_blank(tr.artist)
-            else (tr.album_artist if not _is_blank(tr.album_artist) else "Unknown Artist")
+            tr.artist
+            if not _is_blank(tr.artist)
+            else (
+                tr.album_artist if not _is_blank(tr.album_artist) else "Unknown Artist"
+            )
         )
         aa_str = resolve_album_artist(tr.album_artist, artist_str)
         album_str = tr.album if not _is_blank(tr.album) else "Unknown Album"
@@ -1769,8 +2057,13 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         path_str = tr_in.path or ""
         title_str = _path_basename(path_str) if _is_blank(tr_in.title) else tr_in.title
         artist_str = (
-            tr_in.artist if not _is_blank(tr_in.artist)
-            else (tr_in.album_artist if not _is_blank(tr_in.album_artist) else "Unknown Artist")
+            tr_in.artist
+            if not _is_blank(tr_in.artist)
+            else (
+                tr_in.album_artist
+                if not _is_blank(tr_in.album_artist)
+                else "Unknown Artist"
+            )
         )
         aa_str = resolve_album_artist(tr_in.album_artist, artist_str)
         album_str = "Unknown Album" if _is_blank(tr_in.album) else tr_in.album
@@ -1803,7 +2096,9 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         if raw_al is None:
             raw_al = len(al_list)
             al_map[al_key] = raw_al
-            al_list.append([album_off, al_fold, album_str.encode("utf-8"), raw_aa, 0, 0])
+            al_list.append(
+                [album_off, al_fold, album_str.encode("utf-8"), raw_aa, 0, 0]
+            )
 
         gn_fold = fold_str(genre_str)
         raw_gn = gn_map.get(gn_fold)
@@ -1830,7 +2125,9 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
             art_kind = RDB_ART_CACHE
             art_offset = _clamp_u32(tr_in.art_offset)
         elif tr_in.art_kind == RDB_ART_EMBEDDED:
-            aoff = path_off if _is_blank(tr_in.art_path) else pool.intern(tr_in.art_path)
+            aoff = (
+                path_off if _is_blank(tr_in.art_path) else pool.intern(tr_in.art_path)
+            )
             if aoff != 0:
                 art_kind = RDB_ART_EMBEDDED
                 art_str_off = aoff
@@ -1848,28 +2145,30 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         track_title_fold.append(fold_str(title_str))
         track_title_utf8.append(title_str.encode("utf-8"))
 
-        track_rows.append([
-            path_off,
-            title_off,
-            artist_off,
-            aa_off,
-            album_off,
-            genre_off,
-            raw_al,   # [6] album_id
-            raw_aa,   # [7] album_artist_id
-            raw_ar,   # [8] artist_id
-            raw_gn,   # [9] genre_id
-            _clamp_u32(tr_in.duration_ms),
-            _clamp_u32(tr_in.sample_rate),
-            _clamp_u16(tr_in.disc_number),
-            _clamp_u16(tr_in.track_number),
-            _clamp_u16(tr_in.year),
-            _clamp_u16(tr_in.bitrate_kbps),
-            _clamp_u8(tr_in.bit_depth),
-            _clamp_u8(tr_in.codec),
-            t_flags,
-            0,  # reserved
-        ])
+        track_rows.append(
+            [
+                path_off,
+                title_off,
+                artist_off,
+                aa_off,
+                album_off,
+                genre_off,
+                raw_al,  # [6] album_id
+                raw_aa,  # [7] album_artist_id
+                raw_ar,  # [8] artist_id
+                raw_gn,  # [9] genre_id
+                _clamp_u32(tr_in.duration_ms),
+                _clamp_u32(tr_in.sample_rate),
+                _clamp_u16(tr_in.disc_number),
+                _clamp_u16(tr_in.track_number),
+                _clamp_u16(tr_in.year),
+                _clamp_u16(tr_in.bitrate_kbps),
+                _clamp_u8(tr_in.bit_depth),
+                _clamp_u8(tr_in.codec),
+                t_flags,
+                0,  # reserved
+            ]
+        )
 
     aa_count = len(aa_list)
     ar_count = len(ar_list)
@@ -1889,21 +2188,27 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
 
     if track_count > 0:
         # Pass 2: sort album_artists, artists, genres, then albums
-        aa_order = sorted(range(aa_count), key=lambda i: (aa_list[i][1], aa_list[i][2], i))
+        aa_order = sorted(
+            range(aa_count), key=lambda i: (aa_list[i][1], aa_list[i][2], i)
+        )
         aa_remap = [0] * aa_count
         for new_id, old_id in enumerate(aa_order):
             aa_remap[old_id] = new_id
             # [name_off, first_album, album_count, track_count]
             aa_sorted_recs.append([aa_list[old_id][0], 0, 0, aa_list[old_id][3]])
 
-        ar_order = sorted(range(ar_count), key=lambda i: (ar_list[i][1], ar_list[i][2], i))
+        ar_order = sorted(
+            range(ar_count), key=lambda i: (ar_list[i][1], ar_list[i][2], i)
+        )
         ar_remap = [0] * ar_count
         for new_id, old_id in enumerate(ar_order):
             ar_remap[old_id] = new_id
             # [name_off, first_track_idx, track_count]
             ar_sorted_recs.append([ar_list[old_id][0], 0, ar_list[old_id][3]])
 
-        gn_order = sorted(range(gn_count), key=lambda i: (gn_list[i][1], gn_list[i][2], i))
+        gn_order = sorted(
+            range(gn_count), key=lambda i: (gn_list[i][1], gn_list[i][2], i)
+        )
         gn_remap = [0] * gn_count
         for new_id, old_id in enumerate(gn_order):
             gn_remap[old_id] = new_id
@@ -1926,7 +2231,9 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
             aa_sorted_recs[aa_id][2] += 1  # album_count++
             # [name_off, album_artist_id, first_track_idx, track_count,
             #  art_str_off, art_offset, art_length, year, art_kind, flags]
-            al_sorted_recs.append([al[0], aa_id, 0, al[4], 0, 0, 0, 0, RDB_ART_NONE, al[5]])
+            al_sorted_recs.append(
+                [al[0], aa_id, 0, al[4], 0, 0, 0, 0, RDB_ART_NONE, al[5]]
+            )
 
         # Remap track foreign keys
         for row in track_rows:
@@ -1970,7 +2277,14 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         # Pass 3c: artist_tracks[]
         def artist_track_key(tid: int) -> tuple:
             r = track_rows[tid]
-            return (r[6], r[12], r[13], track_title_fold[tid], track_title_utf8[tid], tid)
+            return (
+                r[6],
+                r[12],
+                r[13],
+                track_title_fold[tid],
+                track_title_utf8[tid],
+                tid,
+            )
 
         ar_buckets: list[list[int]] = [[] for _ in range(ar_count)]
         for tid in range(track_count):
@@ -1984,7 +2298,15 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         # Pass 3d: genre_tracks[]
         def genre_track_key(tid: int) -> tuple:
             r = track_rows[tid]
-            return (r[7], r[6], r[12], r[13], track_title_fold[tid], track_title_utf8[tid], tid)
+            return (
+                r[7],
+                r[6],
+                r[12],
+                r[13],
+                track_title_fold[tid],
+                track_title_utf8[tid],
+                tid,
+            )
 
         gn_buckets: list[list[int]] = [[] for _ in range(gn_count)]
         for tid in range(track_count):
@@ -1998,7 +2320,14 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         # Pass 3e: title_order[]
         def title_track_key(tid: int) -> tuple:
             r = track_rows[tid]
-            return (track_title_fold[tid], track_title_utf8[tid], r[6], r[12], r[13], tid)
+            return (
+                track_title_fold[tid],
+                track_title_utf8[tid],
+                r[6],
+                r[12],
+                r[13],
+                tid,
+            )
 
         title_order = sorted(range(track_count), key=title_track_key)
 
@@ -2137,7 +2466,9 @@ def _rgb_bytes_to_rgb565_le(rgb: bytes) -> bytes:
     return bytes(out)
 
 
-def _decode_pair(raw_img: bytes, np_size: int, thumb_size: int) -> tuple[bytes, bytes] | None:
+def _decode_pair(
+    raw_img: bytes, np_size: int, thumb_size: int
+) -> tuple[bytes, bytes] | None:
     try:
         from PIL import Image  # type: ignore[import-not-found]
     except ImportError:
@@ -2157,7 +2488,9 @@ def _decode_pair(raw_img: bytes, np_size: int, thumb_size: int) -> tuple[bytes, 
             rgb = im if im.mode == "RGB" else im.convert("RGB")
 
             def render(size: int) -> bytes:
-                return _rgb_bytes_to_rgb565_le(rgb.resize((size, size), resample, box=box).tobytes())
+                return _rgb_bytes_to_rgb565_le(
+                    rgb.resize((size, size), resample, box=box).tobytes()
+                )
 
             return render(np_size), render(thumb_size)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
@@ -2173,7 +2506,18 @@ def _sips_to_rgb565(raw_img: bytes, size: int) -> bytes | None:
         bmp_p = Path(td) / "out.bmp"
         src_p.write_bytes(raw_img)
         res = subprocess.run(
-            ["sips", "-z", str(size), str(size), "-s", "format", "bmp", str(src_p), "--out", str(bmp_p)],
+            [
+                "sips",
+                "-z",
+                str(size),
+                str(size),
+                "-s",
+                "format",
+                "bmp",
+                str(src_p),
+                "--out",
+                str(bmp_p),
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -2204,10 +2548,14 @@ def _sips_to_rgb565(raw_img: bytes, size: int) -> bytes | None:
 
 
 def _art_candidates(
-    blob: bytes, hdr: tuple[int, ...], album: tuple[int, ...], root: Path,
+    blob: bytes,
+    hdr: tuple[int, ...],
+    album: tuple[int, ...],
+    root: Path,
     tracks: Sequence[TrackInput] | None,
 ) -> Iterator[tuple[str, int, int]]:
     """Fast path: the RDB slice. Only inspect alternatives if it fails."""
+
     def text(offset: int) -> str:
         return _blob_cstr(blob, hdr[22], offset)
 
@@ -2240,7 +2588,8 @@ def _art_candidates(
                 rel = _normalize_rel_posix(root, path)
             tr = extract_track_metadata(path, rel)
             if tr and any(
-                (actual or recovered) and unicodedata.normalize("NFC", actual).casefold()
+                (actual or recovered)
+                and unicodedata.normalize("NFC", actual).casefold()
                 != unicodedata.normalize("NFC", expected).casefold()
                 for actual, expected in ((tr.album, title), (tr.album_artist, artist))
             ):
@@ -2258,9 +2607,12 @@ def _art_candidates(
 
 def _check_destination(base_dir: Path, destination: Path) -> None:
     path = destination.resolve()
-    if (path.is_relative_to(base_dir.resolve()) or
-            any(p.lower() in (".rockbox", "ipod_control") for p in path.parts)):
-        raise ValueError("Stage database and cover output outside the source and system directories")
+    if path.is_relative_to(base_dir.resolve()) or any(
+        p.lower() in (".rockbox", "ipod_control") for p in path.parts
+    ):
+        raise ValueError(
+            "Stage database and cover output outside the source and system directories"
+        )
 
 
 def _cover_intact(path: Path, size: int) -> bool:
@@ -2271,8 +2623,13 @@ def _cover_intact(path: Path, size: int) -> bool:
 
 
 def _export_art(
-    blob: bytes, base_dir: Path, art_dir: Path, np_size: int, thumb_size: int,
-    tracks: Sequence[TrackInput] | None = None, fill: bytearray | None = None,
+    blob: bytes,
+    base_dir: Path,
+    art_dir: Path,
+    np_size: int,
+    thumb_size: int,
+    tracks: Sequence[TrackInput] | None = None,
+    fill: bytearray | None = None,
 ) -> tuple[int, int]:
     hdr = _HEADER_STRUCT.unpack_from(blob)
     _check_destination(base_dir, art_dir)
@@ -2294,8 +2651,9 @@ def _export_art(
             if fill is None:
                 continue
             cache_id = album[5]
-            if (_cover_intact(art_dir / f"np_{cache_id}.565", np_size) and
-                    _cover_intact(art_dir / f"th_{cache_id}.565", thumb_size)):
+            if _cover_intact(art_dir / f"np_{cache_id}.565", np_size) and _cover_intact(
+                art_dir / f"th_{cache_id}.565", thumb_size
+            ):
                 continue
         elif (album[8] == RDB_ART_NONE) != (fill is not None):
             continue
@@ -2306,7 +2664,9 @@ def _export_art(
                 extra_id += 1
             cache_id = extra_id
             extra_id += 1
-        np_path, th_path = (art_dir / f"{prefix}_{cache_id}.565" for prefix in ("np", "th"))
+        np_path, th_path = (
+            art_dir / f"{prefix}_{cache_id}.565" for prefix in ("np", "th")
+        )
         for rel, start, length in _art_candidates(blob, hdr, album, root, tracks):
             src = (root / rel.lstrip("/")).resolve()
             if not src.is_relative_to(root):
@@ -2327,7 +2687,9 @@ def _export_art(
                 raw = raw.replace(b"\xff\x00", b"\xff")
             images = _decode_pair(raw, np_size, thumb_size)
             if not images and start and b"\xff\x00" in raw:
-                images = _decode_pair(raw.replace(b"\xff\x00", b"\xff"), np_size, thumb_size)
+                images = _decode_pair(
+                    raw.replace(b"\xff\x00", b"\xff"), np_size, thumb_size
+                )
             if not images:
                 continue
             write_rdb_atomic(images[0], np_path)
@@ -2352,17 +2714,25 @@ def _export_art(
 
 
 def export_rgb565_art_cache(
-    blob: bytes, base_dir: Path, art_dir: Path, np_size: int = 128, thumb_size: int = 40,
-    *, tracks: Sequence[TrackInput] | None = None,
+    blob: bytes,
+    base_dir: Path,
+    art_dir: Path,
+    np_size: int = 128,
+    thumb_size: int = 40,
+    *,
+    tracks: Sequence[TrackInput] | None = None,
 ) -> tuple[int, int]:
     """Export paired RGB565 covers, falling back to other songs or folder art on failure."""
     return _export_art(blob, base_dir, art_dir, np_size, thumb_size, tracks)
 
 
-def _fill_missing_art(blob: bytes, root: Path, art_dir: Path) -> tuple[bytearray, int, int]:
+def _fill_missing_art(
+    blob: bytes, root: Path, art_dir: Path
+) -> tuple[bytearray, int, int]:
     hdr = _HEADER_STRUCT.unpack_from(blob)
-    if (hdr[:4] != (RDB_MAGIC, RDB_VERSION, _HEADER_STRUCT.size, len(blob)) or
-            hdr[4] != rdb_compute_blob_crc(blob)):
+    if hdr[:4] != (RDB_MAGIC, RDB_VERSION, _HEADER_STRUCT.size, len(blob)) or hdr[
+        4
+    ] != rdb_compute_blob_crc(blob):
         raise ValueError("Expected an intact RDB1 seed database")
     updated = bytearray(blob)
     exp, fail = _export_art(blob, root, art_dir, 128, 40, fill=updated)
@@ -2406,9 +2776,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     parser.add_argument(
-        "--fill-missing-art", type=Path, metavar="SEED",
+        "--fill-missing-art",
+        type=Path,
+        metavar="SEED",
         help="Preserve intact cover pairs, repair missing or truncated covers in --art-dir, "
-             "and write the updated database to --output.",
+        "and write the updated database to --output.",
     )
     args = parser.parse_args(argv)
     base_dir = args.volume if args.volume is not None else args.root
@@ -2421,13 +2793,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     art_msg = ""
     if args.fill_missing_art:
         if not args.art_dir or args.output.resolve() == args.fill_missing_art.resolve():
-            parser.error("--fill-missing-art requires --art-dir and a separate --output")
-        blob, exp, fail = _fill_missing_art(args.fill_missing_art.read_bytes(), base_dir, args.art_dir)
+            parser.error(
+                "--fill-missing-art requires --art-dir and a separate --output"
+            )
+        blob, exp, fail = _fill_missing_art(
+            args.fill_missing_art.read_bytes(), base_dir, args.art_dir
+        )
     else:
         tracks = scan_library(volume=args.volume, root=args.root)
         blob = build_rdb(tracks)
         if args.art_dir is not None:
-            exp, fail = export_rgb565_art_cache(blob, base_dir, args.art_dir, tracks=tracks)
+            exp, fail = export_rgb565_art_cache(
+                blob, base_dir, args.art_dir, tracks=tracks
+            )
     write_rdb_atomic(blob, args.output)
     if args.art_dir is not None:
         art_msg = f"; art cache: {exp} exported, {fail} skipped"
