@@ -1,6 +1,6 @@
 <h1 align="center">RenewOS</h1>
 
-<p align="center">Custom firmware for iPod classic 6G, 6.5G and 7G. Apple’s player, with FLAC and Rockbox library support.</p>
+<p align="center">Custom firmware for the iPod classic 6G, 6.5G and 7G. Apple’s player with FLAC and Rockbox library support.</p>
 
 <p align="center">
   <img src="showcase/themes/original-home.png" width="32%" alt="Home in Original dark mode">
@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/gabrielchantayan/RenewOS/releases">Downloads</a> ·
   <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
   <a href="showcase/renewos/README.md">Screenshots</a> ·
   <a href="showcase/themes/README.md">Themes</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -19,38 +20,45 @@
 ## Install
 
 1. Back up your music. Use a standard iPod disk layout with FAT32 or clean, case-insensitive HFS+.
-2. Download the [RenewOS Installer for macOS](https://github.com/gabrielchantayan/RenewOS/releases). Open it and select Apple’s `iPod_38.2.0.5.ipsw` for any supported model. Never use firmware from another iPod.
-3. Follow the installer prompts to install or upgrade. If upgrading from RepriseOS, leave the standalone Appearance extension disabled.
+2. Download the [RenewOS Installer](https://github.com/gabrielchantayan/RenewOS/releases). Select Apple’s `iPod_38.2.0.5.ipsw` for any supported model. Never use firmware built for another iPod.
+3. Follow the prompts to install or upgrade. Coming from RepriseOS? Leave the standalone Appearance extension disabled.
 
-RenewOS starts by default. Choose **Settings → UI Mode → Classic** to switch interfaces. Select **Use RenewOS** to return.
+RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces. Select **Use RenewOS** to return.
 
-At startup, hold **Menu** for Apple firmware or **Play/Pause** for Rockbox if installed. [Startup and recovery](docs/boot.md)
-
-## Music
-
-- Play FLAC, MP3, AAC and Apple Lossless without copying or converting files.
-- Browse Rockbox folders with or without iTunes. RenewOS follows Rockbox scan paths and `database.ignore` / `database.unignore` markers. Your music, Rockbox files and Apple index stay untouched.
-- Browse by **Album Artist** or pick **Random Album** under an artist. Artwork comes from embedded images first, then the album folder.
-- Open M3U and M3U8 playlists. **Lossless** and **Compilations** appear automatically for matching tracks.
-- Sort songs, albums, albums by artist and Cover Flow separately. Saved playlists keep their order.
-- [Large libraries](docs/memory.md) share artwork to save memory. The limit is 65,535 tracks, memory permitting.
-
-## Queue
-
-Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card.
-
-| Action | Result |
+| Hold at startup | Boot into |
 | --- | --- |
-| **Queue** | Play the selection once. |
-| **Add to Playlist** | Keep it in the current list without editing saved playlists. |
-| **Next**, **Last**, **Shuffled** | Choose where to insert it. |
-| **Replace** | Replace the upcoming tracks. |
+| Menu or the Hold switch | Original Apple firmware |
+| Play/Pause | Rockbox, if installed |
+| Previous | [Recovery without extensions](docs/boot.md) |
 
-Open **Queue** from Home or hold **Center** in Now Playing. Select a song to jump to it. Hold **Center** to remove a song that isn’t playing.
+## Features
 
-**Settings → Play Mode** stops after one album or continues to the next.
+### Music
 
-## Appearance and controls
+- **Formats:** FLAC, MP3, AAC and Apple Lossless. No copying or conversion.
+- **Rockbox:** Browse folders with or without iTunes. Scans follow Rockbox paths and `database.ignore` / `database.unignore` markers. Music, Rockbox files and the Apple index stay untouched.
+- **Browse:** Cover Flow, artists, album artists, albums, songs, genres and playlists. Album Artist keeps guest tracks together.
+- **Artwork:** Embedded images first, then album folders. [Artwork caching](docs/memory.md) saves memory. Up to 65,535 tracks, depending on available memory.
+- **Playlists:** M3U, M3U8 and automatic Lossless and Compilations lists.
+- **Random picks:** Artist, album artist, album, genre, playlist or song. **Random Album** also works within one artist.
+- **Sorting:** Order Cover Flow, albums, an artist’s albums and songs separately. Saved playlists keep their order.
+
+### Playback and queue
+
+- **Now Playing:** Album art, lossless badge, elapsed and remaining time. Turn the wheel for volume. Press **Center** first to seek.
+- **Play Mode:** Stop after one album or continue to the next. Shuffle songs or albums. Repeat one or all.
+- **Queue:** Open from Home or hold **Center** in Now Playing. Select a track to jump to it. Hold **Center** to remove any track except the current one.
+
+Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
+
+| Action | What it does |
+| --- | --- |
+| Queue | Play once. |
+| Add to Playlist | Keep in the current list. Saved playlists stay unchanged. |
+| Next, Last, Shuffled | Choose where to insert the selection. |
+| Replace | Replace upcoming tracks. |
+
+### Appearance and controls
 
 <p align="center">
   <img src="showcase/simulator/ocean-appearance.png" width="32%" alt="Ocean appearance settings in the simulator">
@@ -58,20 +66,28 @@ Open **Queue** from Home or hold **Center** in Now Playing. Select a song to jum
   <img src="showcase/simulator/ember-settings.png" width="32%" alt="Ember settings in the simulator">
 </p>
 
-- **Appearance:** [Nine themes](showcase/themes/README.md), eleven accents, light or dark mode, high contrast, and solid or blurred artwork backgrounds.
-- **Main Menu and Music Menu:** Hide entries or reset each menu. Settings stays on Home. Music keeps at least one item.
-- **Language:** Changes both interfaces. Armenian (Հայերեն) applies only to RenewOS.
-- **Click Wheel:** Adjust sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
-- **Button Shortcuts:** Reassign long presses on all five buttons. By default, hold **Menu** for Home, **Play/Pause** for Now Playing or **Center** for actions.
+- **Appearance:** [Nine themes](showcase/themes/README.md), eleven accents, light or dark mode and high contrast. Use a solid background or blurred album art in Now Playing.
+- **Menus:** Customize or reset Home and Music separately. Settings stays on Home. Music keeps at least one item.
+- **Language:** Set both interfaces together. Armenian (Հայերեն) changes only RenewOS.
+- **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
+- **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
+- **Display and clock:** Brightness, backlight timeout, date, time zone, 24-hour clock and time in the title bar.
 
-## Sound and extensions
+### Sound and device
 
-- **Device → Volume:** Set a limit or choose the perceptual curve for finer control at low volume. A 0% limit mutes with RenewOS. Without the extension, the minimum limit is about 10%.
-- **EQ → Custom:** Adjust five bands during playback with the Equalizer extension.
+- **Volume:** Keep the native curve or use Perceptual for finer control at low levels.
+- **Volume Limit:** Set a cap, lock it with a combination or use the EU limit. A 0% cap mutes with RenewOS. Without the extension, the minimum is about 10%.
+- **EQ:** Choose a preset or tune five bands live with the Equalizer extension. Adjust gain, frequency, filter type and precut.
+- **Playback settings:** Sound Check, audiobook speed and radio region.
+- **About:** Library and media counts, storage by category, device and accessory details. **CFW Info** shows firmware details.
+
+### Logging, USB and extensions
+
 - **Last.fm Scrobbling:** Import plays and skips from `/.scrobbler.log` with a desktop scrobbler. Nothing uploads automatically.
-- **Extensions → USB Mode:** Choose **Charge Only** to keep listening or **Mass Storage** to transfer files. Hold any wheel button while connecting to override the mode once.
-- **USB Debug:** Transfer files, capture screens and restart the iPod.
-- **Classic extensions:** File details, editable Up Next, apps, games, EU volume controls and support for accessories without Apple’s authentication chip.
+- **Playback Log:** Include podcasts or audiobooks. Choose Scrobbler format or a detailed log with custom columns and ordering.
+- **USB Mode:** Choose **Charge Only** to keep listening or **Mass Storage** to transfer files. Hold any wheel button while connecting to override the mode once.
+- **USB Debug:** File transfers, screenshots, remote controls and restarts.
+- **Classic extensions:** File details, editable Up Next, homebrew apps and games, and [accessories without Apple’s authentication chip](docs/iap-auth.md).
 
 ## Development
 
