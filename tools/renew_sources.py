@@ -108,8 +108,9 @@ def _stage(repo, destination, pin, members=()):
         source = Path(work) / repo
         _extract(path, f"{repo}-{revision}", source, members)
         args = [f"--directory={source.relative_to(ROOT).as_posix()}", patch]
-        subprocess.run(["git", "apply", "--check", *args], cwd=ROOT, check=True)
-        subprocess.run(["git", "apply", *args], cwd=ROOT, check=True)
+        apply = ["git", "-c", "core.autocrlf=false", "apply"]
+        subprocess.run([*apply, "--check", *args], cwd=ROOT, check=True)
+        subprocess.run([*apply, *args], cwd=ROOT, check=True)
         publish(source, destination)
     return destination
 

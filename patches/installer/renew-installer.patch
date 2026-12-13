@@ -1136,7 +1136,8 @@ index cba8c25..e31d2da 100644
  
  const verbs = { install: "Installing", update: "Updating", remove: "Removing" } as const;
 @@ -129,7 +125,6 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
-   const operation = manager.operations["game/" + entry.id];
+-  const operation = manager.operations["game/" + entry.id];
++  const operation = manager.operations[`game/${entry.id}`];
    const download =
      entry.package && entry.version ? { ...entry.package, version: entry.version } : null;
 -  const tag = entry.release?.split("/tag/")[1];
