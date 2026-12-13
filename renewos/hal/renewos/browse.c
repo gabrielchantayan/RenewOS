@@ -18,6 +18,8 @@ static struct {
     const struct rdb *db;
     ui_library_t *lib;
     void *indices;
+    uint16_t *albums, *flow, *songs;
+    struct rv_sort_choices choices;
     ui_playlist_t *lists;
     unsigned list_capacity;
     uint16_t *path_table;
@@ -121,7 +123,10 @@ static int build_indices(const struct rdb *db, ui_library_t *lib)
         credits[i] = (ui_index_t){aa, (uint16_t)a->first_album, (uint16_t)a->album_count};
     }
     if (!artist_lists(db, artists, inverse)) return 0;
+    browse.songs = titles;
     lib->title_order = titles;
+    /* Unsorted UI album IDs are in Name order, including the initial deck. */
+    browse.choices.list[RV_SORT_FLOW] = RV_FLOW_NAME;
     lib->genres = genres;
     lib->genre_count = (uint16_t)db->genre_count;
     lib->artist_albums = artists;
@@ -355,6 +360,178 @@ static const struct rdb_track *track_at(unsigned ui_index)
     return &browse.db->tracks[browse.db->album_tracks[ui_index]];
 }
 
+/* UI IDs already break ties by album name, disc, track and title. Sort
+ * compact views only; never move the records the player and artwork use. */
+struct ordering {
+    unsigned mode;
+    const uint32_t *album_keys;
+    uint32_t (*added)(unsigned);
+};
+
+static int before(unsigned a, unsigned b, const struct ordering *order)
+{
+    if (order->mode >= RV_ALBUM_OLDEST) {
+        uint32_t x = order->album_keys[a], y = order->album_keys[b];
+        if (x != y) {
+            if (!x || !y) return x != 0;
+            return order->mode == RV_ALBUM_OLDEST ? x < y : x > y;
+        }
+    } else if (order->mode == RV_ALBUM_ARTIST) {
+        unsigned x = browse.db->albums[a].album_artist_id;
+        unsigned y = browse.db->albums[b].album_artist_id;
+        if (x != y) return x < y;
+    }
+    return a < b;
+}
+
+static int song_before(unsigned a, unsigned b, const struct ordering *order)
+{
+    if (order->mode == RV_SONG_ALBUM) return a < b;
+    const struct rdb_track *x = track_at(a), *y = track_at(b);
+    if (order->mode == RV_SONG_YEAR || order->mode == RV_SONG_ARTIST) {
+        if (order->mode == RV_SONG_YEAR && x->year != y->year)
+            return x->year && (!y->year || x->year < y->year);
+        if (x->artist_id != y->artist_id) return x->artist_id < y->artist_id;
+    } else {
+        if (order->mode == RV_SONG_ADDED) {
+            uint32_t dx = order->added(a), dy = order->added(b);
+            if (dx != dy) return dx > dy;
+        }
+        int cmp = rdb_strcasecmp_utf8(rdb_str(browse.db, x->title_off),
+                                      rdb_str(browse.db, y->title_off));
+        if (cmp) return order->mode == RV_SONG_ADDED ? cmp > 0 : cmp < 0;
+    }
+    return a < b;
+}
+
+typedef int (*before_fn)(unsigned, unsigned, const struct ordering *);
+
+/* In-place heapsort, including on the small task stack of the device. */
+static void sort_ids(uint16_t *ids, unsigned n, before_fn less, const struct ordering *order)
+{
+    if (n < 2) return;
+    unsigned start = n / 2;
+    while (n > 1) {
+        unsigned root;
+        uint16_t value;
+        if (start) {
+            root = --start;
+            value = ids[root];
+        } else {
+            root = 0;
+            value = ids[--n];
+            ids[n] = ids[0];
+        }
+        while (2 * root + 1 < n) {
+            unsigned child = 2 * root + 1;
+            if (child + 1 < n && less(ids[child], ids[child + 1], order)) ++child;
+            if (!less(value, ids[child], order)) break;
+            ids[root] = ids[child];
+            root = child;
+        }
+        ids[root] = value;
+    }
+}
+
+static void sort_subsets(const ui_index_t *lists, unsigned count, const struct ordering *order)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        /* These views point into the writable storage built by build_indices. */
+        sort_ids((uint16_t *)lists[i].order + lists[i].first, lists[i].count, before, order);
+    }
+}
+
+int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
+{
+    ui_library_t *lib = browse.lib;
+    if (!lib || !lib->track_count || !memcmp(&choices, &browse.choices, sizeof choices)) return 1;
+    static const uint8_t flow[] = {
+        RV_ALBUM_ARTIST, RV_ALBUM_NAME, RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ALBUM_ADDED
+    };
+    static const uint8_t artist[] = {
+        RV_ALBUM_NAME, RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ALBUM_ADDED
+    };
+    unsigned modes[] = {
+        flow[choices.list[RV_SORT_FLOW]], choices.list[RV_SORT_ALBUMS],
+        artist[choices.list[RV_SORT_BY_ARTIST]]
+    };
+    unsigned albums = lib->album_count;
+    uint16_t *maps[] = {browse.flow, browse.albums};
+    int years = 0, dates = 0;
+    for (unsigned i = 0; i < RV_SORT_SONGS; ++i) {
+        if (choices.list[i] == browse.choices.list[i]) continue;
+        if (modes[i] == RV_ALBUM_ADDED) dates = 1;
+        if (modes[i] == RV_ALBUM_OLDEST || modes[i] == RV_ALBUM_NEWEST) years = 1;
+    }
+    unsigned songs = choices.list[RV_SORT_SONGS];
+    int change_songs = songs != browse.choices.list[RV_SORT_SONGS];
+    if ((dates || (change_songs && songs == RV_SONG_ADDED)) && !added) return 0;
+    /* Obtain all storage before changing a published view. */
+    uint32_t *keys = NULL;
+    for (unsigned i = 0; i < RV_SORT_BY_ARTIST; ++i) {
+        if (!modes[i] || maps[i]) continue;
+        maps[i] = allocate(albums * sizeof(uint16_t));
+        if (!maps[i]) goto fail;
+    }
+    if (years || dates) {
+        keys = allocate(albums * (years + dates) * sizeof(*keys));
+        if (!keys) goto fail;
+        for (unsigned i = 0; i < albums; ++i) {
+            const struct rdb_album *album = &browse.db->albums[i];
+            unsigned oldest = 0, latest = 0;
+            for (unsigned j = 0; j < album->track_count; ++j) {
+                unsigned song = album->first_track_idx + j;
+                if (years) {
+                    unsigned year = track_at(song)->year;
+                    if (year && (!oldest || year < oldest)) oldest = year;
+                }
+                if (dates) {
+                    unsigned date = added(song);
+                    if (date > latest) latest = date;
+                }
+            }
+            if (years) keys[i] = oldest;
+            if (dates) keys[years * albums + i] = latest;
+        }
+    }
+    for (unsigned i = 0; i < RV_SORT_SONGS; ++i) {
+        if (choices.list[i] == browse.choices.list[i]) continue;
+        struct ordering order = {.mode = modes[i], .album_keys = keys};
+        if (modes[i] == RV_ALBUM_ADDED) order.album_keys += years * albums;
+        if (i == RV_SORT_BY_ARTIST) {
+            sort_subsets(lib->artist_albums, lib->artist_count, &order);
+            sort_subsets(lib->album_artist_albums, lib->album_artist_count, &order);
+        } else if (!modes[i]) {
+            release(maps[i]);
+            maps[i] = NULL;
+        } else {
+            uint16_t *ids = maps[i];
+            for (unsigned j = 0; j < albums; ++j) ids[j] = j;
+            sort_ids(ids, albums, before, &order);
+        }
+    }
+    release(keys);
+    lib->flow_order = browse.flow = maps[RV_SORT_FLOW];
+    lib->album_order = browse.albums = maps[RV_SORT_ALBUMS];
+    if (change_songs) {
+        struct ordering order = {.mode = songs, .added = added};
+        if (songs == RV_SONG_ALBUM) {
+            for (unsigned i = 0; i < lib->track_count; ++i) browse.songs[i] = i;
+        } else {
+            sort_ids(browse.songs, lib->track_count, song_before, &order);
+        }
+        if (browse.loaded && !browse.loaded->path)
+            sort_ids(browse.queue, browse.loaded->tracks.count, song_before, &order);
+    }
+    browse.choices = choices;
+    return 1;
+
+fail:
+    if (!browse.flow) release(maps[RV_SORT_FLOW]);
+    if (!browse.albums) release(maps[RV_SORT_ALBUMS]);
+    return 0;
+}
+
 static const char *track_path(unsigned ui_index)
 {
     return rdb_str(browse.db, track_at(ui_index)->path_off);
@@ -468,6 +645,10 @@ void browse_close(void)
     release(browse.queue);
     release(browse.path_table);
     release(browse.indices);
+    release(browse.albums);
+    release(browse.flow);
+    lib->album_order = NULL;
+    lib->flow_order = NULL;
     lib->playlists = NULL;
     lib->playlist_count = 0;
     lib->discover_playlists = NULL;

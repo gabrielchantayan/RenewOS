@@ -4,6 +4,8 @@
   <a href="../../README.md">RenewOS</a> · <a href="../themes/README.md">Theme gallery</a>
 </p>
 
+These iPod captures show an earlier build. See the [theme gallery](../themes/README.md) for simulator previews of the current menus, Now Playing and Cover Flow.
+
 [Menus](#menus) · [Cover Flow and Now Playing](#cover-flow-and-now-playing) · [Controls and playback](#controls-and-playback) · [About](#about) · [USB and charging](#usb-and-charging)
 
 ## Menus
@@ -75,4 +77,4 @@ In Mass Storage mode, eject the iPod on your computer and wait for **Safe to Dis
   <img src="charged.png" width="280" alt="Charged with a full battery icon">
 </p>
 
-[Compare all seven themes →](../themes/README.md)
+[Compare all nine themes →](../themes/README.md)

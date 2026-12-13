@@ -25,13 +25,16 @@ ARM_OBJS := \
 	$(OUT)/arm/art_worker.o \
 	$(OUT)/arm/usb_msc.o \
 	$(OUT)/arm/usb_debug_proto.o
-.PHONY: all check abi test db-scanner sim arm rvx font symbols clean
+.PHONY: all check abi test db-scanner sim arm rvx font font-cjk symbols clean
 
 all: check
 
-font: sim/gen_font_coretext.m | $(OUT)/host
+font: sim/gen_font_coretext.m font-cjk | $(OUT)/host
 	$(CC) -O2 -framework CoreText -framework CoreGraphics -framework Foundation $< -o $(OUT)/host/gen_font_coretext
 	./$(OUT)/host/gen_font_coretext
+
+font-cjk: sim/gen_font_cjk.py
+	$(PYTHON) $<
 
 symbols: sim/gen_symbols.m | $(OUT)/host
 	$(CC) -O2 -framework AppKit $< -o $(OUT)/host/gen_symbols
@@ -64,10 +67,16 @@ FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h
 $(OUT)/host/test_ui_font: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
-$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h
-$(OUT)/host/test_integration $(OUT)/host/sim_main: ui/ui_wheel.c
+$(OUT)/host/ui_locale.inc: ui/gen_locale.py ui/native_strings.toml ../rvx-sdk/translations.py \
+	$(wildcard hal/renewos/translations/*.toml) | $(OUT)/host
+	PYTHONPATH=$(ROOT)/rvx-sdk $(PYTHON) -B $< --host > $@.new && mv $@.new $@
+
+$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h ui/ui_locale.h
+$(OUT)/host/test_integration $(OUT)/host/sim_main: ui/ui_wheel.c ui/ui_locale.c $(OUT)/host/ui_locale.inc
+$(OUT)/host/test_integration $(OUT)/host/sim_main: HOST_CFLAGS += -I$(OUT)/host
 
 $(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) hal/renewos/display.h \
+	hal/renewos/browse.h hal/renewos/volume.h ../rvx-sdk/rv_library_sorting.h \
 	boot/boot_diag.c \
 	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c \
 	lib/renew_db.c lib/art_worker.c \

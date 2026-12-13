@@ -8,7 +8,7 @@ static const struct {
 } rows[UI_WHEEL_ROWS] = {
     [UI_WHEEL_SENSITIVITY] = {"Sensitivity", {"Normal", "Sensitive", "Precise"}, 3},
     [UI_WHEEL_ACCELERATION] = {"Acceleration", {"Rockbox", "Gentle", "Off"}, 3},
-    [UI_WHEEL_START] = {"Accel Start", {"270 deg/s", "360 deg/s", "180 deg/s"}, 3},
+    [UI_WHEEL_START] = {"Accel Start", {"270°/s", "360°/s", "180°/s"}, 3},
     [UI_WHEEL_WRAP] = {"List Wraparound", {"Off", "On"}, 2},
     [UI_WHEEL_PAGING] = {"Scroll by Page", {"Off", "On"}, 2},
     [UI_WHEEL_RESET] = {"Reset Click Wheel", {0}, 0}

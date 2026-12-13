@@ -6,9 +6,10 @@
 </p>
 
 <p align="center">
-  <img src="showcase/renewos/home.png" width="32%" alt="RenewOS Home with shortcuts to Playlists, Cover Flow, and Queue">
-  <img src="showcase/renewos/now-playing.png" width="32%" alt="Now Playing with album artwork against a blurred red background">
-  <img src="showcase/renewos/dusk-cover-flow.png" width="32%" alt="Cover Flow in Dusk with A Love Supreme selected">
+  <img src="showcase/themes/blossom-home.png" width="32%" alt="Home in Blossom with Music selected">
+  <img src="showcase/themes/blossom-now-playing.png" width="32%" alt="Now Playing in Blossom with a rose progress bar">
+  <img src="showcase/themes/blossom-cover-flow.png" width="32%" alt="Cover Flow in Blossom with Blonde selected"><br>
+  <sub>Blossom in the simulator · Home, Now Playing and Cover Flow</sub>
 </p>
 
 <p align="center">
@@ -45,14 +46,23 @@ Hold **Center** on a song, album, artist, genre, playlist, or Cover Flow card. C
 
 <p align="center">
   <img src="showcase/themes/paper-appearance.png" width="32%" alt="Paper’s light Appearance menu with an amber accent">
-  <img src="showcase/themes/grove-music.png" width="32%" alt="Music menu in Grove with lime icons and Album Artists">
-  <img src="showcase/renewos/glacier-now-playing.png" width="32%" alt="Glacier Now Playing showing a Lossless badge below the artist">
+  <img src="showcase/themes/ember-now-playing.png" width="32%" alt="Now Playing in Ember with a coral progress bar">
+  <img src="showcase/themes/lagoon-cover-flow.png" width="32%" alt="Cover Flow in Lagoon on a seafoam background"><br>
+  <sub>Simulator previews: Paper · Ember · Lagoon</sub>
 </p>
 
-**Settings → Appearance** offers seven presets: **Original**, **Ocean**, **Paper**, **Dusk**, **Blossom**, **Grove**, and **Glacier**. Mix light or dark mode with your own accent colour, turn on high contrast, and choose a solid background or blurred album art behind Now Playing.
+Choose one of [nine presets](showcase/themes/README.md) in **Settings → Appearance**. Mix light or dark mode with any of eleven accent colours, turn on high contrast, and choose a solid background or blurred album art behind Now Playing.
 
+- **Main Menu and Music Menu:** Under **Settings**, show or hide entries and reset each menu independently. Settings always stays on Home, and at least one item stays visible in Music.
+- **Language:** Choose an iPod language in **Settings → Language** to change both interfaces. Choose **Հայերեն** for Armenian in RenewOS only. Switching back to Classic keeps your previous iPod language.
 - **Click Wheel:** Adjust sensitivity, acceleration, and when it kicks in. Scroll by page or wrap from the end of a list to the beginning. Send clicks to the speaker, headphones, both, or neither.
 - **Button Shortcuts:** By default, hold **Menu** for Home, **Play/Pause** for Now Playing, or **Center** for actions. Reassign long presses on all five buttons, including Previous and Next.
+
+### Sound and sorting
+
+- **Volume:** Under **Settings → Device**, adjust playback volume or set a separate **Volume Limit**. Both reach mute at 0%. A 0% limit requires the RenewOS extension; without it, the iPod enforces its native minimum of about 10%. Choose **Volume Curve → Perceptual** for finer wheel steps at quiet levels. This changes the controls, not the loudness of individual songs.
+- **Equalizer:** With the Equalizer extension enabled, open **Settings → EQ → Custom** to tune five bands and hear changes as you turn the wheel.
+- **Sorting:** Open **Settings → Device → Sort By** or **Settings → Extensions → Sorting** to choose separate orders for Cover Flow, Albums, albums within an artist, and Songs. Saved playlists keep their file order.
 
 ### Listening history, USB, and extensions
 
@@ -64,7 +74,7 @@ Hold **Center** on a song, album, artist, genre, playlist, or Cover Flow card. C
 
 - **Last.fm scrobbling:** Turn on **Settings → Last.fm Scrobbling** to log plays and skips. Import `/.scrobbler.log` with a desktop scrobbler. The iPod doesn’t sign in or upload automatically.
 - **Charge Only:** Keep listening and browsing while connected to a computer. Choose **Mass Storage** for file transfers under **Settings → Extensions → USB Mode**. Hold any wheel button while plugging in to switch modes for just that connection.
-- **Classic extras:** The bundled extensions add a five-band custom EQ, sorting by year or date added, file details, an editable **Up Next** list, and homebrew apps and games. There are also controls for the EU volume limit and support for accessories without Apple’s authentication chip.
+- **Classic extras:** The bundled extensions add file details, an editable **Up Next** list, and homebrew apps and games. There are also controls for the EU volume limit and support for accessories without Apple’s authentication chip.
 - **Large libraries:** RenewOS [shares duplicate artwork and adjusts memory use](docs/memory.md) for hard drives and flash storage. The RenewOS interface supports up to 65,535 tracks; actual capacity depends on available memory.
 
 ## Getting started

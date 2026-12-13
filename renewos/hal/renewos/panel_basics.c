@@ -3,19 +3,22 @@
 #include "osos-2.0.5.h"
 #include "rv_api.h"
 #include "rv_libc.h"
+#include "prefs.h"
+#include "ui_locale.h"
 #include "ui_shell.h"
+
+extern rv_extension_handle g_self;
 
 /* One open panel on the UI task. The model and all its strings are borrowed. */
 static void *model;
-static int page, current, confirming;
+static int page, current;
 static const char check[] = "\xe2\x9c\x93";
 
 enum {
-    MAIN_ROWS = 0x8909, MUSIC_ROWS = 0x890a, LANGUAGE_ROWS = 0x8916,
+    LANGUAGE_ROWS = 0x8916,
     STOCK_LANGUAGES = 21,
     PREF_BRIGHTNESS = 0x6056,
-    PLAYER_APPLY_SPEED = 0x90, PLAYER_SAVE_SPEED = 0x98, PLAYER_GET_SPEED = 0x9c,
-    APP_SERVICE = 0x3280, MAIN_RESET = 0xd4, MAIN_LEAVE = 0xd8
+    PLAYER_APPLY_SPEED = 0x90, PLAYER_SAVE_SPEED = 0x98, PLAYER_GET_SPEED = 0x9c
 };
 
 /* Classic refreshes the model's brightness field only on entry through its
@@ -47,20 +50,56 @@ static RV_ARM void set_speed(int row)
     RV_METHOD(player, PLAYER_APPLY_SPEED, set_fn)(player, speed);
 }
 
-/* 081d228c and 081d2320 call these service methods after a Main Menu
- * reset and on deactivation, respectively. Music Menu has neither call. */
-static RV_ARM void main_menu_notify(unsigned method)
-{
-    typedef void (*notify_fn)(void *);
-    void *app = Object_GetInterface(UI_FindServiceById(APP_SERVICE), APP_SERVICE);
-    RV_METHOD(app, method, notify_fn)(app);
-}
-
 static const char *row_label(unsigned property, unsigned index)
 {
     uintptr_t label = 0;
     SettingsModel_GetIndexedProperty(model, Property_String, property, index, &label);
     return (const char *)label;
+}
+
+/* The shell owns an RVX locale only while displaying Armenian. Leave the
+ * iPod's preference and any added rows from the Languages extension intact.
+ * A language change in Classic supersedes our saved override. */
+static int owns_locale, armenian_row;
+static const char armenian_name[] = "Հայերեն";
+
+void renew_language_close(void)
+{
+    if (owns_locale) {
+        rv_language_set(g_self, NULL);
+        owns_locale = 0;
+    }
+}
+
+void renew_language_open(void)
+{
+    uint32_t base = rv_setting_get_int(g_self, KEY_ARMENIAN_BASE);
+    if (base && base == Preferences_GetLanguage())
+        owns_locale = rv_language_set(g_self, "hy_AM") == RV_OK;
+    else if (base)
+        rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0);
+    ui_locale_set(rv_text_locale());
+}
+
+static int select_language(int index)
+{
+    if (index == armenian_row) {
+        if (!owns_locale && rv_language_set(g_self, "hy_AM") != RV_OK)
+            return RV_PANEL_UNAVAILABLE;
+        if (rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, Preferences_GetLanguage()) != RV_OK) {
+            if (!owns_locale) rv_language_set(g_self, NULL);
+            return RV_PANEL_UNAVAILABLE;
+        }
+        owns_locale = 1;
+    } else {
+        if (owns_locale && rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0) != RV_OK)
+            return RV_PANEL_UNAVAILABLE;
+        renew_language_close();
+        SettingsModel_SetLanguage(model, index);
+    }
+    ui_locale_set(rv_text_locale());
+    rv_setting_flush();
+    return RV_PANEL_CLOSE;
 }
 
 static int language_index(void)
@@ -75,61 +114,13 @@ static int language_index(void)
     return 0;
 }
 
-static int menu_count(unsigned music)
+const char *ui_locale_name(void)
 {
-    return (music ? MusicMenuSettings_row_count : MainMenuSettings_row_count) +
-           rv_menu_visible_rows(music);
-}
-
-static void menu_event(struct rv_panel *p, int event, int arg)
-{
-    unsigned music = page == UI_SETTING_MUSIC_MENU;
-    if (confirming) {
-        if (event == RV_PANEL_ROW) {
-            p->label = arg ? (music ? "Reset Music Menu" : "Reset Main Menu") : "Cancel";
-        } else if (event == RV_PANEL_BACK || event == RV_PANEL_SELECT) {
-            if (event == RV_PANEL_SELECT && arg == 1) {
-                if (music) {
-                    SettingsModel_ResetMusicMenu(model);
-                } else {
-                    SettingsModel_ResetMainMenu(model);
-                    main_menu_notify(MAIN_RESET);
-                }
-            }
-            confirming = 0;
-            p->count = menu_count(music);
-            p->selected = p->count - 1;
-        }
-        return;
-    }
-    if (event != RV_PANEL_ROW && event != RV_PANEL_SELECT) return;
-
-    /* Extension rows follow their native anchor, before Reset Menu. Never
-     * pass a displayed position or extension index to a native toggle. */
-    uint32_t anchor;
-    uint32_t row = rv_menu_visible_locate(music, arg, &anchor);
-    if (row & RV_MENU_TOGGLE_ROW) {
-        row -= RV_MENU_TOGGLE_ROW;
-        if (event == RV_PANEL_SELECT)
-            rv_menu_toggle_row(music, row);
-        else if (rv_menu_visible_row(music, row, &p->label))
-            p->value = check;
-        return;
-    }
-    if (event == RV_PANEL_ROW) {
-        const uint32_t *rows = music ? MusicMenuSettingsRows : MainMenuSettingsRows;
-        p->label = row_label(music ? MUSIC_ROWS : MAIN_ROWS, row);
-        if (RV_FIELD(rows, row * MenuSettingsRow_bytes + MenuSettingsRow_visible, uint8_t))
-            p->value = check;
-    } else if (arg == p->count - 1) {
-        confirming = 1;
-        p->count = 2;
-        p->selected = 0;
-    } else if (music) {
-        SettingsModel_ToggleMusicMenuItem(model, row);
-    } else {
-        SettingsModel_ToggleMainMenuItem(model, row);
-    }
+    if (ui_locale_armenian()) return armenian_name;
+    const uint8_t *row = Settings_LanguageTable;
+    row += language_index() * SettingsLanguage_bytes;
+    return ResourceService_GetString(UI_GetResourceService(),
+                                     RV_FIELD(row, SettingsLanguage_name, uint32_t));
 }
 
 int panel_basics(struct rv_panel *p, int event, int arg)
@@ -138,13 +129,8 @@ int panel_basics(struct rv_panel *p, int event, int arg)
     static char percent[5];
     if (event == RV_PANEL_OPEN) {
         page = arg;
-        confirming = 0;
         model = SettingsModel_GetInstance();
         switch (page) {
-        case UI_SETTING_MAIN_MENU:
-        case UI_SETTING_MUSIC_MENU:
-            p->count = menu_count(page == UI_SETTING_MUSIC_MENU);
-            break;
         case UI_SETTING_BRIGHTNESS:
             p->count = 1;
             p->flags = RV_PANEL_ADJUST;
@@ -157,8 +143,19 @@ int panel_basics(struct rv_panel *p, int event, int arg)
         case UI_SETTING_LANGUAGE: {
             uintptr_t count = 0;
             SettingsModel_GetProperty(model, Property_Count, LANGUAGE_ROWS, &count);
-            p->count = count;
-            p->selected = current = language_index();
+            armenian_row = count;
+            current = language_index();
+            for (int i = STOCK_LANGUAGES; i < (int)count; ++i) {
+                const char *name = row_label(LANGUAGE_ROWS, i);
+                if (name && !strcmp(name, armenian_name)) {
+                    armenian_row = -1;
+                    if (ui_locale_armenian()) current = i;
+                    break;
+                }
+            }
+            p->count = count + (armenian_row >= 0);
+            if (armenian_row >= 0 && ui_locale_armenian()) current = armenian_row;
+            p->selected = current;
             break;
         }
         default:
@@ -166,32 +163,28 @@ int panel_basics(struct rv_panel *p, int event, int arg)
         }
         return RV_PANEL_OK;
     }
-    if (event == RV_PANEL_DISPOSE || (event == RV_PANEL_BACK && !confirming)) {
-        if (page == UI_SETTING_MAIN_MENU) main_menu_notify(MAIN_LEAVE);
+    if (event == RV_PANEL_DISPOSE || event == RV_PANEL_BACK) {
         page = UI_SETTING_COUNT;
         return event == RV_PANEL_BACK ? RV_PANEL_CLOSE : RV_PANEL_OK;
     }
-    if (page == UI_SETTING_MAIN_MENU || page == UI_SETTING_MUSIC_MENU) {
-        menu_event(p, event, arg);
-    } else if (page == UI_SETTING_BRIGHTNESS) {
+    if (page == UI_SETTING_BRIGHTNESS) {
         if (event == RV_PANEL_WHEEL) {
             SettingsModel_AdjustBrightness(model, arg);
             p->meter = brightness();
         } else if (event == RV_PANEL_ROW) {
             rv_format(percent, sizeof percent, "%d%%", (int)p->meter);
-            p->label = "Brightness";
+            p->label = ui_tr("Brightness");
             p->value = percent;
         } else if (event == RV_PANEL_SELECT) {
             return RV_PANEL_CLOSE;
         }
     } else if (event == RV_PANEL_ROW) {
-        p->label = page == UI_SETTING_AUDIOBOOKS ? speeds[arg] : row_label(LANGUAGE_ROWS, arg);
+        p->label = page == UI_SETTING_AUDIOBOOKS ? ui_tr(speeds[arg]) :
+                   arg == armenian_row ? armenian_name : row_label(LANGUAGE_ROWS, arg);
         if (arg == current) p->value = check;
     } else if (event == RV_PANEL_SELECT) {
-        if (page == UI_SETTING_AUDIOBOOKS)
-            set_speed(arg);
-        else
-            SettingsModel_SetLanguage(model, arg);
+        if (page == UI_SETTING_LANGUAGE) return select_language(arg);
+        set_speed(arg);
         return RV_PANEL_CLOSE;
     }
     return RV_PANEL_OK;

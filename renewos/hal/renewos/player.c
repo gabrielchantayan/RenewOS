@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "player.h"
+#include "prefs.h"
+#include "volume.h"
+#include "rv_audio.h"
 #include "renew_db.h"
 #include "rv_libc.h"
 #include "rv_media.h"
@@ -244,6 +247,17 @@ static int index_records(void)
     state.generation = generation;
     state.native_count = count;
     return 1;
+}
+
+static uint32_t date_added(unsigned track)
+{
+    void *record = state.records[track];
+    return record ? RV_FIELD(record, MediaRecord_date_added, uint32_t) : 0;
+}
+
+player_date_fn player_dates(void)
+{
+    return index_records() ? date_added : NULL;
 }
 
 static struct MediaList *playback_list(void *player)
@@ -976,18 +990,90 @@ static RV_ARM uint32_t volume_ceiling(void *volume)
     return RV_METHOD(volume, Volume_ceiling_method, getter)(volume);
 }
 
+/* OSOS stores the listening level and all positive limits. The extension
+ * only owns the curve and the zero cap that its native setter cannot store. */
+enum { PERCEPTUAL = 1, ZERO_LIMIT = 2 };
+static volatile uint8_t volume_flags;
+static void *volatile volume_service;
+
+void player_volume_settings(uint16_t key)
+{
+    if (key != RV_SETTING_KEY_ALL && key != KEY_VOLUME) return;
+    uint8_t flags = 0;
+    rv_setting_read(g_self, KEY_VOLUME, &flags, sizeof flags);
+    volume_flags = flags;
+}
+
+static int save_volume_flags(uint8_t flags)
+{
+    return rv_setting_write(g_self, KEY_VOLUME, RV_SETTING_TYPE_BLOB,
+                            &flags, sizeof flags) == RV_OK;
+}
+
+int player_volume_perceptual(void)
+{
+    return volume_flags & PERCEPTUAL;
+}
+
+int player_volume_toggle_curve(void)
+{
+    return save_volume_flags(volume_flags ^ PERCEPTUAL);
+}
+
+int player_volume_set_zero_limit(int enabled)
+{
+    if (!!(volume_flags & ZERO_LIMIT) == enabled) return 1;
+    /* Releasing a cap must not restore a level set by an accessory while
+     * muted. On a failed write keep the old cap and stay at silence. */
+    Volume_Apply(Volume_Get(), 0, 1);
+    if (!save_volume_flags(volume_flags ^ ZERO_LIMIT)) return 0;
+    rv_setting_flush();
+    return 1;
+}
+
+int player_volume_limit(void *volume)
+{
+    return volume_flags & ZERO_LIMIT ? 0 : (int)RV_FIELD(volume, Volume_limit, uint32_t);
+}
+
+/* After all other effects, including tails and dither. The pump reads only
+ * the process-lifetime OSOS singleton's words and one published flag byte;
+ * no service calls, disk access or player lock on the audio task. */
+uint32_t player_volume_output(uint32_t samples, uint32_t frames, uint32_t context,
+                               const void *next)
+{
+    void *volume = volume_service;
+    uint32_t rate;
+    /* A saved zero is effective even before the first UI snapshot. */
+    int muted = volume_flags & ZERO_LIMIT;
+    if ((muted || volume) &&
+        rv_audio_stereo16((const void *)context, frames, 0, UINT32_MAX, &rate)) {
+        int level = muted ? 0 : RV_FIELD(volume, Volume_current, volatile uint32_t);
+        int limit = muted ? 0 : RV_FIELD(volume, Volume_limit, volatile uint32_t);
+        volume_output_pcm((int16_t *)samples, frames, level, limit);
+    }
+    return rv_hook_next(next, samples, frames, context, 0, 0, 0);
+}
+
 void player_volume(int steps)
 {
-    if (!cfw_disk_idle())
-        return;
+    if (!cfw_disk_idle()) return;
     void *volume = Volume_Get();
-    int limit = (int)volume_ceiling(volume);
+    int limit = rv_clamp(player_volume_limit(volume), 0, (int)volume_ceiling(volume));
     int level = (int)RV_FIELD(volume, Volume_current, uint32_t);
-    /* Four native units per wheel step. Volume_Apply enforces the user's
-     * limit and warning policy and persists the adjusted output level. */
-    int next = rv_clamp(level + rv_clamp(steps, -limit, limit) * 4, 0, limit);
+    int next = volume_step(level, steps, limit, player_volume_perceptual());
+    /* Leave the native warning, persistence and exposure policy in charge. */
     if (next != level)
         Volume_Apply(volume, (uint32_t)next, 1);
+}
+
+int player_volume_percent(void)
+{
+    void *volume = Volume_Get();
+    if (!volume_service) volume_service = volume;
+    int level = rv_clamp(RV_FIELD(volume, Volume_current, uint32_t), 0,
+                         player_volume_limit(volume));
+    return volume_percent(level, (int)volume_ceiling(volume));
 }
 
 int player_sync(ui_playback_t *playback, ui_status_t *status)
@@ -1010,10 +1096,7 @@ int player_sync(ui_playback_t *playback, ui_status_t *status)
     rv_player_unlock(player);
 
     int index = record && index_records() ? track_index(record) : -1;
-    void *volume = Volume_Get();
-    unsigned limit = volume_ceiling(volume);
-    unsigned level = RV_FIELD(volume, Volume_current, uint32_t);
-    unsigned pct = level >= limit ? 100u : (level * 100u + limit / 2) / limit;
+    unsigned pct = player_volume_percent();
     int changed = playback->track_index != index || playback->elapsed_sec != elapsed ||
                   playback->volume_pct != pct || status->is_playing != playing;
     playback->track_index = index;

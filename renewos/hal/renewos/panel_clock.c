@@ -3,6 +3,7 @@
 #include "rv_api.h"
 #include "rv_libc.h"
 #include "rv_panel.h"
+#include "ui_locale.h"
 
 struct DateTime {
     uint8_t second, minute, hour, day, month;
@@ -95,8 +96,66 @@ static const uint8_t *zone_at(int index)
 
 static const char *city_name(const uint8_t *zone)
 {
-    return ResourceService_GetString(UI_GetResourceService(),
-                                     RV_FIELD(zone, TimeZone_city_name, uint32_t));
+    /* OSOS city IDs are contiguous even though the time-zone table is in
+     * geographic order. Keep the selected zone ID independent of its text. */
+    static const char *const armenian[] = {
+        /* 03b4 */ "Ասունսիոն", "Բոգոտա", "Բրազիլիա", "Բուենոս Այրես",
+        /* 03b8 */ "Կարակաս", "Կայեն", "Ջորջթաուն", "Գվատեմալա",
+        /* 03bc */ "Հավանա", "Լա Պաս", "Լիմա", "Մանագուա",
+        /* 03c0 */ "Մեխիկո", "Մոնտեվիդեո", "Պանամա", "Պարամարիբո",
+        /* 03c4 */ "Պորտ օ Պրենս", "Կիտո", "Ռեսիֆի", "Ռիո դե Ժանեյրո",
+        /* 03c8 */ "Սան Խոսե", "Սան Խուան", "Սան Սալվադոր", "Սանտյագո",
+        /* 03cc */ "Սանտո Դոմինգո", "Սան Պաուլո", "Տեգուսիգալպա", "Գուամ",
+        /* 03d0 */ "Հոնոլուլու", "Նումեա", "Պագո Պագո", "Վելինգտոն",
+        /* 03d4 */ "Գրիտվիկեն", "Պոնտա Դելգադա", "Ռեյկյավիկ", "Ամստերդամ",
+        /* 03d8 */ "Աթենք", "Բելգրադ", "Բեռլին", "Բրյուսել",
+        /* 03dc */ "Բուխարեստ", "Բուդապեշտ", "Քարդիֆ", "Կոպենհագեն",
+        /* 03e0 */ "Կորկ", "Դուբլին", "Էդինբուրգ", "Ժնև",
+        /* 03e4 */ "Հելսինկի", "Ստամբուլ", "Կիև", "Լիսաբոն",
+        /* 03e8 */ "Լյուբլյանա", "Լոնդոն", "Մադրիդ", "Մոսկվա",
+        /* 03ec */ "Մյունխեն", "Օսլո", "Փարիզ", "Պրահա",
+        /* 03f0 */ "Հռոմ", "Սոֆիա", "Սանկտ Պետերբուրգ", "Ստոկհոլմ",
+        /* 03f4 */ "Վիեննա", "Վոլգոգրադ", "Վարշավա", "Զագրեբ",
+        /* 03f8 */ "Ցյուրիխ", "Աքրա", "Ադիս Աբեբա", "Ալժիր",
+        /* 03fc */ "Ասմարա", "Բամակո", "Բանգի", "Կահիրե",
+        /* 0400 */ "Քեյփթաուն", "Կոնակրի", "Դակար", "Դար էս Սալամ",
+        /* 0404 */ "Ջիբութի", "Դուալա", "Ֆրիթաուն", "Հարարե",
+        /* 0408 */ "Կամպալա", "Խարտում", "Կինշասա", "Լագոս",
+        /* 040c */ "Լուանդա", "Լուսակա", "Մապուտու", "Մոգադիշո",
+        /* 0410 */ "Մոնրովիա", "Նայրոբի", "Նջամենա", "Նուակշոտ",
+        /* 0414 */ "Ուագադուգու", "Ռաբաթ", "Տրիպոլի", "Թունիս",
+        /* 0418 */ "Ադակ", "Անքորիջ", "Ատլանտա", "Օսթին",
+        /* 041c */ "Բոստոն", "Կալգարի", "Կալիֆոռնիա", "Չիկագո",
+        /* 0420 */ "Կոլումբուս", "Կուպերտինո", "Դալաս", "Դե Մոյն",
+        /* 0424 */ "Դենվեր", "Դետրոյթ", "Հալիֆաքս", "Ինդիանապոլիս",
+        /* 0428 */ "Նոքսվիլ", "Լոս Անջելես", "Մանչեսթեր", "Մեմֆիս",
+        /* 042c */ "Մայամի", "Մինեապոլիս", "Մոնրեալ", "Նյու Յորք",
+        /* 0430 */ "Նուուկ", "Օտտավա", "Ֆիլադելֆիա", "Ֆինիքս",
+        /* 0434 */ "Պորտլենդ", "Ռեջայնա", "Սոլթ Լեյք Սիթի", "Սան Դիեգո",
+        /* 0438 */ "Սան Ֆրանցիսկո", "Սիեթլ", "Սենթ Ջոնս", "Սենթ Լուիս",
+        /* 043c */ "Տորոնտո", "Վանկուվեր", "Վաշինգտոն", "Վինիպեգ",
+        /* 0440 */ "Աբու Դաբի", "Ամման", "Անադիր", "Անկարա",
+        /* 0444 */ "Անտանանարիվու", "Բաղդադ", "Բանգկոկ", "Պեկին",
+        /* 0448 */ "Բեյրութ", "Գուանչժոու", "Չեննայ", "Կոլոմբո",
+        /* 044c */ "Դաքա", "Դամասկոս", "Դոհա", "Հանոյ",
+        /* 0450 */ "Հոնկոնգ", "Իսլամաբադ", "Ջակարտա", "Երուսաղեմ",
+        /* 0454 */ "Քաբուլ", "Կատմանդու", "Կալկաթա", "Կրասնոյարսկ",
+        /* 0458 */ "Կուալա Լումպուր", "Քուվեյթ", "Մագադան", "Մալե",
+        /* 045c */ "Մանամա", "Մանիլա", "Մեքքա", "Մումբայ",
+        /* 0460 */ "Մասկատ", "Նյու Դելի", "Նովոսիբիրսկ", "Օմսկ",
+        /* 0464 */ "Օսակա", "Պնոմ Պեն", "Պորտ Լուի", "Փհենյան",
+        /* 0468 */ "Յանգոն", "Էր Ռիադ", "Սանաա", "Սեուլ",
+        /* 046c */ "Շանհայ", "Սինգապուր", "Թայբեյ", "Տաշքենդ",
+        /* 0470 */ "Թեհրան", "Հոշիմին", "Տյանցզին", "Տոկիո",
+        /* 0474 */ "Ուլան Բատոր", "Վիկտորիա", "Վլադիվոստոկ", "Յակուտսկ",
+        /* 0478 */ "Եկատերինբուրգ", "Ադելաիդա", "Բրիսբեն", "Կանբերա",
+        /* 047c */ "Դարվին", "Հոբարտ", "Մելբուռն", "Պերթ",
+        /* 0480 */ "Սիդնեյ",
+    };
+    _Static_assert(sizeof armenian / sizeof *armenian == TimeZone_Count, "Armenian city names");
+    uint32_t id = RV_FIELD(zone, TimeZone_city_name, uint32_t);
+    return ui_locale_armenian() ? armenian[id - 0x0dad03b4] :
+                                 ResourceService_GetString(UI_GetResourceService(), id);
 }
 
 static const uint8_t *local_zone(void)
@@ -177,15 +236,15 @@ static int display_hour(int hour)
 static void root_row(struct rv_panel *p, int row)
 {
     static const char *const labels[] = {"Date", "Time", "Time Zone", "24-Hour Clock", "Time in Title"};
-    p->label = labels[row];
+    p->label = ui_tr(labels[row]);
     if (row == DATE || row == TIME) {
         struct DateTime now;
         RTC_ReadDateTime(&now);
         if (row == DATE)
             rv_format(value, sizeof value, "%04d-%02d-%02d", now.year, now.month, now.day);
         else
-            rv_format(value, sizeof value, hour24 ? "%02d:%02d%s" : "%d:%02d%s",
-                      display_hour(now.hour), now.minute, hour24 ? "" : now.hour < 12 ? " AM" : " PM");
+            rv_format(value, sizeof value, hour24 ? "%02d:%02d%s" : "%d:%02d %s",
+                      display_hour(now.hour), now.minute, hour24 ? "" : ui_tr(now.hour < 12 ? "AM" : "PM"));
         p->value = value;
     } else if (row == ZONE) {
         if (current_zone) {
@@ -196,17 +255,17 @@ static void root_row(struct rv_panel *p, int row)
             p->value = offset_string(minutes);
         }
     } else {
-        p->value = (row == FORMAT ? hour24 : in_title) ? "On" : "Off";
+        p->value = ui_tr((row == FORMAT ? hour24 : in_title) ? "On" : "Off");
     }
 }
 
 static void draw_row(struct rv_panel *p, int row)
 {
     static const char *const date_labels[] = {"Year", "Month", "Day"};
-    static const char *const time_labels[] = {"Hour", "Minute", "AM/PM"};
+    static const char *const time_labels[] = {"Hour", "Minute"};
     switch (page) {
     case ROOT: root_row(p, row); break;
-    case REGIONS: p->label = regions[row]; break;
+    case REGIONS: p->label = ui_tr(regions[row]); break;
     case CITIES: {
         const uint8_t *zone = zone_at(cities[row]);
         p->label = city_name(zone);
@@ -214,14 +273,17 @@ static void draw_row(struct rv_panel *p, int row)
         break;
     }
     case EDIT_DATE:
-        p->label = date_labels[row];
+        p->label = ui_tr(date_labels[row]);
         rv_format(value, sizeof value, "%02d", row == 0 ? draft.year : row == 1 ? draft.month : draft.day);
         p->value = value;
         break;
     case EDIT_TIME:
-        p->label = time_labels[row];
-        if (row == 2) p->value = draft.hour < 12 ? "AM" : "PM";
-        else {
+        if (row == 2) {
+            rv_format(value, sizeof value, "%s/%s", ui_tr("AM"), ui_tr("PM"));
+            p->label = value;
+            p->value = ui_tr(draft.hour < 12 ? "AM" : "PM");
+        } else {
+            p->label = ui_tr(time_labels[row]);
             rv_format(value, sizeof value, "%02d", row == 0 ? display_hour(draft.hour) : draft.minute);
             p->value = value;
         }

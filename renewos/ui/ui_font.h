@@ -11,6 +11,9 @@ typedef enum {
     UI_FONT_20 = 3
 } ui_font_id_t;
 
+/* Select Japanese forms of unified Han for the active UI language. */
+void ui_font_set_japanese(int enabled);
+
 /* Line height in pixels for a given font face. */
 int ui_font_line_height(ui_font_id_t id);
 

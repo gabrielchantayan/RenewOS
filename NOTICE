@@ -36,6 +36,26 @@ Third-party work included or built upon:
 - Lucide Icons (https://github.com/lucide-icons/lucide): the NES gamepad icon.
   ISC, see nes/assets/COPYING.LUCIDE.
 - nes/setup.py fetches InfoNES at build time with its licence.
+- GNU Unifont 17.0.05 (https://unifoundry.com/unifont/): RenewOS CJK bitmaps.
+  Copyright (C) 1998-2026 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew
+  Miller, Johnnie Weaver, David Corbett, Ælla Chiana Moskopp, Rebecca
+  Bettencourt, Minseo Lee, Ho-Seok Ee, et al. The JIS X 0213 jiskan16
+  glyphs are public domain. Other glyphs are used under GPL-2.0-or-later
+  with the GNU font embedding exception (https://unifoundry.com/LICENSE.txt).
+  The subset, variant selection, filler and tsuchiyoshi adjustments, and
+  tile packing are in renewos/sim/gen_font_cjk.py. `make -C renewos font-cjk`
+  regenerates ui_cjk_data.h from the checksum-pinned unifont and unifont_jp
+  HEX files at https://unifoundry.com/pub/unifont/unifont-17.0.05/font-builds/.
+
+  As a special exception, if you create a document which uses this font,
+  and embed this font or unaltered portions of this font into the document,
+  this font does not by itself cause the resulting document to be covered
+  by the GNU General Public License. This exception does not however
+  invalidate any other reasons why the document might be covered by the
+  GNU General Public License. If you modify this font, you may extend
+  this exception to your version of the font, but you are not obligated
+  to do so. If you do not wish to do so, delete this exception statement
+  from your version.
 
 No Apple firmware ships in this repository or its builds. Building reads the
 firmware from an IPSW the user supplies.

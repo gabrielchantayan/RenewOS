@@ -84,7 +84,7 @@ static int lookup_kern_16(const ui_font_face_t *face, uint32_t prev_cp, uint32_t
     return 0;
 }
 
-enum { HAS_MARKS = 1, JOINS_NEXT = 2, CJK = 4 };
+enum { HAS_MARKS = 1, JOINS_NEXT = 2, CJK = 4, HALF_WIDTH = 8 };
 #include "ui_arabic.h"
 
 /* A cluster is one advancing glyph, possibly carrying Arabic vowel marks.
@@ -95,7 +95,7 @@ typedef struct {
     const char *end;
     union {
         const ui_glyph_t *glyph;
-        const uint8_t *bits;
+        const uint16_t *bits;
     };
     uint16_t cp;
     int8_t kern;
@@ -187,6 +187,58 @@ static uint32_t compose_kana(uint32_t cp, const char **p) {
     return cp;
 }
 
+/* JIS halfwidth voiced pairs occupy two half cells. Compose them so that
+ * line breaks and ellipses cannot separate the voicing mark from its kana. */
+static uint32_t compose_half_kana(uint32_t cp, const char **p) {
+    const char *q = *p;
+    uint32_t mark = utf8_next(&q);
+    if (mark != 0xff9e && mark != 0xff9f) return cp;
+    if (cp >= 0xff8a && cp <= 0xff8e) {
+        cp = 0x30d0 + 3 * (cp - 0xff8a) + (mark - 0xff9e);
+    } else if (mark == 0xff9e && cp >= 0xff76 && cp <= 0xff84) {
+        cp = 0x30ac + 2 * (cp - 0xff76) + (cp >= 0xff82);
+    } else if (mark == 0xff9e && (cp == 0xff66 || cp == 0xff73 || cp == 0xff9c)) {
+        cp = cp == 0xff66 ? 0x30fa : cp == 0xff73 ? 0x30f4 : 0x30f7;
+    } else {
+        return cp;
+    }
+    *p = q;
+    return cp;
+}
+
+static int japanese;
+
+void ui_font_set_japanese(int enabled) {
+    japanese = enabled;
+}
+
+static const uint16_t *sparse_cjk(uint16_t cp, const uint16_t *keys, int count, int first) {
+    int lo = 0, hi = count - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (keys[mid] == cp) return ui_cjk_glyphs[first + mid];
+        if (keys[mid] < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return NULL;
+}
+
+static const uint16_t *lookup_cjk(uint32_t cp) {
+    if (cp >= 0xac00 && cp <= 0xd7a3) return ui_cjk_hangul[cp - 0xac00];
+    if (cp >= 0x20000 && cp <= 0x2ffff)
+        return sparse_cjk((uint16_t)cp, ui_cjk_plane2,
+                          sizeof(ui_cjk_plane2) / sizeof(*ui_cjk_plane2), UI_CJK_PLANE2);
+    if (cp >= 0x30000 && cp <= 0x3ffff)
+        return sparse_cjk((uint16_t)cp, ui_cjk_plane3,
+                          sizeof(ui_cjk_plane3) / sizeof(*ui_cjk_plane3), UI_CJK_PLANE3);
+    if (japanese && ((cp >= 0x3400 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfad9))) {
+        const uint16_t *variant = sparse_cjk((uint16_t)cp, ui_cjk_jp,
+                                            sizeof(ui_cjk_jp) / sizeof(*ui_cjk_jp), UI_CJK_JP);
+        if (variant) return variant;
+    }
+    return ui_cjk_bitmap(cp);
+}
+
 static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t *c) {
     const char *p = cur->p;
     uint32_t cp = (uint8_t)*p;
@@ -206,6 +258,8 @@ static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t 
         cp = compose_hangul(cp, &p);
     } else if (cp >= 0x3041 && cp <= 0x30ff && (uint8_t)*p == 0xe3) {
         cp = compose_kana(cp, &p);
+    } else if (cp >= 0xff66 && cp <= 0xff9c && (uint8_t)*p == 0xef) {
+        cp = compose_half_kana(cp, &p);
     } else {
         while (((uint8_t)*p & 0xfe) == 0xcc) {
             const char *q = p;
@@ -221,10 +275,15 @@ static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t 
     c->kern = (int8_t)lookup_kern_16(face, cur->prev, cp);
     if ((cp >= 0x200b && cp <= 0x200f) || cp == 0x61c || cp == 0xfeff ||
         (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0x202a && cp <= 0x202e) ||
-        (cp >= 0x2066 && cp <= 0x2069)) {
+        (cp >= 0x2066 && cp <= 0x2069) || (cp >= 0xe0100 && cp <= 0xe01ef)) {
         c->glyph = NULL;
-    } else if (cp >= 0x1100 && (c->bits = ui_cjk_bitmap(cp)) != NULL) {
+    } else if ((cp >= 0x1100 || (cp >= 0x2c7 && cp <= 0x2d9)) &&
+               (c->bits = lookup_cjk(cp)) != NULL) {
         c->flags |= CJK;
+        if (cp >= 0xff61 && cp <= 0xffdc) c->flags |= HALF_WIDTH;
+        /* Supplementary Han has already been resolved. Keep its direction
+         * and line-breaking properties without widening the per-cell cache. */
+        if (cp > 0xffff) c->cp = 0x4e00;
     } else {
         c->glyph = lookup_glyph(face, cp);
     }
@@ -238,7 +297,7 @@ static void consume(cursor_t *cur, const cell_t *c) {
 }
 
 static int advance(const line_t *line, const cell_t *c) {
-    if (c->flags & CJK) return line->face->px_size * 16;
+    if (c->flags & CJK) return line->face->px_size * ((c->flags & HALF_WIDTH) ? 8 : 16);
     return c->glyph ? c->glyph->x_adv_16 + c->kern : 0;
 }
 
@@ -373,8 +432,10 @@ static void draw_glyph(const canvas_t *dst, const ui_font_face_t *face,
 /* Box filter in integer coverage units: each output pixel covers 16 x 16
  * units and each source bit covers size x size. For our four sizes at most
  * two source samples overlap on either axis. No division or lost strokes. */
-static unsigned row_bits(const uint8_t *bits, int row) {
-    return ((unsigned)bits[2 * row] << 9) | ((unsigned)bits[2 * row + 1] << 1);
+static unsigned row_bits(const uint16_t *const halves[2], int row) {
+    const uint16_t *pair = halves[row >> 3] + ((row & 4) >> 1);
+    return ((unsigned)ui_cjk_left[pair[0]][row & 3] << 9) |
+           ((unsigned)ui_cjk_right[pair[1]][row & 3] << 1);
 }
 
 static int coverage(unsigned bits, int col, int w) {
@@ -383,12 +444,22 @@ static int coverage(unsigned bits, int col, int w) {
 }
 
 static void draw_cjk(const canvas_t *dst, const ui_font_face_t *face,
-                     const uint8_t *bits, int x) {
+                     const cell_t *c, int x) {
     int size = face->px_size;
+    int width = (c->flags & HALF_WIDTH) ? size / 2 : size;
     int y = dst->y + (face->line_height - size) / 2;
     int col0 = x < dst->left ? dst->left - x : 0;
-    int col1 = x + size > dst->right ? dst->right - x : size;
+    int col1 = x + width > dst->right ? dst->right - x : width;
     if (col0 >= col1) return;
+    /* Read only the rows needed for painting. No expanded bitmap cache. */
+    const uint16_t *bits[2];
+    if (c->cp >= 0xac00 && c->cp <= 0xd7a3) {
+        bits[0] = ui_cjk_halves[c->bits[0]];
+        bits[1] = ui_cjk_halves[c->bits[1]];
+    } else {
+        bits[0] = c->bits;
+        bits[1] = c->bits + 4;
+    }
     int sy = 0, dy = size;
     for (int j = 0; j < size; ++j) {
         if (y + j >= dst->fb->h) break;
@@ -433,7 +504,7 @@ static void paint_cell(const canvas_t *dst, const line_t *line, const cell_t *c,
                        const char *start, int pen16, int rtl) {
     int x = dst->x + div16_round(pen16);
     if (c->flags & CJK) {
-        draw_cjk(dst, line->face, c->bits, x);
+        draw_cjk(dst, line->face, c, x);
     } else if (c->glyph) {
         const ui_glyph_t *g = c->glyph;
         if (rtl && mirrored(c->cp) != c->cp)

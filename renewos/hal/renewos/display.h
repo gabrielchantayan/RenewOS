@@ -187,24 +187,24 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
         if (center < 0) center = 0;
         if (center >= lib->album_count) center = lib->album_count - 1;
         int dir = enqueue ? display_direction(worker, UI_SCREEN_COVER_FLOW, center) : 1;
-        display_album(worker, albums, center, true, enqueue);
+        display_album(worker, albums, ui_visible_album(sh, center), true, enqueue);
         for (int d = 1; d <= 5; ++d) {
             unsigned ahead = center + dir * d, behind = center - dir * d;
             if (ahead < lib->album_count)
-                display_album(worker, albums, ahead, false, enqueue);
+                display_album(worker, albums, ui_visible_album(sh, ahead), false, enqueue);
             if (behind < lib->album_count)
-                display_album(worker, albums, behind, false, enqueue);
+                display_album(worker, albums, ui_visible_album(sh, behind), false, enqueue);
         }
         if (enqueue) {
             /* Upgrade the next center and stage two slides beyond the edge.
              * All three yield to visible art, even on a long source scan. */
             unsigned next = center + dir;
             if (next < lib->album_count)
-                art_worker_prefetch(worker, next, ART_KIND_NP);
+                art_worker_prefetch(worker, ui_visible_album(sh, next), ART_KIND_NP);
             for (int d = 6; d <= 7; ++d) {
                 unsigned id = center + dir * d;
                 if (id < lib->album_count)
-                    art_worker_prefetch(worker, id, ART_KIND_THUMB);
+                    art_worker_prefetch(worker, ui_visible_album(sh, id), ART_KIND_THUMB);
             }
         }
         break;

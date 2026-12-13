@@ -3,12 +3,15 @@
 #include "rv_api.h"
 #include "rv_libc.h"
 #include "osos_veneers.h"
+#include "player.h"
+#include "ui_locale.h"
+#include "volume.h"
 
 /* OSOS 2.0.5. The Settings dispatcher at 0x0821e634 uses the warning
  * policy, not the regional ceiling, to decide whether to show the EU menu. */
 extern int Platform_UsesVolumeWarningPolicy(void);
 
-enum page { REGION, ENABLE_EU, UNLOCK, LIMIT, REMOVE_LOCK, NEW_CODE, CONFIRM_CODE };
+enum page { REGION, ENABLE_EU, UNLOCK, LIMIT, REMOVE_LOCK, NEW_CODE, CONFIRM_CODE, PLAYBACK };
 enum { UNLOCKED, LOCKED, CODE_READY };
 static struct {
     void *service; /* borrowed, as in 0x08204d40 / 0x08204db0 */
@@ -44,7 +47,7 @@ static RV_ARM void apply_limit(void *volume)
      * then publishes both limit properties. Notify playback at the clamped
      * level; never raise the listening volume to preview a proposed cap. */
     typedef void (*setter)(void *, uint32_t);
-    ((setter)0x08106bdc)(App, edit.limit);
+    ((setter)0x08106bdc)(App, edit.limit ? edit.limit : edit.ceiling / 10);
     Volume_Apply(volume, RV_FIELD(volume, Volume_current, uint32_t), 1);
 }
 
@@ -127,9 +130,14 @@ static int save(struct rv_panel *p, int lock)
     if (volume_state() != edit.locked || ceiling(volume) != edit.ceiling ||
         (edit.locked && !check_code(edit.verified, 0)))
         return RV_PANEL_UNAVAILABLE;
+    if (!player_volume_set_zero_limit(!edit.limit)) {
+        if (edit.locked) lock_limit();
+        return RV_PANEL_UNAVAILABLE;
+    }
     if (lock && !stage_code()) {
         /* The unlock leaves the old combination in the service. Restore
          * its protection if the replacement couldn't be staged. */
+        player_volume_set_zero_limit(!edit.saved);
         if (edit.locked) lock_limit();
         return RV_PANEL_UNAVAILABLE;
     }
@@ -142,11 +150,8 @@ static void start_limit(void)
 {
     void *volume = Volume_Get();
     edit.ceiling = ceiling(volume);
-    edit.saved = rv_clamp(RV_FIELD(volume, Volume_limit, uint32_t), 0, edit.ceiling);
-    /* Like 0x0810bdd4, start at the listening level, marking the saved
-     * limit separately. The native setter floors the limit at ceiling/10. */
-    edit.limit = rv_clamp(RV_FIELD(volume, Volume_current, uint32_t),
-                          edit.ceiling / 10, edit.ceiling);
+    edit.saved = rv_clamp(player_volume_limit(volume), 0, edit.ceiling);
+    edit.limit = edit.saved;
     edit.page = LIMIT;
 }
 
@@ -205,35 +210,30 @@ static int accept_digit(struct rv_panel *p)
     return RV_PANEL_OK;
 }
 
-static int percent(int level)
-{
-    if (level == edit.ceiling) return 100;
-    return rv_clamp((level * 100 + edit.ceiling / 2) / edit.ceiling, 0, 99);
-}
-
 static void row_text(struct rv_panel *p, int row)
 {
     switch (edit.page) {
     case REGION:
-        p->label = row ? "EU Volume Limit" : "Set Volume Limit";
-        if (row) p->value = edit.eu ? "On" : "Off";
+        p->label = ui_tr(row ? "EU Volume Limit" : "Set Volume Limit");
+        if (row) p->value = ui_tr(edit.eu ? "On" : "Off");
         break;
     case ENABLE_EU:
-        p->label = row ? "Enable EU Volume Limit" : "Cancel";
+        p->label = ui_tr(row ? "Enable EU Volume Limit" : "Cancel");
         break;
     case REMOVE_LOCK:
-        p->label = row ? "Save and Unlock" : "Cancel";
+        p->label = ui_tr(row ? "Save and Unlock" : "Cancel");
         break;
+    case PLAYBACK:
     case LIMIT:
-        p->label = row ? "Saved Limit" : "Volume Limit";
+        p->label = ui_tr(edit.page == PLAYBACK ? "Volume" : row ? "Saved Limit" : "Volume Limit");
         rv_format(edit.value, sizeof edit.value, "%d%%",
-                  row ? percent(edit.saved) : (int)p->meter);
+                  row ? volume_percent(edit.saved, edit.ceiling) : (int)p->meter);
         p->value = edit.value;
         break;
     default:
         if (!row) {
-            p->label = edit.page == UNLOCK ? "Enter Combination" :
-                       edit.page == NEW_CODE ? "New Combination" : "Confirm Combination";
+            p->label = ui_tr(edit.page == UNLOCK ? "Enter Combination" :
+                             edit.page == NEW_CODE ? "New Combination" : "Confirm Combination");
             for (int i = 0; i < 4; ++i) {
                 edit.value[2 * i] = i < edit.digit ? '*' : i == edit.digit ? edit.input[i] : '-';
                 edit.value[2 * i + 1] = ' ';
@@ -241,7 +241,7 @@ static void row_text(struct rv_panel *p, int row)
             edit.value[7] = 0;
             p->value = edit.value;
         } else {
-            p->label = edit.error;
+            p->label = ui_tr(edit.error);
         }
         break;
     }
@@ -252,9 +252,13 @@ static void present(struct rv_panel *p)
     if (edit.page == REGION) return;
     *p = (struct rv_panel){.meter = -1, .flags = RV_PANEL_ADJUST};
     switch (edit.page) {
+    case PLAYBACK:
+        p->count = 1;
+        p->meter = player_volume_percent();
+        break;
     case LIMIT:
         p->count = 2;
-        p->meter = percent(edit.limit);
+        p->meter = volume_percent(edit.limit, edit.ceiling);
         break;
     case ENABLE_EU:
     case REMOVE_LOCK:
@@ -273,6 +277,10 @@ int panel_volume(struct rv_panel *p, int event, int arg)
     switch (event) {
     case RV_PANEL_OPEN:
         memset(&edit, 0, sizeof edit);
+        if (arg) {
+            edit.page = PLAYBACK;
+            break;
+        }
         edit.service = ScreenLockService_Get();
         if (!edit.service) return RV_PANEL_UNAVAILABLE;
         edit.regional = Platform_UsesVolumeWarningPolicy();
@@ -286,9 +294,10 @@ int panel_volume(struct rv_panel *p, int event, int arg)
         row_text(p, arg);
         return RV_PANEL_OK;
     case RV_PANEL_WHEEL:
-        if (edit.page == LIMIT) {
-            int delta = rv_clamp(arg, -edit.ceiling, edit.ceiling) * 4;
-            edit.limit = rv_clamp(edit.limit + delta, edit.ceiling / 10, edit.ceiling);
+        if (edit.page == PLAYBACK) {
+            player_volume(arg);
+        } else if (edit.page == LIMIT) {
+            edit.limit = volume_limit_step(edit.limit, arg, edit.ceiling);
         } else {
             char *digit = &edit.input[edit.digit];
             *digit = '0' + (*digit - '0' + arg % 10 + 10) % 10;
@@ -299,6 +308,7 @@ int panel_volume(struct rv_panel *p, int event, int arg)
         break;
     case RV_PANEL_SELECT:
         switch (edit.page) {
+        case PLAYBACK: return finish(p);
         case REGION: result = choose(p, arg); break;
         case ENABLE_EU:
             if (arg == 1) Settings_SetEUVolumeLimit(browser(), 1);

@@ -40,7 +40,9 @@ typedef enum {
     UI_SCREEN_CHOICE,
     UI_SCREEN_EXTENSIONS,
     UI_SCREEN_PANEL,
-    UI_SCREEN_BUTTON_SHORTCUTS
+    UI_SCREEN_BUTTON_SHORTCUTS,
+    UI_SCREEN_MENU_EDITOR,
+    UI_SCREEN_MENU_RESET
 } ui_screen_t;
 
 /* Shared with the HAL: these rows dispatch native settings and navigation. */
@@ -86,6 +88,11 @@ typedef struct {
     uint8_t action[UI_BUTTON_COUNT];
 } ui_shortcuts_t;
 
+typedef struct {
+    uint8_t version;
+    uint8_t hidden[2]; /* Home, Music; one bit per menu item, not per visible row */
+} ui_menus_t;
+
 typedef enum {
     UI_APPEARANCE_PRESET,
     UI_APPEARANCE_MODE,
@@ -99,11 +106,13 @@ typedef enum {
 /* IDs are stored in Appearance preferences. Append new choices. */
 enum {
     UI_PRESET_ORIGINAL, UI_PRESET_OCEAN, UI_PRESET_PAPER, UI_PRESET_DUSK,
-    UI_PRESET_BLOSSOM, UI_PRESET_GROVE, UI_PRESET_GLACIER, UI_PRESET_COUNT
+    UI_PRESET_BLOSSOM, UI_PRESET_GROVE, UI_PRESET_GLACIER, UI_PRESET_EMBER,
+    UI_PRESET_LAGOON, UI_PRESET_COUNT
 };
 enum {
     UI_ACCENT_NEUTRAL, UI_ACCENT_BLUE, UI_ACCENT_TEAL, UI_ACCENT_AMBER,
-    UI_ACCENT_VIOLET, UI_ACCENT_ROSE, UI_ACCENT_LIME, UI_ACCENT_COUNT
+    UI_ACCENT_VIOLET, UI_ACCENT_ROSE, UI_ACCENT_LIME, UI_ACCENT_CORAL,
+    UI_ACCENT_MINT, UI_ACCENT_GOLD, UI_ACCENT_INDIGO, UI_ACCENT_COUNT
 };
 
 /* The persisted blob is byte-oriented, independent of enum widths and endianness. */
@@ -167,6 +176,8 @@ typedef struct {
     const ui_track_t  *tracks;
     uint16_t           track_count;
     const uint16_t    *title_order;
+    const uint16_t    *album_order;
+    const uint16_t    *flow_order;
     const ui_index_t  *artist_albums;
     const ui_index_t  *album_artist_albums;
     const ui_genre_t  *genres;
@@ -187,13 +198,15 @@ typedef struct {
     uint8_t clock_24, hide_time;
 } ui_status_t;
 
-#define UI_EQ_COUNT 23
+#define UI_EQ_CUSTOM 23 /* after the native presets; requires the equalizer service */
+#define UI_EQ_COUNT (UI_EQ_CUSTOM + 1)
 #define UI_BACKLIGHT_COUNT 8
 
 typedef struct {
     uint8_t shuffle;       /* 0=Off, 1=Songs, 2=Albums */
     uint8_t repeat;        /* 0=Off, 1=One, 2=All */
     uint8_t eq_preset;     /* Native preset menu order, 0=Off */
+    uint8_t eq_custom_available;
     uint8_t backlight_idx; /* Off, 2s, 5s, 10s, 15s, 20s, 30s, Always On */
     uint8_t clicker;       /* Off, Speaker, Headphones, Both */
     uint8_t continuous;    /* zero: restrict album playback to its own tracks */
@@ -202,6 +215,7 @@ typedef struct {
     int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
     ui_appearance_t appearance;
     ui_shortcuts_t shortcuts;
+    ui_menus_t menus;
     int extension_count;
     const char *(*extension_label)(uint32_t index);
 } ui_settings_t;
@@ -265,6 +279,7 @@ void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned byte
 
 /* Invalid or missing records restore all five long-press defaults. */
 void ui_shell_load_shortcuts(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
+void ui_shell_load_menus(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
 
 /* Returns 1 for a handled action. Navigation disposes an active panel;
  * the caller handles panel-specific Context and refreshes Queue on entry. */

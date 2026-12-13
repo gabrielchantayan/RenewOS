@@ -14,6 +14,9 @@ int player_path(const void *record, char out[258]);
 /* The borrowed DB and display snapshot end at close. OSOS playback and
  * its one-shot occurrences live until the list changes or the module unloads. */
 void player_open(const struct rdb *db);
+/* Resolve paths once, then read dates by UI track ID during one synchronous sort. */
+typedef uint32_t (*player_date_fn)(unsigned track);
+player_date_fn player_dates(void);
 void player_close(void);
 void player_unload(void);
 uint32_t player_track_finished(void *track, uint32_t position, const void *next);
@@ -43,3 +46,11 @@ void player_step(int delta);
 void player_toggle(void);
 int player_seek(int seconds_delta); /* 1 when sent to a ready track; asynchronous */
 void player_volume(int steps);
+int player_volume_percent(void);
+int player_volume_limit(void *volume);
+int player_volume_perceptual(void);
+int player_volume_toggle_curve(void);
+int player_volume_set_zero_limit(int enabled);
+void player_volume_settings(uint16_t key);
+uint32_t player_volume_output(uint32_t samples, uint32_t frames, uint32_t context,
+                              const void *next);

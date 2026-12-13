@@ -23,9 +23,11 @@
 #include "browse.h"
 #include "display.h"
 #include "renew_db.h"
+#include "ui_locale.h"
 #include "ui_shell.h"
 #include "usb_debug_proto.h"
 #include "usb_msc.h"
+#include "volume.h"
 
 static void *host_alloc(void *ctx, size_t bytes)
 {
@@ -296,6 +298,78 @@ static void test_shortcut_navigation(ui_library_t *lib)
     assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && sh.depth == 1 && !sh.settings.continuous);
 }
 
+static void test_menu_visibility(void)
+{
+    /* Exercise playlist navigation without consuming the mounted volume's
+     * one-shot discovery before the M3U fixtures exist. */
+    const ui_track_t tracks[] = {{.title = "First"}, {.title = "Second"}};
+    const ui_album_t album = {.title = "Album", .track_count = 2};
+    ui_library_t lib = {.tracks = tracks, .track_count = 2, .albums = &album, .album_count = 1};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    down(&sh, 4);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, UI_SETTING_MAIN_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_MENU_EDITOR);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* hide Playlists */
+    down(&sh, 3);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* cannot hide Settings */
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && ui_shell_selected(&sh) == 3);
+    const uint16_t *order;
+    unsigned first, count, selected;
+    assert(!ui_shell_queue(&sh, &order, &first, &count, &selected));
+    down(&sh, 1);
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(count == lib.track_count && !order);
+    down(&sh, 1);
+    assert(!ui_shell_queue(&sh, &order, &first, &count, &selected));
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_QUEUE);
+
+    ui_shell_shortcut(&sh, UI_SHORTCUT_MUSIC);
+    down(&sh, 6); /* Playlists, independent of Home */
+    ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS);
+    down(&sh, UI_SETTING_MUSIC_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    for (int i = 0; i < 7; ++i) {
+        ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        down(&sh, 1);
+    }
+    ui_shell_handle_key(&sh, UI_KEY_SELECT); /* reset, then cancel */
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_MUSIC && ui_shell_selected(&sh) == 0);
+    assert(!ui_shell_adjust(&sh, 1));
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_PLAYLISTS);
+
+    ui_menus_t saved = sh.settings.menus;
+    ui_shell_init(&sh, &lib);
+    ui_shell_load_menus(&sh, (const uint8_t *)&saved, sizeof saved);
+    down(&sh, 3);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+    down(&sh, UI_SETTING_MUSIC_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 7);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(sh.settings.menus.hidden[0] == 2 && sh.settings.menus.hidden[1] == 0);
+    ui_shell_shortcut(&sh, UI_SHORTCUT_MUSIC);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_COVER_FLOW);
+
+    saved.hidden[1] = 127; /* invalid: no Music entries left */
+    ui_shell_load_menus(&sh, (const uint8_t *)&saved, sizeof saved);
+    assert(!sh.settings.menus.hidden[0] && !sh.settings.menus.hidden[1]);
+}
+
 static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
 {
     static uint16_t full[UI_FB_W * UI_FB_H];
@@ -331,8 +405,12 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
             assert(ui_shell_screen(&sh) == UI_SCREEN_ABOUT);
             ui_shell_handle_key(&sh, UI_KEY_MENU);
         } else {
-            for (int y = UI_SCROLL_Y; y < UI_SCROLL_Y + UI_SCROLL_H; ++y)
-                assert(fb->pixels[y * UI_FB_W + UI_SCROLL_X + 1] == UI_COL_BLACK);
+            int mid = UI_LIST_TOP + ui_shell_selected(&sh) * UI_TEXT_ROW_PITCH + UI_TEXT_ROW_H / 2;
+            if (lists[i] == UI_SCREEN_ALBUMS)
+                mid = UI_LIST_TOP + UI_TEXT_ROW_PITCH + (ui_shell_selected(&sh) - 1) * UI_ALBUM_ROW_PITCH
+                      + UI_ALBUM_ROW_H / 2;
+            assert(fb->pixels[mid * UI_FB_W + UI_FB_W - UI_PILL_X - 1] == UI_COL_PILL_BG);
+            assert(fb->pixels[mid * UI_FB_W + UI_FB_W - UI_PILL_X] == UI_COL_BLACK);
         }
         assert(!ui_shell_adjust(&sh, 1));
         assert(ui_shell_adjust(&sh, INT32_MIN) && !ui_shell_selected(&sh));
@@ -348,6 +426,9 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     int rail_bottom = (UI_SCROLL_Y + UI_SCROLL_H - 6) * UI_FB_W + UI_SCROLL_X + 1;
     assert(fb->pixels[rail_top] == UI_COL_SCROLL_THUMB);
     assert(fb->pixels[rail_bottom] == UI_COL_SCROLL_RAIL);
+    int mid = (UI_LIST_TOP + 6 * UI_TEXT_ROW_PITCH + UI_TEXT_ROW_H / 2) * UI_FB_W;
+    assert(fb->pixels[mid + UI_PILL_X + UI_PILL_W - 1] == UI_COL_PILL_BG);
+    assert(fb->pixels[mid + UI_PILL_X + UI_PILL_W] == UI_COL_BLACK);
     for (int i = 0; i < 10; ++i) {
         int y, h, old = ui_shell_selected(&sh), start = ui_shell_scroll(&sh);
         assert(ui_shell_adjust(&sh, i < 2 ? 1 : -1));
@@ -776,6 +857,11 @@ static void test_playlists(ui_library_t *lib)
     assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
     const uint16_t expected[] = {2, 0, 1, 2, 1};
     assert(order && selected == 3 && count == 5 && !memcmp(order + first, expected, sizeof expected));
+    /* Re-sorting Songs must not reorder or coalesce the borrowed M3U queue. */
+    assert(browse_sort((struct rv_sort_choices){.list = {[RV_SORT_SONGS] = RV_SONG_ALBUM}}, NULL));
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(selected == 3 && count == 5 && !memcmp(order + first, expected, sizeof expected));
+    assert(browse_sort((struct rv_sort_choices){.list = {[RV_SORT_FLOW] = RV_FLOW_NAME}}, NULL));
     /* A second playlist reuses the provider's single track buffer. */
     assert(ui_shell_shortcut(&sh, UI_SHORTCUT_MUSIC));
     down(&sh, 6);
@@ -957,6 +1043,37 @@ static int contains_color(ui_fb_t *fb, int x, int y, int w, int h, uint16_t colo
     return 0;
 }
 
+static void test_neutral_light(ui_fb_t *fb)
+{
+    ui_track_t track = {.title = "Title", .artist = "Artist", .duration_sec = 200};
+    ui_library_t lib = {.tracks = &track, .track_count = 1};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    sh.settings.appearance.light = 1;
+    sh.playback.track_index = 0;
+    const ui_screen_t screens[] = {UI_SCREEN_SETTINGS, UI_SCREEN_APPEARANCE, UI_SCREEN_NOW_PLAYING};
+    uint16_t normal = 0;
+    for (int contrast = 0; contrast <= 1; ++contrast) {
+        sh.settings.appearance.high_contrast = contrast;
+        for (unsigned i = 0; i < sizeof screens / sizeof *screens; ++i) {
+            ui_shell_goto(&sh, screens[i], -1);
+            ui_shell_render(&sh, fb);
+            assert(fb->pixels[0] == UI_COL_WHITE);
+            /* Red and blue have equal bit depth, even on antialiased edges. */
+            for (int j = 0; j < fb->w * fb->h; ++j) {
+                uint16_t pixel = fb->pixels[j];
+                assert((pixel >> 11) == (pixel & 31));
+            }
+            if (screens[i] == UI_SCREEN_APPEARANCE) {
+                uint16_t pill = fb->pixels[(UI_LIST_TOP + 2) * fb->w + fb->w / 2];
+                assert(pill != UI_COL_WHITE && pill != UI_COL_BLACK);
+                if (contrast) assert(pill < normal);
+                else normal = pill;
+            }
+        }
+    }
+}
+
 static void test_accent_surfaces(ui_library_t *lib, ui_fb_t *fb)
 {
     ui_shell_t sh;
@@ -1065,8 +1182,177 @@ static void test_appearance_pixels(ui_library_t *lib, ui_fb_t *fb)
     }
 }
 
+static void test_equalizer_choices(void)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, NULL);
+    ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+    down(&sh, UI_SETTING_EQ);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_adjust(&sh, 100);
+    assert(ui_shell_selected(&sh) == UI_EQ_CUSTOM - 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(sh.settings.eq_preset == UI_EQ_CUSTOM - 1);
+
+    sh.settings.eq_custom_available = 1;
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    down(&sh, 1);
+    assert(ui_shell_selected(&sh) == UI_EQ_CUSTOM);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(sh.settings.eq_preset == UI_EQ_CUSTOM);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_selected(&sh) == UI_EQ_CUSTOM);
+    ui_shell_adjust(&sh, -100);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(sh.settings.eq_preset == UI_EQ_CUSTOM);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_adjust(&sh, -100);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(!sh.settings.eq_preset && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+}
+
+static void test_playback_volume(void)
+{
+    int16_t pcm[] = {-32768, 32767, 120, -201, 4242};
+    volume_output_pcm(pcm, 2, 1, 25);
+    assert(pcm[0] == -32768 && pcm[1] == 32767 && pcm[2] == 120 && pcm[3] == -201);
+    volume_output_pcm(pcm, 1, 0, 25);
+    assert(!pcm[0] && !pcm[1] && pcm[2] == 120);
+    volume_output_pcm(pcm + 2, 1, 25, 0);
+    assert(!pcm[2] && !pcm[3] && pcm[4] == 4242);
+
+    /* A saved mute survives attempts to turn up. A nonzero level must
+     * never round down to a displayed zero, even at the very first step. */
+    assert(volume_percent(0, 0) == 0);
+    assert(volume_percent(1, 256) == 1);
+    assert(volume_percent(255, 256) == 99);
+    const int ceilings[] = {168, 222, 256};
+    for (unsigned i = 0; i < sizeof ceilings / sizeof *ceilings; ++i) {
+        int ceiling = ceilings[i];
+        int floor = ceiling / 10;
+        assert(volume_limit_step(0, 1, ceiling) == floor);
+        assert(volume_limit_step(floor, -1, ceiling) == 0);
+        assert(volume_limit_step(ceiling, -64, ceiling) == 0);
+        assert(volume_limit_step(floor + 1, -1, ceiling) == floor);
+        for (int curve = 0; curve <= 1; curve++) {
+            assert(volume_step(0, 8, 0, curve) == 0);
+            assert(volume_step(ceiling, -64, ceiling, curve) == 0);
+            for (int level = 0; level <= ceiling; level++) {
+                int up = volume_step(level, 1, ceiling, curve);
+                int down = volume_step(level, -1, ceiling, curve);
+                assert(up <= ceiling && (level == ceiling || up > level));
+                assert(down >= 0 && (!level || down < level));
+                assert(volume_step(level, 8, floor, curve) <= floor);
+            }
+        }
+    }
+    assert(volume_step(0, 8, 256, 1) < volume_step(0, 8, 256, 0));
+    assert(volume_step(0, 64, 256, 1) == 256);
+}
+
+static uint32_t sort_added(unsigned track)
+{
+    static const uint32_t dates[] = {50, 0, 50, 100};
+    return dates[track];
+}
+
+static void test_library_sorting(ui_library_t *lib, ui_fb_t *fb)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, lib);
+    sh.settings.continuous = 1;
+    sh.playback.track_index = 1;
+    struct rv_sort_choices prefs = {.list = {
+        RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ARTIST_OLDEST, RV_SONG_YEAR
+    }};
+    assert(browse_sort(prefs, NULL));
+    ui_shell_goto(&sh, UI_SCREEN_ALBUMS, -1);
+    assert(ui_visible_album(&sh, 1) == 0 && ui_visible_album(&sh, 2) == 1);
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    assert(ui_visible_album(&sh, 0) == 1 && ui_visible_album(&sh, 1) == 0);
+    ui_shell_render(&sh, fb);
+    assert(ui_shell_context(&sh) && sh.target.first == 2 && sh.target.count == 2);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    ui_shell_handle_key(&sh, UI_KEY_PLAY);
+    const uint16_t *order;
+    unsigned first, count, selected;
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(!order && first == 2 && count == 2 && selected == 0);
+    uint16_t songs[4];
+    unsigned at = UINT32_MAX;
+    assert(ui_album_tracks(lib, ui_album_scope(&sh), songs, 1, &at) == 4);
+    assert(at == 3 && !memcmp(songs, (uint16_t[]){2, 3, 0, 1}, sizeof songs));
+
+    /* Under this artist, include both her album and her guest appearance. */
+    ui_shell_goto(&sh, UI_SCREEN_ARTISTS, -1);
+    down(&sh, 2);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_visible_album(&sh, 1) == 1 && ui_visible_album(&sh, 2) == 0);
+    ui_shell_goto(&sh, UI_SCREEN_SONGS, -1);
+    down(&sh, 2);
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(count == 4 && selected == 1 && order[first] == 3 && order[first + selected] == 2);
+    prefs.list[RV_SORT_SONGS] = RV_SONG_ARTIST;
+    assert(browse_sort(prefs, NULL));
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(!memcmp(order + first, (uint16_t[]){1, 3, 0, 2}, sizeof songs));
+    prefs.list[RV_SORT_SONGS] = RV_SONG_ALBUM;
+    assert(browse_sort(prefs, NULL));
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(!memcmp(order + first, (uint16_t[]){0, 1, 2, 3}, sizeof songs));
+
+    prefs.list[RV_SORT_SONGS] = RV_SONG_ADDED;
+    prefs.list[RV_SORT_ALBUMS] = RV_ALBUM_ADDED;
+    prefs.list[RV_SORT_FLOW] = RV_FLOW_NAME;
+    assert(!browse_sort(prefs, NULL));
+    assert(lib->flow_order && lib->flow_order[0] == 1 && lib->title_order[0] == 0);
+    assert(browse_sort(prefs, sort_added));
+    assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
+    assert(!memcmp(order + first, (uint16_t[]){3, 2, 0, 1}, sizeof songs));
+    assert(sh.playback.track_index == 1 && !strcmp(lib->tracks[1].title, "Kill Kill"));
+    ui_shell_goto(&sh, UI_SCREEN_ALBUMS, -1);
+    assert(ui_visible_album(&sh, 1) == 1 && ui_visible_album(&sh, 2) == 0);
+    assert(browse_sort((struct rv_sort_choices){.list = {[RV_SORT_FLOW] = RV_FLOW_NAME}}, NULL));
+    assert(ui_visible_album(&sh, 1) == 0 && ui_visible_album(&sh, 2) == 1);
+    assert(!memcmp(lib->title_order, (uint16_t[]){3, 1, 0, 2}, sizeof songs));
+}
+
+static void test_locale_switch(ui_fb_t *fb)
+{
+    /* A saved playlist can have exactly the same name as a built-in one.
+     * Change languages without reopening the screen or reloading the lists. */
+    const ui_playlist_t lists[] = {
+        {.name = "Lossless", .path = "/Playlists/Lossless.m3u"},
+        {.name = "Lossless"}
+    };
+    ui_library_t lib = {.playlists = lists, .playlist_count = 2};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    ui_shell_goto(&sh, UI_SCREEN_PLAYLISTS, -1);
+    ui_locale_set("en_US");
+    ui_shell_render(&sh, fb);
+    const uint16_t *random = fb->pixels + UI_LIST_TOP * UI_FB_W;
+    const uint16_t *saved = random + UI_TEXT_ROW_PITCH * UI_FB_W;
+    const uint16_t *built_in = saved + UI_TEXT_ROW_PITCH * UI_FB_W;
+    uint16_t original[UI_TEXT_ROW_H * UI_FB_W];
+    memcpy(original, saved, sizeof original);
+    assert(!memcmp(original, built_in, sizeof original));
+
+    ui_locale_set("hy_AM");
+    assert(!strcmp(ui_tr("Language"), "Լեզու"));
+    assert(!strcmp(ui_tr("Lossless"), "Անկորուստ"));
+    ui_shell_render(&sh, fb);
+    assert(!memcmp(original, saved, sizeof original));
+    assert(memcmp(original, built_in, sizeof original));
+
+    ui_locale_set("en_US");
+    ui_shell_render(&sh, fb);
+    assert(!memcmp(original, built_in, sizeof original));
+}
+
 int main(void)
 {
+    test_playback_volume();
     /* 1. A/B safe-boot + boot-stage breadcrumb ring + 2px RGB565 progress bar */
     struct renew_ab_state ab;
     renew_ab_init(&ab, 2);
@@ -1210,16 +1496,21 @@ int main(void)
     test_progress(&shell, &fb, UI_COL_PROG_FILL);
     test_appearance_preferences(&lib, &fb);
     test_appearance_pixels(&lib, &fb);
+    test_neutral_light(&fb);
     test_accent_surfaces(&lib, &fb);
     test_blur_contrast(&fb);
     test_browse(&lib, &fb);
     test_random_browse(&lib, &fb);
     test_click_wheel(&fb);
+    test_equalizer_choices();
     test_button_shortcuts(&lib);
     test_shortcut_navigation(&lib);
+    test_menu_visibility();
     test_wheel_and_queue(&lib, &fb);
     test_playlists(&lib);
+    test_locale_switch(&fb);
     test_motion(&lib, &fb, &db);
+    test_library_sorting(&lib, &fb);
     browse_close();
 
     /* 4. Pure single-config USB MSC + trial watchdog + commit A/B boot */

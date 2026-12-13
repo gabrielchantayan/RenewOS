@@ -213,11 +213,9 @@ int rv_ui_settings_panel(rv_extension_handle self, struct rv_panel *p, int event
 {
     if (event == RV_PANEL_OPEN) {
         const struct frame *f = rvx_shown();
-        const struct installed *i = settings_entry(arg);
+        const struct screen *s;
+        const struct installed *i = settings_entry(arg, &s);
         if (!f || f->ctx.self != (Pkg *)self || !i)
-            return RV_PANEL_UNAVAILABLE;
-        const struct screen *s = settings_target(i->pkg, &i->entry->row);
-        if (!s)
             return RV_PANEL_UNAVAILABLE;
         if (settings.host)
             settings_close_page();

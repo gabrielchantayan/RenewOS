@@ -63,15 +63,92 @@ static void arabic(ui_font_id_t id) {
     same();
 }
 
-static void international(ui_font_id_t id, int em) {
-    const char *letters[] = {"Ա", "ά", "Ё", "Ы", "ب", "樂", "乐", "あ", "カ", "한"};
-    for (unsigned i = 0; i < sizeof(letters) / sizeof(letters[0]); ++i) {
-        reset();
-        int w = ui_font_draw(&a, id, 4, 0, INK, letters[i]);
-        assert(w > 0 && memcmp(actual, expected, sizeof(actual)) != 0);
-        ui_font_draw(&b, id, 4, 0, INK, "?");
-        assert(memcmp(actual, expected, sizeof(actual)) != 0);
+static void visible_glyph(ui_font_id_t id, const char *letter) {
+    reset();
+    int w = ui_font_draw(&a, id, 4, 0, INK, letter);
+    assert(w > 0 && memcmp(actual, expected, sizeof(actual)) != 0);
+    ui_font_draw(&b, id, 4, 0, INK, "?");
+    assert(memcmp(actual, expected, sizeof(actual)) != 0);
+}
+
+static void armenian(ui_font_id_t id) {
+    /* Every letter and the punctuation in Armenian menus uses two UTF-8 bytes. */
+    const char *alphabet = "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ"
+                           "աբգդեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքևօֆՙ՚՛՜՝՞՟։֊";
+    for (const char *p = alphabet; *p; p += 2) {
+        char letter[] = {p[0], p[1], 0};
+        visible_glyph(id, letter);
     }
+}
+
+/* In 語 the left radical 言 has six distinct levels of ink: a dot, three
+ * strokes, then the two bars of 口. Thresholding an outline at 16px merged
+ * the top strokes. Count runs rather than pinning a particular bitmap. */
+static void han_strokes(void) {
+    for (int jp = 0; jp <= 1; ++jp) {
+        reset();
+        ui_font_set_japanese(jp);
+        ui_font_draw(&a, UI_FONT_16, 0, 0, INK, "語");
+        int most = 0;
+        for (int x = 0; x < 7; ++x) {
+            int runs = 0;
+            for (int y = 0; y < ui_font_line_height(UI_FONT_16); ++y)
+                if (actual[y * W + x] && (!y || !actual[(y - 1) * W + x])) ++runs;
+            if (runs > most) most = runs;
+        }
+        assert(most == 6);
+    }
+    ui_font_set_japanese(0);
+}
+
+static void east_asian(ui_font_id_t id, int em) {
+    const char *letters[] = {
+        "樂", "乐", "㐀", "鿿", "龎", "ㄅ", "あ", "カ", "ｱ", "㍻", "㈱",
+        "𠀋", "𠮟", "𠮷", "𰃷", "가", "한", "힣", "ㄱ", "ﾡ", "♪"
+    };
+    for (unsigned i = 0; i < sizeof(letters) / sizeof(letters[0]); ++i)
+        visible_glyph(id, letters[i]);
+
+    /* The left/right placement of the inner stroke in 骨 is locale-specific. */
+    reset();
+    ui_font_set_japanese(1);
+    assert(ui_font_draw(&a, id, 0, 0, INK, "骨") == em);
+    ui_font_set_japanese(0);
+    assert(ui_font_draw(&b, id, 0, 0, INK, "骨") == em);
+    assert(memcmp(actual, expected, sizeof(actual)) != 0);
+
+    reset();
+    assert(ui_font_draw(&a, id, 0, 0, INK, "吉") == em);
+    assert(ui_font_draw(&b, id, 0, 0, INK, "𠮷") == em);
+    assert(memcmp(actual, expected, sizeof(actual)) != 0);
+    assert(ui_font_measure(id, "𠮷野家\U000e0100") == em * 3);
+    assert(ui_font_measure(id, "ｶﾀｶﾅﾡﾢ") == em * 3);
+    reset();
+    assert(ui_font_draw(&a, id, 0, 0, INK, "ｶﾞﾂﾞﾊﾟｳﾞ") == em * 4);
+    ui_font_draw(&b, id, 0, 0, INK, "ガヅパヴ");
+    same();
+    const char *next = ui_font_flow_line(NULL, id, 0, 0, em, INK, "ｱｶﾞｲ");
+    assert(next && strcmp(next, "ｶﾞｲ") == 0);
+
+    /* Final consonants must survive the shared upper/lower Hangul tiles. */
+    reset();
+    assert(ui_font_draw(&a, id, 0, 0, INK, "각") == em);
+    ui_font_draw(&b, id, 0, 0, INK, "갂");
+    assert(memcmp(actual, expected, sizeof(actual)) != 0);
+    reset();
+    assert(ui_font_draw(&a, id, 0, 0, INK, "가\u11a8\u1112\u1175\u11c2") == 2 * em);
+    ui_font_draw(&b, id, 0, 0, INK, "각힣");
+    same();
+    reset();
+    assert(ui_font_draw(&a, id, 0, 0, INK, "　ㅤﾠ") == em * 5 / 2);
+    same();
+}
+
+static void international(ui_font_id_t id, int em) {
+    visible_glyph(id, "ά");
+    visible_glyph(id, "Ё");
+    visible_glyph(id, "Ы");
+    visible_glyph(id, "ب");
     assert(ui_font_measure(id, "音楽한국語かなカナ") == 9 * em);
     reset();
     assert(ui_font_draw(&a, id, 0, 0, INK, "か\u3099ハ\u309a\u1112\u1161\u11ab") == 3 * em);
@@ -107,7 +184,7 @@ static void international(ui_font_id_t id, int em) {
 }
 
 static void clipping(ui_font_id_t id) {
-    const char *text = "موسيقى 12:05 (Live) 日本語 한국어";
+    const char *text = "موسيقى 12:05 (Live) 日本語 ｶﾅ 𠮷 한국어";
     enum { CW = 37, CH = 13 };
     uint16_t crop[CW * CH];
     ui_fb_t small = {crop, CW, CH};
@@ -137,16 +214,22 @@ static void clipping(ui_font_id_t id) {
 static void preview(const char *path) {
     const char *samples[] = {
         "AVATAR · Now Playing", "المُوسِيقَى العربية", "سلام 12:34 (Live) أغاني",
-        "Երաժշտություն", "Ελληνική μουσική", "Русская музыка · Ёж",
-        "简体中文 · 音乐", "繁體中文 · 音樂", "日本語 · ひらがな カタカナ", "한국어 · 음악 재생"
+        "Հայերեն · Երաժշտություն", "Երգեր և կարգավորումներ",
+        "Ελληνική μουσική", "Русская музыка · Ёж",
+        "简体中文 · 正在播放音乐", "繁體中文 · 音樂播放清單",
+        "한국어 · 음악 재생 목록", "가 각 갂 한 글 힣 · 한글",
+        "日本語 · ひらがな カタカナ", "音楽 · 再生中 · 𠮷野 · ｶﾅ"
     };
     enum { PW = 4 * W, PH = 32 * (sizeof(samples) / sizeof(samples[0]) + 3) };
     static uint16_t pixels[PW * PH];
     ui_fb_t fb = {pixels, PW, PH};
     for (int id = UI_FONT_12; id <= UI_FONT_20; ++id) {
         int x = id * W + 8, y = 3;
-        for (unsigned i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i, y += 32)
+        for (unsigned i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i, y += 32) {
+            ui_font_set_japanese(i >= sizeof(samples) / sizeof(samples[0]) - 2);
             ui_font_draw_ellipsis(&fb, id, x, y, W - 16, INK, samples[i]);
+        }
+        ui_font_set_japanese(0);
         ui_font_draw_wrapped(&fb, id, x, y, 176, 2, INK,
                            "الأغاني المفضلة 2026 من ألبوم الموسيقى الكلاسيكية العربية");
     }
@@ -180,10 +263,13 @@ static void paragraph(void) {
 int main(int argc, char **argv) {
     const int em[] = {12, 14, 16, 20};
     for (int id = UI_FONT_12; id <= UI_FONT_20; ++id) {
+        armenian(id);
+        east_asian(id, em[id]);
         international(id, em[id]);
         arabic(id);
         clipping(id);
     }
+    han_strokes();
     paragraph();
     if (argc == 2) preview(argv[1]);
     puts("ui_font: multilingual layout and clipping passed");

@@ -7,6 +7,7 @@
 #include "../ui/ui_draw.h"
 #include "../ui/ui_figma_spec.h"
 #include "../ui/ui_font.h"
+#include "../ui/ui_locale.h"
 #include "../ui/ui_shell.h"
 
 /* --- Minimal dependency-free PNG writer (RGB888, stored zlib blocks) --- */
@@ -236,17 +237,41 @@ static void gen_art_crimson(uint16_t *dst) {
     }
 }
 
+/* Original print for the gallery's demo album: dusk over a mountain lake. */
 static void gen_art_emerald(uint16_t *dst) {
+    static const int ridge[][10] = {
+        {48, 56, 44, 50, 62, 57, 64, 48, 39, 52},
+        {42, 54, 58, 69, 71, 63, 57, 61, 53, 58},
+        {73, 61, 65, 72, 77, 73, 69, 52, 48, 44},
+        {50, 64, 70, 75, 80, 87, 85, 70, 68, 57}
+    };
+    static const uint16_t ink[] = {
+        UI_RGB565(218, 127, 116), UI_RGB565(132, 105, 106),
+        UI_RGB565(37, 104, 105), UI_RGB565(12, 62, 68)
+    };
+    uint32_t seed = 1;
     for (int y = 0; y < ART_SIZE; ++y) {
         for (int x = 0; x < ART_SIZE; ++x) {
-            int r = 18 + (y * 35) / ART_SIZE;
-            int g = 95 + ((ART_SIZE - x) * 110) / ART_SIZE;
-            int b = 65 + (x * 80) / ART_SIZE;
-            int dx = x - 64, dy = y - 64;
-            if ((dx * dx + dy * dy) < 22 * 22) {
-                r = 235; g = 245; b = 210;
+            seed = seed * 1664525u + 1013904223u;
+            int grain = (int)(seed >> 28) - 8;
+            int dx = x - 72, dy = y - 44;
+            uint16_t color = UI_RGB565(245 + grain, 128 + y + grain, 140 + y / 2 + grain);
+            if (dx * dx + dy * dy < 25 * 25) color = UI_RGB565(255, 243, 196);
+            for (unsigned i = 0; i < sizeof ink / sizeof *ink; ++i) {
+                const int *p = ridge[i] + x / 16;
+                int h = p[0] + ((p[1] - p[0]) * (x % 16) + grain * 2) / 16;
+                if (y >= h) color = ink[i];
             }
-            dst[y * ART_SIZE + x] = UI_RGB565(r, g, b);
+            if (y >= 82) {
+                int d = y - 82;
+                int ripple = ((y * 13 + x / 11) % 9) * 3 + grain;
+                color = UI_RGB565(85 - d + ripple, 167 - d + ripple, 154 - d + ripple);
+                if (abs(dx) < 6 + d / 4 + grain && ripple > 10)
+                    color = UI_RGB565(255, 219 - d, 150);
+                if (x + d * 2 < 58 || x - d < 5 || x > 98 + d * 3 || x + d > 150)
+                    color = UI_RGB565(9, 48 + grain, 52 + grain);
+            }
+            dst[y * ART_SIZE + x] = color;
         }
     }
 }
@@ -333,6 +358,45 @@ static uint32_t fb_hash(const ui_fb_t *fb) {
                         (size_t)(fb->w * fb->h) * sizeof(uint16_t));
 }
 
+/* Render comparable gallery views using the same preset action as the device. */
+static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
+    static const char *const names[] = {
+        "original", "ocean", "paper", "dusk", "blossom", "grove", "glacier", "ember", "lagoon"
+    };
+    _Static_assert(sizeof names / sizeof *names == UI_PRESET_COUNT, "missing gallery preset");
+    static const struct {
+        ui_screen_t screen;
+        int row;
+        const char *name;
+    } views[] = {
+        {UI_SCREEN_HOME, 0, "home"},
+        {UI_SCREEN_MUSIC, 1, "music"},
+        {UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, "settings"},
+        {UI_SCREEN_APPEARANCE, UI_APPEARANCE_PRESET, "appearance"},
+        {UI_SCREEN_NOW_PLAYING, 0, "now-playing"},
+        {UI_SCREEN_COVER_FLOW, 1, "cover-flow"}
+    };
+    sh->playback.track_index = 6; /* Pink + White, Blonde */
+    sh->playback.elapsed_sec = 74;
+    sh->status.is_playing = 1;
+    for (int preset = 0; preset < UI_PRESET_COUNT; ++preset) {
+        if (preset) {
+            ui_shell_goto(sh, UI_SCREEN_APPEARANCE, -1);
+            ui_shell_handle_key(sh, UI_KEY_SELECT);
+        }
+        for (unsigned i = 0; i < sizeof views / sizeof *views; ++i) {
+            ui_shell_goto(sh, views[i].screen, -1);
+            if (views[i].row) ui_shell_adjust(sh, views[i].row);
+            if (views[i].screen == UI_SCREEN_COVER_FLOW) ui_shell_tick(sh, UINT32_MAX);
+            ui_shell_render(sh, fb);
+            char path[512];
+            int n = snprintf(path, sizeof path, "%s/%s-%s.png", dir, names[preset], views[i].name);
+            if (n < 0 || (size_t)n >= sizeof path || !save_fb_png(path, fb)) return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     gen_art_sunset(g_art_sunset);
     gen_art_ocean(g_art_ocean);
@@ -370,6 +434,7 @@ int main(int argc, char **argv) {
 
     ui_shell_t sh;
     ui_shell_init(&sh, &lib);
+    if (argc == 3 && !strcmp(argv[2], "--themes")) return render_themes(argv[1], &sh, &fb);
 
     static const struct {
         ui_screen_t screen;
@@ -384,6 +449,8 @@ int main(int argc, char **argv) {
         {UI_SCREEN_ABOUT, -1, "about"},
         {UI_SCREEN_CLICK_WHEEL, -1, "click_wheel"},
         {UI_SCREEN_CHOICE, UI_SETTING_PLAY_MODE, "play_mode"},
+        {UI_SCREEN_MENU_EDITOR, 0, "main_menu"},
+        {UI_SCREEN_MENU_EDITOR, 1, "music_menu"},
         {UI_SCREEN_NOW_PLAYING, -1, "not_playing"}
     };
     static const struct {
@@ -423,8 +490,10 @@ int main(int argc, char **argv) {
     const int pill_mid = (UI_LIST_TOP + UI_TEXT_ROW_H / 2) * UI_FB_W;
     assert(pixels[pill_mid + 280] == UI_COL_PILL_BG);
     assert(pixels[pill_mid + 5] == UI_COL_BLACK);
-    /* Exactly seven rows fit: no track or thumb. */
-    for (int y = UI_SCROLL_Y; y < UI_SCROLL_Y + UI_SCROLL_H; ++y)
+    /* Exactly seven rows fit: symmetric margins and no rail. */
+    assert(pixels[pill_mid + UI_FB_W - UI_PILL_X - 1] == UI_COL_PILL_BG);
+    assert(pixels[pill_mid + UI_FB_W - UI_PILL_X] == UI_COL_BLACK);
+    for (int y = UI_LIST_TOP + UI_TEXT_ROW_H; y < UI_SCROLL_Y + UI_SCROLL_H; ++y)
         assert(pixels[y * UI_FB_W + UI_SCROLL_X + 1] == UI_COL_BLACK);
     hashes[0] = fb_hash(&fb);
     snprintf(path, sizeof(path), "%s/01_home.png", out_dir);
@@ -606,6 +675,28 @@ int main(int argc, char **argv) {
         }
     }
 
-    printf("sim_main: ALL assertions passed; %d distinct 320x240 PNGs written to %s\n", SCENES, out_dir);
+    ui_shell_init(&sh, &lib);
+    ui_locale_set("hy_AM");
+    ui_shell_render(&sh, &fb);
+    assert(fb_hash(&fb) != hashes[0]);
+    snprintf(path, sizeof(path), "%s/armenian_home.png", out_dir);
+    assert(save_fb_png(path, &fb));
+    ui_locale_set("en_US");
+    ui_shell_render(&sh, &fb);
+    assert(fb_hash(&fb) == hashes[0]);
+
+    ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+    ui_shell_adjust(&sh, UI_APPEARANCE_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_adjust(&sh, UI_APPEARANCE_CONTRAST - UI_APPEARANCE_MODE);
+    for (int contrast = 0; contrast <= 1; ++contrast) {
+        if (contrast) ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        ui_shell_render(&sh, &fb);
+        snprintf(path, sizeof(path), "%s/original_light%s.png", out_dir,
+                 contrast ? "_contrast" : "");
+        assert(save_fb_png(path, &fb));
+    }
+
+    printf("sim_main: ALL assertions passed; %d 320x240 PNGs written to %s\n", SCENES + 3, out_dir);
     return 0;
 }

@@ -12,7 +12,9 @@
 
 #include "osos-2.0.5.h"
 #include "rv_api.h"
+#include "rv_audio.h"
 #include "rv_canvas.h"
+#include "rv_equalizer.h"
 #include "rv_libc.h"
 #include "rv_media.h"
 #include "rv_menus.h"
@@ -25,11 +27,13 @@
 #include "osos_veneers.h"
 #include "renew_db.h"
 #include "ui_draw.h"
+#include "ui_locale.h"
 #include "ui_shell.h"
 #include "browse.h"
 #include "catalog.h"
 #include "display.h"
 #include "player.h"
+#include "prefs.h"
 #include "../../../payload/usb_mode.h"
 
 _Static_assert(RV_CANVAS_BMAP_PITCH(UI_FB_W) == UI_FB_W,
@@ -41,6 +45,9 @@ _Static_assert(RV_CANVAS_BMAP_PITCH(UI_FB_W) == UI_FB_W,
 #define RENEW_WHEEL_CLAMP         8
 
 rv_extension_handle g_self;
+
+void renew_language_open(void);
+void renew_language_close(void);
 
 /* Lightweight static control state (all large buffers live on rv_alloc heap). */
 static void              *g_bmap;
@@ -74,11 +81,6 @@ static uint16_t           g_warm_album, g_warm_remaining;
 static uint8_t            g_external_power;
 static uint8_t            g_idle_suspended;
 static struct rv_timer   *g_launch;
-
-enum {
-    KEY_CLASSIC = 1, KEY_MODES, KEY_APPEARANCE, KEY_WHEEL, KEY_PLAY_MODE,
-    KEY_SHORTCUTS, KEY_WARM_CURSOR
-};
 
 static void free_library_state(void)
 {
@@ -114,6 +116,7 @@ static void release_resources(void)
 {
     if (g_shell.panel_fn)
         ui_panel_event(&g_shell, RV_PANEL_DISPOSE, 0);
+    renew_language_close();
     if (g_idle_suspended && NowPlayingModel_Instance &&
         RV_FIELD(NowPlayingModel_Instance, NowPlayingModel_idle_timer, void *))
         NowPlayingModel_RestartIdleTimer(NowPlayingModel_Instance);
@@ -518,7 +521,7 @@ static const uint32_t backlights[] = {
     0x6032, 0x6033, 0x6034, 0x6035, 0x603a, 0x6036, 0x6037, 0x6038
 };
 _Static_assert(UI_BACKLIGHT_COUNT == RV_COUNT(backlights), "native backlight options");
-_Static_assert(UI_EQ_COUNT == EQ_PresetCount, "native EQ options");
+_Static_assert(UI_EQ_CUSTOM == EQ_PresetCount, "Custom follows the native EQ options");
 
 /* OSOS 2.0.5: SettingsModel's backlight getter at 081e21b8 reads
  * service 6000, property 6031. PowerController maps those values at 0819b44c. */
@@ -550,6 +553,72 @@ static RV_ARM uint32_t eq_index(void *prefs)
     return value;
 }
 
+static void sync_eq(void *prefs)
+{
+    ui_settings_t *s = &g_shell.settings;
+    s->eq_custom_available = rv_extension_service("equalizer") != NULL;
+    uint32_t row = prefs ? eq_index(prefs) : 0;
+    s->eq_preset = row < EQ_PresetCount || (row == UI_EQ_CUSTOM && s->eq_custom_available)
+                   ? row : 0;
+}
+
+/* Never retain callbacks into an extension between UI events. */
+static int equalizer_panel(struct rv_panel *p, int event, int arg)
+{
+    const struct rv_equalizer *eq = rv_extension_service("equalizer");
+    if (!eq)
+        return event == RV_PANEL_OPEN ? RV_PANEL_UNAVAILABLE : RV_PANEL_CLOSE;
+    int result = eq->panel(p, event, arg);
+    if (event == RV_PANEL_ROW) {
+        p->label = ui_tr(p->label);
+        if (p->value) p->value = ui_tr(p->value);
+    }
+    return result;
+}
+
+/* Device and the bundled extension edit the same declared choices. A device
+ * without Library Sorting can still order its own RDB lists. */
+static struct rv_sort_choices sorting;
+
+unsigned panel_sort_value(unsigned list)
+{
+    return sorting.list[list];
+}
+
+int panel_sort_set(unsigned list, unsigned choice)
+{
+    const struct rv_library_sorting *service = rv_extension_service("library-sorting");
+    if (service) return service->set(list, choice);
+    struct rv_sort_choices next = sorting;
+    next.list[list] = choice;
+    if (rv_setting_write(g_self, KEY_SORTING, RV_SETTING_TYPE_BLOB, &next, sizeof next) != RV_OK)
+        return 0;
+    sorting = next;
+    return 1;
+}
+
+static void sync_sorting(void)
+{
+    const struct rv_library_sorting *service = rv_extension_service("library-sorting");
+    if (service) {
+        service->read(&sorting);
+    } else {
+        uint8_t saved[sizeof sorting + 1];
+        sorting = (struct rv_sort_choices){0};
+        if (rv_setting_read(g_self, KEY_SORTING, saved, sizeof saved) == sizeof sorting &&
+            saved[RV_SORT_FLOW] <= RV_ALBUM_ADDED && saved[RV_SORT_ALBUMS] <= RV_ALBUM_ADDED &&
+            saved[RV_SORT_BY_ARTIST] <= RV_ARTIST_ADDED && saved[RV_SORT_SONGS] <= RV_SONG_ADDED)
+            memcpy(&sorting, saved, sizeof sorting);
+    }
+    if (!g_lib.track_count) return;
+    int dates = sorting.list[RV_SORT_FLOW] == RV_ALBUM_ADDED ||
+                sorting.list[RV_SORT_ALBUMS] == RV_ALBUM_ADDED ||
+                sorting.list[RV_SORT_BY_ARTIST] == RV_ARTIST_ADDED ||
+                sorting.list[RV_SORT_SONGS] == RV_SONG_ADDED;
+    if (!browse_sort(sorting, dates ? player_dates() : NULL))
+        notice("Setting unavailable");
+}
+
 static void sync_scrobbling(int change)
 {
     const struct rv_playback_log *log = rv_extension_service("playback-log");
@@ -578,6 +647,9 @@ static void load_settings(void)
     uint8_t shortcuts[sizeof(s->shortcuts) + 1];
     bytes = rv_setting_read(g_self, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
     ui_shell_load_shortcuts(&g_shell, shortcuts, bytes);
+    uint8_t menus[sizeof(s->menus) + 1];
+    bytes = rv_setting_read(g_self, KEY_MENUS, menus, sizeof menus);
+    ui_shell_load_menus(&g_shell, menus, bytes);
     s->continuous = rv_setting_get_int(g_self, KEY_PLAY_MODE) == 1;
     s->extension_label = rv_ui_settings_label;
     clock_format();
@@ -592,8 +664,7 @@ static void load_settings(void)
         uint32_t clicker = preference(prefs, Preference_Clicker);
         for (unsigned i = 0; i < RV_COUNT(clickers); i++)
             if (clicker == clickers[i]) s->clicker = i;
-        uint32_t eq = eq_index(prefs);
-        s->eq_preset = eq < EQ_PresetCount ? eq : 0;
+        sync_eq(prefs);
         uint32_t light = preference(prefs, PREF_BACKLIGHT);
         for (unsigned i = 0; i < RV_COUNT(backlights); ++i)
             if (light == backlights[i])
@@ -618,6 +689,14 @@ static void apply_setting(unsigned row)
         save_modes();
         break;
     case UI_SETTING_EQ:
+        /* The extension installs the extra row. Never send it to the stock
+         * model if the provider has gone away since opening the picker. */
+        if (s->eq_preset == UI_EQ_CUSTOM &&
+            ui_panel_open(&g_shell, equalizer_panel, UI_SETTING_EQ) != RV_PANEL_OK) {
+            sync_eq(PreferencesService_Get());
+            notice("Setting unavailable");
+            break;
+        }
         SettingsModel_SelectEQMenuIndex(SettingsModel_GetInstance(), s->eq_preset);
         break;
     case UI_SETTING_BACKLIGHT:
@@ -643,6 +722,7 @@ static void on_open(const struct rv_context *ctx)
 {
     g_self = ctx->self;
     release_resources();
+    renew_language_open();
 
     renew_boot_ring_init(&g_boot_ring, ++g_boot_seq);
     renew_boot_ring_push(&g_boot_ring, BOOT_STAGE_INIT,
@@ -672,6 +752,7 @@ static void on_open(const struct rv_context *ctx)
     ui_shell_init(&g_shell, &g_lib);
     g_shell.progress_bg = rv_alloc(g_self, PROGRESS_BYTES);
     load_settings();
+    sync_sorting();
     unsigned cursor = rv_setting_get_int(g_self, KEY_WARM_CURSOR);
     g_warm_remaining = g_lib.album_count;
     g_warm_album = cursor < g_warm_remaining ? cursor : 0;
@@ -783,9 +864,35 @@ unsigned panel_media_count(unsigned index)
     }
 }
 
+/* The bundled Settings providers use RVX pools, but some ship English
+ * only. Fill gaps in their UI labels, never third-party dynamic content. */
 static int extension_panel(struct rv_panel *p, int event, int arg)
 {
-    return rv_ui_settings_panel(g_self, p, event, arg);
+    static int bundled;
+    if (event == RV_PANEL_OPEN) {
+        const char *name = rv_ui_settings_label(arg);
+        bundled = name && (!strcmp(name, "USB Mode") || !strcmp(name, "USB Debug") ||
+                           !strcmp(name, "CFW Info") || !strcmp(name, "Sorting") ||
+                           !strcmp(name, "Playback Log"));
+    }
+    int result = rv_ui_settings_panel(g_self, p, event, arg);
+    if (bundled && event == RV_PANEL_ROW && result == RV_PANEL_OK) {
+        p->label = ui_tr(p->label);
+        if (p->value) {
+            const char *suffix = p->value;
+            unsigned columns = 0;
+            while (*suffix >= '0' && *suffix <= '9')
+                columns = 10 * columns + (*suffix++ - '0');
+            if (suffix != p->value && !strcmp(suffix, " Columns")) {
+                static char count[64];
+                rv_format(count, sizeof count, rv_text(g_self, RV_TEXT(column_count)), columns);
+                p->value = count;
+            } else {
+                p->value = ui_tr(p->value);
+            }
+        }
+    }
+    return result;
 }
 
 static void enter_panel(rv_panel_fn provider, unsigned arg)
@@ -799,6 +906,8 @@ static void panel_key(int event)
 {
     rv_panel_fn provider = g_shell.panel_fn;
     int result = ui_panel_event(&g_shell, event, g_shell.panel.selected);
+    if (event == RV_PANEL_SELECT && (provider == extension_panel || provider == panel_device))
+        sync_sorting();
     if (provider == panel_clock) {
         clock_format();
         uint32_t now = Clock_GetMicroseconds();
@@ -808,6 +917,7 @@ static void panel_key(int event)
     if (result == RV_PANEL_CLOSE) {
         rv_setting_flush();
         if (provider == extension_panel) sync_scrobbling(0);
+        if (provider == equalizer_panel) sync_eq(PreferencesService_Get());
     } else if (result == RV_PANEL_UNAVAILABLE) {
         notice("Setting unavailable");
     }
@@ -870,11 +980,13 @@ static void select_row(void)
         return;
     }
     if (screen == UI_SCREEN_SETTINGS) {
-        if (row >= UI_SETTING_MAIN_MENU && row <= UI_SETTING_DEVICE) {
+        if (row >= UI_SETTING_BRIGHTNESS && row <= UI_SETTING_DEVICE) {
             enter_panel(row == UI_SETTING_DATE_TIME ? panel_clock :
                         row == UI_SETTING_DEVICE ? panel_device : panel_basics, row);
             return;
         }
+        if (row == UI_SETTING_EQ)
+            sync_eq(PreferencesService_Get());
         if (row == UI_SETTING_EXTENSIONS) {
             int n = 0;
             while (rv_ui_settings_label(n)) ++n;
@@ -945,12 +1057,18 @@ static void select_row(void)
             return;
         }
     }
+    ui_menus_t previous = g_shell.settings.menus;
     ui_shell_handle_key(&g_shell, UI_KEY_SELECT);
     if (ui_shell_screen(&g_shell) == UI_SCREEN_QUEUE)
         view_queue(1);
     if (start && screen == UI_SCREEN_HOME)
         save_modes();
-    if (screen == UI_SCREEN_APPEARANCE) {
+    if (screen == UI_SCREEN_MENU_EDITOR || screen == UI_SCREEN_MENU_RESET) {
+        const ui_menus_t *menus = &g_shell.settings.menus;
+        if (memcmp(&previous, menus, sizeof previous) &&
+            rv_setting_write(g_self, KEY_MENUS, RV_SETTING_TYPE_BLOB, menus, sizeof *menus) != RV_OK)
+            notice("Could not save menu");
+    } else if (screen == UI_SCREEN_APPEARANCE) {
         const ui_appearance_t *a = &g_shell.settings.appearance;
         if (rv_setting_write(g_self, KEY_APPEARANCE, RV_SETTING_TYPE_BLOB, a, sizeof *a) != RV_OK)
             notice("Could not save appearance");
@@ -974,7 +1092,8 @@ static void select_row(void)
 static void leave_settings(ui_screen_t screen)
 {
     if (screen == UI_SCREEN_APPEARANCE || screen == UI_SCREEN_CLICK_WHEEL ||
-        screen == UI_SCREEN_BUTTON_SHORTCUTS || screen == UI_SCREEN_PANEL)
+        screen == UI_SCREEN_BUTTON_SHORTCUTS || screen == UI_SCREEN_MENU_EDITOR ||
+        screen == UI_SCREEN_MENU_RESET || screen == UI_SCREEN_PANEL)
         rv_setting_flush();
     if (screen == UI_SCREEN_EXTENSIONS || screen == UI_SCREEN_PANEL)
         sync_scrobbling(0);
@@ -1141,6 +1260,8 @@ static const struct rv_hook hooks[] = {
     RV_HOOK_FILTER(RV_SITE_UI_DisplayPreparedLayout_call, layout_shown),
     RV_HOOK_FILTER(RV_SITE_MediaPlayer_AdvanceFinish_call, player_track_finished),
     RV_HOOK_FILTER(RV_SITE_MediaPlayer_ReleaseFinish_call, player_track_finished),
+    RV_HOOK_FILTER_AT(RV_SITE_AudioOutputQueue_Get_call, player_volume_output,
+                      RV_AUDIO_STAGE_DITHER + 1),
 };
 
 static const struct rv_setting settings[] = {
@@ -1162,6 +1283,7 @@ static const struct rv_menu_entry entries[] = {
 static const struct rv_descriptor extension = {
     .size = sizeof(extension),
     .unload = on_unload,
+    .setting_changed = player_volume_settings,
     RV_HOOKS(hooks),
     RV_SETTINGS(settings),
     RV_SCREENS(screens),

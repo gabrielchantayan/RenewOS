@@ -167,19 +167,27 @@ static int setting_on(const struct installed *i)
     return !i->entry->shown || rvx_get_int(i->pkg, i->entry->shown);
 }
 
-/* Reuse the same entry records, visibility rules, owner and selection
- * callbacks as Settings. Never retain borrowed translated strings. */
-static const struct installed *settings_entry(u32 index)
+static const struct screen *settings_target(Pkg *pkg, const struct row *row);
+
+/* Only enumerate roots the canvas can present. Classic-only actions such
+ * as Edit EQ launch a separate screen, not a settings descriptor. */
+static const struct installed *settings_entry(u32 index, const struct screen **target)
 {
-    for (const struct installed *i = installed; i; i = i->next)
-        if (!i->host && (i->entry->menus & MENU_SETTINGS) && setting_on(i) && !index--)
-            return i;
+    for (const struct installed *i = installed; i; i = i->next) {
+        if (i->host || !(i->entry->menus & MENU_SETTINGS) || !setting_on(i))
+            continue;
+        const struct screen *s = settings_target(i->pkg, &i->entry->row);
+        if (!s || index--)
+            continue;
+        if (target) *target = s;
+        return i;
+    }
     return NULL;
 }
 
 const char *rv_ui_settings_label(uint32_t index)
 {
-    const struct installed *i = settings_entry(index);
+    const struct installed *i = settings_entry(index, NULL);
     return i ? rvx_entry_label(i->entry, i->pkg) : NULL;
 }
 

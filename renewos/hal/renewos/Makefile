@@ -15,6 +15,7 @@ main_SOURCES := \
 	boot_diag.c \
 	ui_draw.c \
 	ui_font.c \
+	ui_locale.c \
 	ui_shell.c \
 	ui_wheel.c \
 	renew_db.c \
@@ -32,3 +33,10 @@ EXTRA_CFLAGS := \
 
 SDK := $(abspath ../../../rvx-sdk)
 include $(SDK)/rv.mk
+
+$(OUT)/ui_locale.inc: ../../ui/gen_locale.py ../../ui/native_strings.toml \
+	$(SDK)/translations.py translations/en.toml | $(OUT)
+	PYTHONPATH=$(SDK) $(PYTHON) $< > $@.new && mv $@.new $@
+
+$(OUT)/main/ui_locale.c.o: $(OUT)/ui_locale.inc
+$(OUT)/main/ui_locale.c.o: CFLAGS += -I$(OUT) -DRENEW_RVX
