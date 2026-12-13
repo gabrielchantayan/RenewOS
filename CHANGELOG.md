@@ -5,6 +5,12 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [1.1] - 2026-12-13
+
+### Fixed
+
+- Fixed a crash when choosing an iPod language, including switching from Armenian to French, that left the RenewOS interface unavailable after restarting.
+
 ## [1.0] - 2026-12-13
 
 ### Added
@@ -25,5 +31,6 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.0...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.1...HEAD
+[1.1]: https://github.com/gabrielchantayan/RenewOS/compare/v1.0...v1.1
 [1.0]: https://github.com/gabrielchantayan/RenewOS/releases/tag/v1.0
