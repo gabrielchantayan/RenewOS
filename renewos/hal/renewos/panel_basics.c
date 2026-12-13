@@ -3,6 +3,7 @@
 #include "osos-2.0.5.h"
 #include "rv_api.h"
 #include "rv_libc.h"
+#include "osos_veneers.h"
 #include "prefs.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
@@ -95,7 +96,7 @@ static int select_language(int index)
         if (owns_locale && rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0) != RV_OK)
             return RV_PANEL_UNAVAILABLE;
         renew_language_close();
-        SettingsModel_SetLanguage(model, index);
+        osos_veneer_SettingsModel_SetLanguage(model, index);
     }
     ui_locale_set(rv_text_locale());
     rv_setting_flush();

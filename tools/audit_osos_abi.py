@@ -17,6 +17,13 @@ IRAM_START = 0x22000000
 IRAM_END = 0x22010000
 LDR_PC_PC_MINUS_4 = 0xE51FF004
 POP_PC_WORD = 0xE49DF004
+# OSOS 2.0.5 SetLanguage and ApplyLanguage restore the caller's LR and
+# tail-dispatch through the same service (constructor 0x0824fa6c, slot +0x24).
+# Follow that method just like a direct branch, not a return to the caller.
+INDIRECT_TAIL_SLOTS = {
+    0x081E22E8: 0x089AF660 + 0x24,
+    0x081E3950: 0x089AF660 + 0x24,
+}
 
 
 @dataclass
@@ -353,6 +360,13 @@ def audit_function_entry(
                     tbl_pc += 4
                 else:
                     break
+
+        if pc in INDIRECT_TAIL_SLOTS:
+            target = elf.read_u32(INDIRECT_TAIL_SLOTS[pc])
+            if word != 0xE12FFF11 or target not in disasm:  # bx r1
+                raise ValueError(f"unresolved OSOS indirect tail call at 0x{pc:08x}")
+            queue.append(target)
+            continue
 
         if _is_unconditional_return(word):
             continue
