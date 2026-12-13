@@ -4,21 +4,35 @@ use crate::{
     asset_filename, authenticate, check_asset, invalid, sha256, Manifest, Result, TrustedKey,
     VerifiedBundle, MANIFEST_FILE, MAX_MANIFEST_BYTES, SIGNATURE_FILE,
 };
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{Cursor, Read, Seek},
+    path::Path,
+};
 use zip::ZipArchive;
 
 impl VerifiedBundle {
     pub fn load_zip(path: &Path, key: &TrustedKey, installer_version: &str) -> Result<Self> {
-        Self::read_zip(path, installer_version, Some(key))
+        Self::read_zip(File::open(path)?, installer_version, Some(key))
     }
 
     /// Validate a user-selected package's compatibility and asset hashes.
     pub fn load_local_zip(path: &Path, installer_version: &str) -> Result<Self> {
-        Self::read_zip(path, installer_version, None)
+        Self::read_zip(File::open(path)?, installer_version, None)
     }
 
-    fn read_zip(path: &Path, installer_version: &str, key: Option<&TrustedKey>) -> Result<Self> {
-        let mut archive = ZipArchive::new(File::open(path)?).map_err(|e| invalid(e.to_string()))?;
+    /// Read a firmware package compiled into a standalone installer.
+    pub fn load_embedded_zip(bytes: &[u8], installer_version: &str) -> Result<Self> {
+        Self::read_zip(Cursor::new(bytes), installer_version, None)
+    }
+
+    fn read_zip(
+        input: impl Read + Seek,
+        installer_version: &str,
+        key: Option<&TrustedKey>,
+    ) -> Result<Self> {
+        let mut archive = ZipArchive::new(input).map_err(|e| invalid(e.to_string()))?;
         let raw = read_member(&mut archive, MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
         let manifest = if let Some(key) = key {
             let signature = read_member(&mut archive, SIGNATURE_FILE, 64)?;
@@ -43,7 +57,11 @@ impl VerifiedBundle {
     }
 }
 
-fn read_member(archive: &mut ZipArchive<File>, name: &str, limit: usize) -> Result<Vec<u8>> {
+fn read_member(
+    archive: &mut ZipArchive<impl Read + Seek>,
+    name: &str,
+    limit: usize,
+) -> Result<Vec<u8>> {
     let file = archive
         .by_name(name)
         .map_err(|e| invalid(format!("{name}: {e}")))?;
@@ -89,6 +107,10 @@ mod tests {
         pack(&fixture, &path);
         let bundle = VerifiedBundle::load_local_zip(&path, "0.2.0").unwrap();
         assert_eq!(bundle.manifest().version, "0.2.0");
+        let bytes = fs::read(&path).unwrap();
+        let embedded = VerifiedBundle::load_embedded_zip(&bytes, "0.2.0").unwrap();
+        assert_eq!(embedded.digest(), bundle.digest());
+        assert!(VerifiedBundle::load_embedded_zip(&bytes, "0.1.9").is_err());
         assert!(VerifiedBundle::load_local_zip(&path, "0.1.9").is_err());
         assert!(VerifiedBundle::load_zip(&path, &fixture.key, "0.2.0").is_err());
     }

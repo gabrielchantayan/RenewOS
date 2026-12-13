@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import installer_ci
 import renew_release as release
 
 
@@ -65,6 +66,50 @@ class RenewReleaseTests(unittest.TestCase):
             with self.subTest(before=before), self.assertRaises(ValueError):
                 release.release_notes(
                     text.replace(before, after), "1.1", "1.0", "org/app"
+                )
+
+    def test_updater_selects_the_signed_installers_not_the_portable_exe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in installer_ci.INSTALLERS:
+                (root / name).write_text(name)
+            feed = installer_ci.updater_feed(root, "org/app", "v1.10", "Changes")
+            self.assertEqual(feed["version"], "1.10.0")
+            prefix = (
+                "https://github.com/org/app/releases/download/v1.10/renewos-installer_"
+            )
+            for target, suffix in (
+                ("darwin-aarch64", "darwin_universal.app.tar.gz"),
+                ("darwin-x86_64", "darwin_universal.app.tar.gz"),
+                ("windows-x86_64", "windows_x64-setup.exe"),
+                ("linux-x86_64", "linux_amd64.AppImage"),
+            ):
+                item = feed["platforms"][target]
+                self.assertEqual(item["url"], prefix + suffix)
+                self.assertEqual(
+                    item["signature"], "renewos-installer_" + suffix + ".sig"
+                )
+            (root / "renewos-installer_linux_amd64.AppImage.sig").unlink()
+            with self.assertRaisesRegex(ValueError, "missing installer"):
+                installer_ci.updater_feed(root, "org/app", "v1.10", "Changes")
+
+    def test_draft_must_still_match_reviewed_release(self):
+        draft = {
+            "draft": True,
+            "tag_name": "v1.1",
+            "body": "Changes",
+            "assets": [{"name": "app.dmg", "digest": "sha256:123"}],
+        }
+        for change in (
+            {"draft": False},
+            {"tag_name": "v1.0"},
+            {"body": "Other"},
+            {"assets": []},
+            {"assets": [{"name": "app.dmg", "digest": "sha256:456"}]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                release.verify_draft(
+                    draft | change, "v1.1", "Changes", {"app.dmg": "123"}
                 )
 
     def test_stale_or_corrupt_embedded_package_blocks_publication(self):

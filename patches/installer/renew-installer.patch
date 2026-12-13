@@ -4037,7 +4037,7 @@ index bb63e88..3b25e49 100644
  /// without an IPSW for the installer's own target, which an uninstall needs.
  #[tauri::command]
  pub async fn prepare_package(
-@@ -128,20 +142,11 @@ pub async fn prepare_package(
+@@ -128,20 +142,19 @@ pub async fn prepare_package(
              require_target(&bundle.manifest().compatibility, target)?;
              return package_info(bundle, None);
          }
@@ -4048,6 +4048,13 @@ index bb63e88..3b25e49 100644
 -        let key = option_env!("REPRISE_BUNDLE_PUBLIC_KEY").unwrap_or(RELEASE_PUBLIC_KEY);
 -        let key = TrustedKey::from_hex(key).map_err(|e| e.to_string())?;
 -        let cache = app
++        // The portable Windows executable has no installed resource directory.
++        #[cfg(windows)]
++        let bundle = VerifiedBundle::load_embedded_zip(
++            include_bytes!("../resources/renewos.zip"),
++            env!("CARGO_PKG_VERSION"),
++        ).map_err(|e| e.to_string())?;
++        #[cfg(not(windows))]
 +        let path = app
              .path()
 -            .app_cache_dir()
@@ -4058,6 +4065,7 @@ index bb63e88..3b25e49 100644
 -                .map_err(|e| e.to_string())?;
 +            .resolve("resources/renewos.zip", BaseDirectory::Resource)
 +            .map_err(|e| format!("Could not locate the included RenewOS package: {e}"))?;
++        #[cfg(not(windows))]
 +        let bundle = load_included_package(&path, option_env!("RENEWOS_PACKAGE_DIGEST"))?;
          require_target(&bundle.manifest().compatibility, target)?;
          let info = package_info(&bundle, None)?;

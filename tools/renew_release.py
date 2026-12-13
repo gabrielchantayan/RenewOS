@@ -16,6 +16,7 @@ from datetime import date
 from pathlib import Path
 
 import build_renew_installer as installer
+import installer_ci
 import release_assets
 from renew_acceptance import sha256
 from renew_sources import ROOT
@@ -121,6 +122,63 @@ def check_installer(app, manifest, version):
                     raise ValueError(f"Installer contains a corrupt asset: {digest}")
 
 
+def gh_json(*args, body=None):
+    result = subprocess.run(
+        ["gh", *args],
+        input=json.dumps(body) if body is not None else None,
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def build_installers(repo, tag, digest, folder):
+    run = gh_json(
+        "api",
+        f"repos/{repo}/actions/workflows/installer.yml/dispatches",
+        "--method",
+        "POST",
+        "-H",
+        "X-GitHub-Api-Version: 2026-03-10",
+        "--input",
+        "-",
+        body={"ref": tag, "inputs": {"firmware_sha256": digest}},
+    )
+    print(f"Building signed installers: {run['html_url']}", flush=True)
+    run_id = str(run["workflow_run_id"])
+    subprocess.run(
+        ["gh", "run", "watch", run_id, "--repo", repo, "--exit-status"], check=True
+    )
+    subprocess.run(
+        [
+            "gh",
+            "run",
+            "download",
+            run_id,
+            "--repo",
+            repo,
+            "--name",
+            "verified-installers",
+            "--dir",
+            folder,
+        ],
+        check=True,
+    )
+
+
+def verify_draft(draft, tag, notes, expected):
+    if (
+        not draft["draft"]
+        or draft["tag_name"] != tag
+        or draft["body"].strip() != notes.strip()
+    ):
+        raise ValueError("Release draft changed; refusing to publish")
+    actual = {asset["name"]: asset.get("digest") for asset in draft["assets"]}
+    if actual != {name: f"sha256:{value}" for name, value in expected.items()}:
+        raise ValueError("GitHub release assets do not match the verified files")
+
+
 def publish(app, version, repo, notes, evidence, seed, key):
     tag = f"v{version}"
     with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix=".publish-") as tmp:
@@ -137,15 +195,14 @@ def publish(app, version, repo, notes, evidence, seed, key):
             renew_device_evidence=evidence,
         )
         check_installer(app, (assets / "classic-manifest.json").read_bytes(), version)
-        archive = assets / f"RenewOS-Installer-{version}-macOS.zip"
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", app, archive], check=True)
-        history = assets / "CHANGELOG.md"
-        shutil.copyfile(ROOT / history.name, history)
-        digest = sha256(archive)
-        with (assets / "SHA256SUMS").open("a") as stream:
-            stream.write(
-                f"{digest}  {archive.name}\n{sha256(history)}  {history.name}\n"
+        firmware = assets / installer_ci.FIRMWARE
+        sums = assets / "SHA256SUMS"
+        expected = {
+            name: digest
+            for digest, name in (
+                line.split("  ", 1) for line in sums.read_text().splitlines()
             )
+        }
         identity(ROOT, tag)
         git("push", "origin", f"refs/tags/{tag}")
         subprocess.run(
@@ -161,14 +218,63 @@ def publish(app, version, repo, notes, evidence, seed, key):
                 f"RenewOS {version}",
                 "--notes-file",
                 "-",
-                "--latest",
-                *sorted(assets.iterdir()),
+                "--draft",
+                firmware,
             ],
             input=notes,
             text=True,
             check=True,
         )
-        print(f"{tag} ({git('rev-parse', 'HEAD')}): {digest}  {archive.name}")
+        release_id = gh_json(
+            "release", "view", tag, "--repo", repo, "--json", "databaseId"
+        )["databaseId"]
+        endpoint = f"repos/{repo}/releases/{release_id}"
+        verify_draft(
+            gh_json("api", endpoint),
+            tag,
+            notes,
+            {firmware.name: expected[firmware.name]},
+        )
+        folder = Path(tmp) / "installers"
+        build_installers(repo, tag, expected[firmware.name], folder)
+        feed = installer_ci.updater_feed(folder, repo, tag, notes)
+        (folder / "latest.json").write_text(json.dumps(feed, indent=2) + "\n")
+        shutil.copyfile(ROOT / "CHANGELOG.md", folder / "CHANGELOG.md")
+        with sums.open("a") as stream:
+            for item in sorted(folder.iterdir()):
+                expected[item.name] = sha256(item)
+                stream.write(f"{expected[item.name]}  {item.name}\n")
+        expected[sums.name] = sha256(sums)
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "upload",
+                tag,
+                "--repo",
+                repo,
+                *(p for p in sorted(assets.iterdir()) if p != firmware),
+                *sorted(folder.iterdir()),
+            ],
+            check=True,
+        )
+        identity(ROOT, tag)
+        verify_draft(gh_json("api", endpoint), tag, notes, expected)
+        published = gh_json(
+            "api",
+            endpoint,
+            "--method",
+            "PATCH",
+            "-F",
+            "draft=false",
+            "-f",
+            "make_latest=true",
+        )
+        if published["draft"]:
+            raise ValueError("Release is still a draft")
+        print(published["html_url"], git("rev-parse", "HEAD"))
+        for name in sorted(installer_ci.INSTALLERS):
+            print(f"{expected[name]}  {name}")
 
 
 def main():
@@ -221,10 +327,9 @@ def main():
                     raise ValueError(f"Set {name} to a local file path")
             if not args.evidence.is_file():
                 raise ValueError(f"Missing device evidence: {args.evidence}")
-            subprocess.run(
-                ["gh", "api", "user", "--silent", "--hostname", "github.com"],
-                check=True,
-            )
+            workflow = gh_json("api", f"repos/{repo}/actions/workflows/installer.yml")
+            if workflow["state"] != "active":
+                raise ValueError("Enable the installer workflow before publishing")
         if not resume:
             git("tag", tag, "HEAD")
         identity(ROOT, tag)
