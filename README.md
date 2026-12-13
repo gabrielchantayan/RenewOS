@@ -6,10 +6,10 @@
 </p>
 
 <p align="center">
-  <img src="showcase/themes/blossom-home.png" width="32%" alt="Home in Blossom with Music selected">
-  <img src="showcase/themes/blossom-now-playing.png" width="32%" alt="Now Playing in Blossom with a rose progress bar">
-  <img src="showcase/themes/blossom-cover-flow.png" width="32%" alt="Cover Flow in Blossom with Blonde selected"><br>
-  <sub>Blossom in the simulator · Home, Now Playing and Cover Flow</sub>
+  <img src="showcase/themes/paper-home.png" width="32%" alt="Home in Paper with Music selected">
+  <img src="showcase/renewos/now-playing.png" width="32%" alt="Hello again by Liana Flores playing in Paper">
+  <img src="showcase/renewos/cover-flow.png" width="32%" alt="Paper Cover Flow with Flower of the soul by Liana Flores selected"><br>
+  <sub>Paper in the simulator · Home, Now Playing and Cover Flow</sub>
 </p>
 
 <p align="center">

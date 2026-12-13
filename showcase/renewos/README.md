@@ -4,7 +4,7 @@
   <a href="../../README.md">RenewOS</a> · <a href="../themes/README.md">Theme gallery</a>
 </p>
 
-These iPod captures show an earlier build. See the [theme gallery](../themes/README.md) for simulator previews of the current menus, Now Playing and Cover Flow.
+The Paper previews of Liana Flores are simulator renders. The other screenshots are iPod captures from an earlier build. See the [theme gallery](../themes/README.md) to compare the current presets.
 
 [Menus](#menus) · [Cover Flow and Now Playing](#cover-flow-and-now-playing) · [Controls and playback](#controls-and-playback) · [About](#about) · [USB and charging](#usb-and-charging)
 
@@ -20,11 +20,11 @@ Open **Queue** straight from Home, browse by **Album Artist** in Music, or switc
 
 ## Cover Flow and Now Playing
 
-Browse albums in Cover Flow, then open Now Playing to see the artwork up close. The **Lossless** badge appears below the artist in the Glacier and Dusk examples.
+Browse albums in Cover Flow, then open Now Playing to see the artwork up close. The Paper previews show “Hello again” from *Flower of the soul* by Liana Flores.
 
 <p align="center">
-  <img src="cover-flow.png" width="280" alt="Original Cover Flow with …Like Clockwork selected">
-  <img src="now-playing.png" width="280" alt="Keep Your Eyes Peeled playing over a red and black artwork blur">
+  <img src="cover-flow.png" width="280" alt="Paper Cover Flow with Flower of the soul by Liana Flores selected">
+  <img src="now-playing.png" width="280" alt="Hello again by Liana Flores playing in Paper">
   <img src="glacier-now-playing.png" width="280" alt="Glacier Now Playing with a long track title and the Lossless badge">
 </p>
 
