@@ -40,6 +40,10 @@ def payload_units(source):
         for path in sorted(source.iterdir())
         if path.suffix in (".c", ".S") and not path.name.endswith(".lds.S")
     ]
+    # The resident USB task uses RenewOS descriptors and the trial watchdog.
+    # OSOS, not the standalone BOT parser, owns the block device and endpoints.
+    msc = (source.parent / "renewos-v2/usb/usb_msc.c").resolve()
+    units.append((str(msc), ["-DRENEW_USB_NATIVE_BOT"]))
     return [*units, ("rvx/arm.S", []), ("rvx/gate.c", [])]
 
 

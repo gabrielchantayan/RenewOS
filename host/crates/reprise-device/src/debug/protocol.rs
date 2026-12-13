@@ -30,6 +30,10 @@ pub(crate) const EVENTS: u8 = 0xe3;
 pub(crate) const EVENT_LOG: u8 = 0xe4;
 pub(crate) const HOLD: u8 = 0xe5;
 pub(crate) const DISK_MODE: u8 = 0xe8;
+pub(crate) const FILE_CMD: u8 = 0xe9;
+pub(crate) const FILE_DATA: u8 = 0xea;
+pub(crate) const FILE_STATUS: u8 = 0xeb;
+pub(crate) const RESET_CHECK: u8 = 0xec;
 /// EVENT_LOG: {count, dropped}, then {time, kind, argument} per event.
 pub const EVENT_HEADER: usize = 8;
 pub const EVENT_BYTES: usize = 12;
@@ -76,6 +80,10 @@ pub(crate) fn request_name(request: u8) -> &'static str {
         EVENT_LOG => "USB Debug EVENT_LOG",
         HOLD => "USB Debug HOLD",
         DISK_MODE => "USB Debug DISK_MODE",
+        FILE_CMD => "USB Debug FILE_CMD",
+        FILE_DATA => "USB Debug FILE_DATA",
+        FILE_STATUS => "USB Debug FILE_STATUS",
+        RESET_CHECK => "USB Debug RESET_CHECK",
         _ => "USB Debug request",
     }
 }
@@ -120,6 +128,10 @@ pub struct Info {
     pub clock_hz: u32,
     /// Whether Disk Mode lets a connected computer mount the iPod.
     pub disk_mode: bool,
+    /// Staged file writes and readback (INFO flag 1).
+    pub file_readback: bool,
+    /// Reads the physical Hold switch and buttons before a normal reset.
+    pub reset_check: bool,
 }
 
 /// INFO stalls or answers garbage while the extension or Debugging is off.
@@ -162,6 +174,8 @@ impl Info {
             },
             clock_hz: u32_at(b, 48),
             disk_mode: u32_at(b, 56) & 1 != 0,
+            file_readback: u32_at(b, 56) & 2 != 0,
+            reset_check: u32_at(b, 56) & 4 != 0,
         })
     }
 }

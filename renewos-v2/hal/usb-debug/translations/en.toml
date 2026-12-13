@@ -1,0 +1,11 @@
+usb_debug = "USB Debug"
+debugging = "Debugging"
+disk_mode = "Disk Mode"
+
+[caption]
+answers_debug_requests = "Answers Debug Requests"
+ignores_debug_requests = "Ignores Debug Requests"
+enters_disk_mode_on_usb = "Enters Disk Mode on USB"
+never_enters_disk_mode = "Never Enters Disk Mode"
+debugging_with_disk_mode = "Debugging With Disk Mode"
+debugging_without_disk_mode = "Debugging Without Disk Mode"

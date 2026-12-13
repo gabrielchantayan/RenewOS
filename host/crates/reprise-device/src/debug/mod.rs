@@ -6,6 +6,7 @@
 //! claimed, so the mass-storage driver can keep the iPod's interfaces.
 
 mod display;
+mod files;
 mod protocol;
 mod screen;
 mod symbols;
@@ -35,6 +36,14 @@ use symbols::*;
 
 const NORMAL_MODE: u16 = 0x1261;
 const TIMEOUT: Duration = Duration::from_secs(1);
+const FILE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn timeout(request: u8) -> Duration {
+    match request {
+        FILE_CMD | FILE_DATA | FILE_STATUS => FILE_TIMEOUT,
+        _ => TIMEOUT,
+    }
+}
 /// Wheel positions per injected movement; list rows also depend on the carried remainder.
 const STEP_POSITIONS: u16 = 8;
 const WHEEL_POSITIONS: u16 = 96;
@@ -138,13 +147,13 @@ struct Libusb(rusb::DeviceHandle<rusb::Context>);
 impl Transport for Libusb {
     fn read(&mut self, ty: u8, req: u8, val: u16, idx: u16, data: &mut [u8]) -> Result<usize> {
         self.0
-            .read_control(ty, req, val, idx, data, TIMEOUT)
+            .read_control(ty, req, val, idx, data, timeout(req))
             .map_err(|e| usb_error(request_name(req), e))
     }
 
     fn write(&mut self, ty: u8, req: u8, val: u16, idx: u16, data: &[u8]) -> Result<usize> {
         self.0
-            .write_control(ty, req, val, idx, data, TIMEOUT)
+            .write_control(ty, req, val, idx, data, timeout(req))
             .map_err(|e| usb_error(request_name(req), e))
     }
 }
@@ -152,6 +161,7 @@ impl Transport for Libusb {
 pub struct Debugger {
     transport: Box<dyn Transport>,
     info: Info,
+    port: Option<(u8, Vec<u8>)>,
     /// When the last injected wheel step was sent.
     last_step: Option<Instant>,
 }
@@ -159,11 +169,19 @@ pub struct Debugger {
 impl Debugger {
     /// Open the selected iPod, or the only one in normal mode, and read INFO.
     pub fn open(selector: Option<DeviceSelector>) -> Result<Self> {
+        Self::open_at(selector, None)
+    }
+
+    fn open_at(selector: Option<DeviceSelector>, port: Option<&(u8, Vec<u8>)>) -> Result<Self> {
         let context = context()?;
         let mut found: Vec<_> = candidates(&context)?
             .into_iter()
             .filter(|(_, info)| {
-                info.product_id == NORMAL_MODE && selector.is_none_or(|s| s == info.selector)
+                info.product_id == NORMAL_MODE
+                    && selector.is_none_or(|s| s == info.selector)
+                    && port.is_none_or(|(bus, path)| {
+                        *bus == info.selector.bus && *path == info.port_path
+                    })
             })
             .collect();
         if found.len() != 1 {
@@ -172,12 +190,15 @@ impl Debugger {
                 found.len()
             )));
         }
-        let handle = found
-            .remove(0)
-            .0
+        let (device, info) = found.remove(0);
+        let handle = device
             .open()
             .map_err(|e| usb_error("open (check USB permissions)", e))?;
-        Self::with_transport(Box::new(Libusb(handle)))
+        let mut debugger = Self::with_transport(Box::new(Libusb(handle)))?;
+        if !info.port_path.is_empty() && info.port_path != crate::usb::UNKNOWN_PORT {
+            debugger.port = Some((info.selector.bus, info.port_path));
+        }
+        Ok(debugger)
     }
 
     pub(crate) fn with_transport(mut transport: Box<dyn Transport>) -> Result<Self> {
@@ -185,6 +206,7 @@ impl Debugger {
         Ok(Self {
             transport,
             info,
+            port: None,
             last_step: None,
         })
     }
@@ -200,18 +222,18 @@ impl Debugger {
     }
 
     pub fn read(&mut self, address: u32, length: usize) -> Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(length);
-        while out.len() < length {
+        let mut out = vec![0; length];
+        let block = self.info.max_transfer as usize;
+        for (i, chunk) in out.chunks_mut(block).enumerate() {
             let at = address
-                .checked_add(out.len() as u32)
+                .checked_add((i * block) as u32)
                 .ok_or_else(|| invalid("Read wraps the address space"))?;
-            let n = (length - out.len()).min(self.info.max_transfer as usize);
+            let n = chunk.len();
             let (value, index) = split(at);
-            let mut chunk = vec![0; n];
             // The device stalls READ outside the memory it allows.
             let got = self
                 .transport
-                .read(VENDOR_IN, READ, value, index, &mut chunk)
+                .read(VENDOR_IN, READ, value, index, chunk)
                 .map_err(|e| {
                     invalid(format!(
                         "Read at {at:#010x}: {e}; the address may be outside readable memory"
@@ -222,7 +244,6 @@ impl Debugger {
                     "Read at {at:#010x}: {got} of {n} bytes; the address may be outside readable memory"
                 )));
             }
-            out.extend_from_slice(&chunk);
         }
         Ok(out)
     }
@@ -251,8 +272,16 @@ impl Debugger {
     }
 
     pub fn press(&mut self, button: Button) -> Result<()> {
+        self.press_for(button, PRESS_HOLD)
+    }
+
+    pub fn long_press(&mut self, button: Button) -> Result<()> {
+        self.press_for(button, Duration::from_millis(1250))
+    }
+
+    fn press_for(&mut self, button: Button, duration: Duration) -> Result<()> {
         self.buttons(button as u16)?;
-        sleep(PRESS_HOLD);
+        sleep(duration);
         self.buttons(0)?;
         sleep(STEP_PAUSE);
         Ok(())
@@ -422,9 +451,32 @@ impl Debugger {
         self.out(FAULT, fault as u16, 0)
     }
 
-    /// Warm reset about 50 ms after the reply.
+    /// Check the boot controls on capable firmware, then request a warm reset.
     pub fn reset(&mut self) -> Result<()> {
-        self.out(RESET, 0, 0)
+        if self.info.disk_mode {
+            return Err(invalid("Turn Disk Mode off before resetting the iPod"));
+        }
+        if self.info.reset_check {
+            self.out(RESET_CHECK, 0, 0)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                sleep(Duration::from_millis(25));
+                let mut status = [0];
+                let n = self.transport.read(VENDOR_IN, RESET_CHECK, 0, 0, &mut status)?;
+                if n != 1 {
+                    return Err(invalid("Short RESET_CHECK reply"));
+                }
+                match status[0] {
+                    1 if Instant::now() < deadline => continue,
+                    1 => return Err(invalid("Reset preflight timed out")),
+                    2 => break,
+                    3 => return Err(invalid("Unlock the physical Hold switch before resetting; Hold boots Apple OS")),
+                    4 => return Err(invalid("Release all click wheel buttons before resetting")),
+                    _ => return Err(invalid("Could not check the iPod's physical boot controls")),
+                }
+            }
+        }
+        self.out(RESET, self.info.reset_check as u16, 0)
     }
 
     /// Store the next FLUSH sequence number and flush the settings; with
@@ -530,13 +582,23 @@ impl Debugger {
         }
     }
 
-    /// Open the iPod again once it is back after a reset.
-    pub fn reconnect(selector: Option<DeviceSelector>, timeout: Duration) -> Result<Self> {
-        // Let the old connection drop first.
-        sleep(Duration::from_secs(1));
+    /// Reopen the same physical port after a reset. USB addresses can change;
+    /// when no port path is available, require a single normal-mode iPod.
+    pub fn reconnect(mut self, timeout: Duration) -> Result<Self> {
         let deadline = Instant::now() + timeout;
+        // RESET is queued on the UI task. A client reopening after a fixed
+        // sleep can mistake the old session for a boot if reset was cancelled.
+        let disconnect = deadline.min(Instant::now() + Duration::from_secs(10));
+        while self.clock().is_ok() {
+            if Instant::now() >= disconnect {
+                return Err(invalid("iPod stayed online after reset; check physical Hold and release all buttons"));
+            }
+            sleep(Duration::from_millis(100));
+        }
+        let port = self.port;
+        drop(self.transport);
         loop {
-            match Self::open(selector) {
+            match Self::open_at(None, port.as_ref()) {
                 Ok(debugger) => return Ok(debugger),
                 Err(e) if Instant::now() > deadline => {
                     return Err(invalid(format!(

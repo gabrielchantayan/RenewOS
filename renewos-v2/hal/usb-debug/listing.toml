@@ -1,0 +1,3 @@
+details = "A developer tool. Connect the iPod and run `reprise debug` from the RepriseOS host tools to read memory, take screenshots, press buttons and profile. Turn on Debugging in Settings > USB Debug first. While it is on, the iPod stays out of disk mode until you also turn on Disk Mode there."
+
+icon = "assets/settings-usb-debug.png"

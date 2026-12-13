@@ -144,6 +144,100 @@ fn put32(b: &mut [u8], at: usize, v: u32) {
     b[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
 
+fn file_device(totals: &[u32]) -> Fake {
+    let mut info = encode::info(64);
+    put32(&mut info, 56, 2);
+    let device = Fake::new(info);
+    for &total in totals {
+        let mut status = vec![0; 12];
+        put32(&mut status, 0, 2);
+        put32(&mut status, 8, total);
+        device.reply(FILE_STATUS, status);
+    }
+    device
+}
+
+#[test]
+fn install_checks_every_byte_even_with_a_short_final_block() {
+    let input: Vec<u8> = (0..69).collect();
+    for corrupt in [false, true] {
+        let device = file_device(&[0, 64, 69, 69, 69, 64, 69, 69]);
+        device.reply(FILE_DATA, input[..64].to_vec());
+        let mut tail = input[64..].to_vec();
+        if corrupt {
+            tail[4] ^= 1;
+        }
+        device.reply(FILE_DATA, tail);
+        let result = device.debugger().install_file("/Reprise/Data/test", &input);
+        if corrupt {
+            assert!(result.unwrap_err().to_string().contains("Readback mismatch"));
+        } else {
+            assert_eq!(result.unwrap(), 69);
+        }
+    }
+}
+
+#[test]
+fn reset_stops_when_the_bootloader_would_see_hold_or_buttons() {
+    for status in [3, 4, 5] {
+        let mut info = encode::info(4096);
+        put32(&mut info, 56, 6);
+        let device = Fake::new(info);
+        device.reply(RESET_CHECK, vec![status]);
+        assert!(device.debugger().reset().is_err());
+        assert!(device.requests(RESET).is_empty());
+    }
+}
+
+#[test]
+fn bad_write_count_aborts_before_commit() {
+    let device = file_device(&[0, 63, 63]);
+    let result = device.debugger().put_file("/Reprise/test", &[0; 65]);
+    assert!(result.unwrap_err().to_string().contains("expected 64"));
+    let commands = device.requests(FILE_CMD);
+    assert_eq!(commands.iter().map(|r| r.2).collect::<Vec<_>>(), [4]);
+}
+
+#[test]
+fn readback_rejects_missing_bytes_and_oversized_files() {
+    let device = file_device(&[4, 4]);
+    device.reply(FILE_DATA, vec![1, 2, 3]);
+    assert!(device.debugger().get_file("/Reprise/test").unwrap_err()
+        .to_string().contains("Short read"));
+    let device = file_device(&[u32::MAX]);
+    assert!(device.debugger().get_file("/Reprise/test").is_err());
+    assert!(device.requests(FILE_DATA).iter().all(|req| req.0 == VENDOR_OUT));
+}
+
+#[test]
+fn scrobbler_export_is_read_only_and_matches_an_exact_path() {
+    let path = "/.scrobbler.log";
+    let device = file_device(&[3, 3, 3]);
+    device.reply(FILE_DATA, b"log".to_vec());
+    assert_eq!(device.debugger().get_file(path).unwrap(), b"log");
+    for device in [file_device(&[]), Fake::new(encode::info(4096))] {
+        assert!(device.debugger().put_file(path, b"").is_err());
+        assert!(device.debugger().install_file(path, b"x").is_err());
+        assert!(device.debugger().get_file("/.scrobbler.log.bak").is_err());
+        assert!(device.debugger().get_file("/.scrobbler.log/../file").is_err());
+        assert!(device.requests(FILE_DATA).is_empty());
+    }
+}
+
+#[test]
+fn invalid_destinations_and_legacy_installs_fail_before_any_write() {
+    let device = file_device(&[]);
+    for path in ["/Music/t", "/Reprise/a/../t", "/Reprise//x", "/Reprise/t\0",
+                 "/Reprise/dir\\t", "/Reprise/Firmware/reprise.bin",
+                 "/Reprise/Extensions/bad.rvx", "/Reprise/x.rvbak"] {
+        assert!(device.debugger().install_file(path, b"x").is_err());
+        assert!(device.requests(FILE_DATA).is_empty());
+    }
+    let legacy = Fake::new(encode::info(4096));
+    assert!(legacy.debugger().install_file("/Reprise/x", b"x").is_err());
+    assert!(legacy.requests(FILE_DATA).is_empty());
+}
+
 #[test]
 fn info_reply_is_parsed_and_checked() {
     let mut b = encode::info(512);
@@ -180,6 +274,8 @@ fn info_reply_is_parsed_and_checked() {
             },
             clock_hz: 1_000_000,
             disk_mode: false,
+            file_readback: false,
+            reset_check: false,
         }
     );
     put32(&mut b, 56, 1);

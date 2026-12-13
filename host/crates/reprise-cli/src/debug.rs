@@ -19,7 +19,7 @@ use std::{
 const TOP_FUNCTIONS: usize = 20;
 const TOP_CALLERS: usize = 3;
 /// How long a reset iPod gets to boot and answer again.
-const RECONNECT_TIMEOUT: Duration = Duration::from_secs(90);
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(300);
 /// FLUSH counts its reset delay in units of 100 µs.
 const FLUSH_DELAY_UNIT_US: u32 = 100;
 /// Sites TIME_SITE can time at once.
@@ -53,6 +53,7 @@ enum Action {
         output: String,
     },
     Press(Button),
+    LongPress(Button),
     Scroll(i32),
     Heap {
         watch: Option<Duration>,
@@ -96,6 +97,16 @@ enum Action {
     Hold(Hold),
     DiskMode(bool),
     Extensions,
+    Put {
+        local: String,
+        remote: String,
+        install: bool,
+        reset: bool,
+    },
+    Get {
+        remote: String,
+        local: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -126,10 +137,18 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
         .ok_or("Missing debug command; use reprise debug --help")?;
     let mut positional = Vec::new();
     let mut options = BTreeMap::new();
+    let mut reset = false;
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         if !arg.starts_with("--") {
             positional.push(arg.as_str());
+            continue;
+        }
+        if command == "install" && arg == "--reset" {
+            if reset {
+                return Err("Duplicate argument: --reset".into());
+            }
+            reset = true;
             continue;
         }
         let value = rest
@@ -185,6 +204,7 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
             output: output.to_string(),
         },
         ("press", [button]) => Action::Press(button.parse()?),
+        ("long-press", [button]) => Action::LongPress(button.parse()?),
         ("scroll", [steps]) => Action::Scroll(
             steps
                 .parse()
@@ -230,6 +250,16 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("disk-mode {other}: use on or off")),
         }),
         ("extensions", []) => Action::Extensions,
+        ("put" | "install", [local, remote]) => Action::Put {
+            local: (*local).to_string(),
+            remote: (*remote).to_string(),
+            install: command == "install",
+            reset,
+        },
+        ("get", [remote, local]) => Action::Get {
+            remote: (*remote).to_string(),
+            local: (*local).to_string(),
+        },
         ("clock", []) => Action::Clock,
         ("boot", []) => Action::Boot,
         ("heap-watch", []) => Action::HeapWatch {
@@ -505,6 +535,7 @@ fn print_screen(screen: &Screen, json: bool) -> CliResult<()> {
 pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
     let symbols = load_symbols(&args.symbols)?;
     if let Action::Screenshot { output }
+    | Action::Get { local: output, .. }
     | Action::Peek {
         out: Some(output), ..
     } = &args.action
@@ -524,7 +555,7 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
             } else {
                 writeln!(
                     out,
-                    "Protocol: {}\nFirmware ID: {:#010x}\nCore build: {:#010x}\nMax transfer: {} bytes\nDisplay pipe: {:#010x}\nApple heap: {} of {} bytes free\nDisk Mode: {}",
+                    "Protocol: {}\nFirmware ID: {:#010x}\nCore build: {:#010x}\nMax transfer: {} bytes\nDisplay pipe: {:#010x}\nApple heap: {} of {} bytes free\nDisk Mode: {}\nFile readback: {}",
                     info.version,
                     info.firmware_id,
                     info.core_build,
@@ -532,7 +563,8 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                     info.display_base,
                     info.heap_free,
                     info.heap_total,
-                    if info.disk_mode { "on" } else { "off" }
+                    if info.disk_mode { "on" } else { "off" },
+                    if info.file_readback { "supported" } else { "unavailable" }
                 )?;
             }
         }
@@ -597,8 +629,12 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                 )?;
             }
         }
-        Action::Press(button) => {
-            debugger.press(button)?;
+        Action::Press(button) | Action::LongPress(button) => {
+            if matches!(args.action, Action::LongPress(_)) {
+                debugger.long_press(button)?;
+            } else {
+                debugger.press(button)?;
+            }
             let name = format!("{button:?}").to_lowercase();
             if json {
                 print_json(&serde_json::json!({"button": name}))?;
@@ -774,8 +810,7 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
         }
         Action::Reset => {
             debugger.reset()?;
-            drop(debugger);
-            let mut debugger = Debugger::reconnect(None, RECONNECT_TIMEOUT)?;
+            let mut debugger = debugger.reconnect(RECONNECT_TIMEOUT)?;
             let boot = debugger.boot_times()?;
             let hz = debugger.info().clock_hz;
             print_boot(&boot, hz, json, &mut out)?;
@@ -796,8 +831,7 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
         } => {
             let before = debugger.boot_times()?.flush_written;
             debugger.flush(Some(delay))?;
-            drop(debugger);
-            let mut debugger = Debugger::reconnect(None, RECONNECT_TIMEOUT)?;
+            let mut debugger = debugger.reconnect(RECONNECT_TIMEOUT)?;
             let found = debugger.boot_times()?.flush_at_boot;
             let survived = if found == before + 1 {
                 "newest"
@@ -938,6 +972,52 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                 }
             }
         }
+        Action::Get { remote, local } => {
+            let bytes = debugger.get_file(&remote)?;
+            write_new_output(&local, &bytes)?;
+            let sha256 = reprise_bundle::sha256(&bytes);
+            if json {
+                print_json(&serde_json::json!({
+                    "remote": remote, "local": local, "bytes": bytes.len(), "sha256": sha256,
+                }))?;
+            } else {
+                writeln!(out, "Read {} bytes from {remote} to {local}\nSHA-256: {sha256}", bytes.len())?;
+            }
+        }
+        Action::Put { local, remote, install, reset } => {
+            let data = read_bounded(&local, Debugger::MAX_FILE_BYTES)?;
+            let verified = debugger.info().file_readback;
+            let wrote = if install {
+                debugger.install_file(&remote, &data)?
+            } else {
+                debugger.put_file(&remote, &data)?
+            };
+            let sha256 = reprise_bundle::sha256(&data);
+            if !json {
+                if verified {
+                    writeln!(out, "Verified {wrote} bytes at {remote}\nSHA-256: {sha256}")?;
+                } else {
+                    writeln!(out, "Sent {wrote} bytes to {remote}; legacy device, no readback\nLocal SHA-256: {sha256}")?;
+                }
+            }
+            let boot = if reset {
+                debugger.reset()?;
+                let mut rebooted = debugger.reconnect(RECONNECT_TIMEOUT)?;
+                let boot = rebooted.boot_times()?;
+                if !json {
+                    print_boot(&boot, rebooted.info().clock_hz, false, &mut out)?;
+                }
+                Some(boot)
+            } else {
+                None
+            };
+            if json {
+                print_json(&serde_json::json!({
+                    "local": local, "remote": remote, "bytes": wrote, "verified": verified,
+                    "sha256": sha256, "reset": reset, "boot": boot,
+                }))?;
+            }
+        }
         Action::Goto(path) => {
             let (steps, screen) = debugger.goto(&path)?;
             if json {
@@ -962,6 +1042,23 @@ mod tests {
     }
 
     #[test]
+    fn reset_requires_explicit_install_and_is_not_a_path() {
+        for cmd in ["put a b --reset", "get a b --reset", "install a b --reset --reset",
+                    "install a --reset", "get a", "put a b --reset yes"] {
+            assert!(parse_line(cmd).is_err(), "{cmd}");
+        }
+        assert_eq!(
+            parse_line("install a /Reprise/Data/x --reset --device 1:2").unwrap().action,
+            Action::Put {
+                local: "a".into(),
+                remote: "/Reprise/Data/x".into(),
+                install: true,
+                reset: true,
+            }
+        );
+    }
+
+    #[test]
     fn commands_parse_positionals_and_their_own_options() {
         let peek = parse_line("peek 0x08001000 64 --out dump.bin --device 1:2").unwrap();
         assert_eq!(
@@ -983,6 +1080,10 @@ mod tests {
         assert_eq!(
             parse_line("press select").unwrap().action,
             Action::Press(Button::Center)
+        );
+        assert_eq!(
+            parse_line("long-press select").unwrap().action,
+            Action::LongPress(Button::Center)
         );
         assert_eq!(
             parse_line("perf --rate 250").unwrap().action,

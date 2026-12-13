@@ -63,6 +63,7 @@ Usage:
     poke ADDRESS|SYMBOL VALUE [--symbols LD_FILE]
     screenshot NEW_PNG
     press menu|select|play|previous|next
+    long-press menu|select|play|previous|next
     scroll STEPS
     heap [--watch SECONDS]
     perf [--seconds N] [--rate HZ] [--symbols LD_FILE]
@@ -81,6 +82,10 @@ Usage:
     hold on|off|release
     disk-mode on|off
     extensions
+    get /Reprise/PATH NEW_FILE
+    get /.scrobbler.log NEW_FILE
+    put LOCAL_FILE /Reprise/PATH
+    install LOCAL_FILE /Reprise/PATH [--reset]
 
 upload sends every --input FILE --destination /PATH pair through one helper session, in order,
 streaming each through a 64 KiB buffer and verifying its disk readback, then returns to DFU.
@@ -128,7 +133,8 @@ heap-watch samples Apple's free heap every --period (default 50 ms) for --second
 (default 10) and prints the lowest, highest and latest figures.
 stack prints how deep the UI stack went; refill restarts the mark afterwards.
 fault raises a fault on the UI task to test the panic screen and crash recovery.
-reset warm-resets the iPod, waits for it to answer again and prints boot.
+reset warm-resets the iPod, waits up to 300 s for USB Debug and prints boot.
+Unlock physical Hold and release all buttons first; Hold boots Apple OS.
 flush stores a new sequence number and flushes the settings. --reset-after resets
 that long after the flush began (0: when it returns), waits for the iPod, and
 reports which value survived, the new or the previous one; it exits 2 when neither did.
@@ -140,6 +146,21 @@ hold forces the hold switch on or off for buttons and the lock icon; release ret
 disk-mode sets Disk Mode in Settings > USB Debug. While it is on, a connected computer
 mounts the iPod. The iPod answers only while Debugging is on in the same menu.
 extensions lists the running extensions with their heap.
+File transfers require Disk Mode off. Use existing directories, up to 32 MiB per file.
+get reads back to a new local file. put stages the upload, keeps the previous file
+as PATH.rvbak, then verifies every destination byte. Keep power connected:
+replacement is not power-loss atomic. install requires readback, and --reset waits
+for a reboot only after verification. Examples:
+  reprise debug install renewos-v2.rvx /Reprise/Extensions/renewos-v2.rvx
+  reprise debug install library.db /Reprise/Data/Extensions/renewos-v2/library.db
+  reprise debug install reprise.bin /Reprise/Firmware/reprise.bin --reset
+Legacy write-only devices allow unverified put to /Reprise/NAME or the USB Debug
+bootstrap only. Leave the original extension in place, run these in order:
+  reprise debug put usb-debug.rvx /Reprise/Extensions/000-usb-debug.rvx
+  reprise debug reset
+  reprise debug get /Reprise/Extensions/000-usb-debug.rvx readback.rvx
+Compare readback with the original build, then install that same file to retire the bootstrap:
+  reprise debug install usb-debug.rvx /Reprise/Extensions/usb-debug.rvx --reset
 
 --device uses decimal BUS:ADDRESS from `reprise devices`, not USB VID:PID.
 Omit it when only one DFU device is connected.

@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include "store.h"
+#include "usb_mode.h"
 
 /* Keep the plug-in gesture even when VBUS arrives before Preferences_LoadFile. */
 enum usb_session {
@@ -50,4 +51,17 @@ static inline bool usb_mode_allow(enum usb_session session, bool debug_override)
 {
     return session == USB_SESSION_STORAGE ||
            (session == USB_SESSION_CHARGE && debug_override);
+}
+
+/* Descriptors latch at enumeration. An early boot with VBUS already high
+ * may precede settings: advertise the normal disk interface but keep the
+ * native yield gate closed until the real choice is known. */
+static inline bool usb_mode_msc(enum usb_session session, enum usb_debug_mode debug)
+{
+    /* EP0 remains available on the disk profile. Debugging can grant
+     * storage later on this cable; its yield hook keeps media offline
+     * until then. Never expose the composite profile to desktop debug. */
+    if (debug != USB_DEBUG_OFF)
+        return true;
+    return session == USB_SESSION_STORAGE || session == USB_SESSION_BUTTON_UP;
 }
