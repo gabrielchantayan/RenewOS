@@ -97,7 +97,7 @@ def build(prefix, private, *, tag=None, evidence=None):
         check=True,
     )
     source = stage("installer", ROOT / ".build" / name)
-    env, flags = stage_resources(source, RELEASE / "classic/repriseos.zip", private)
+    env, flags = stage_resources(source, RELEASE / "classic/renewos.zip", private)
     target = source / "target"
     env["CARGO_TARGET_DIR"] = str(target)
     env.pop("CARGO_BUILD_TARGET", None)

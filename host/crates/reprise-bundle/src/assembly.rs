@@ -107,6 +107,9 @@ fn assemble_component(
     recipe.apply(&inputs.0, bundle.file(name, "data")?)
 }
 
+/// Wire format checked byte-for-byte by the USB helper (RECEIPT_DATA).
+pub const MIGRATION_RECEIPT: &[u8] = b"RepriseOS core extensions v1\n";
+
 pub fn disk_bytes(bundle: &VerifiedBundle) -> Result<u32> {
     let osos = Recipe::parse(bundle.file("osos", "recipe")?)?;
     let companion = Recipe::parse(bundle.file("companion", "recipe")?)?;
@@ -115,7 +118,7 @@ pub fn disk_bytes(bundle: &VerifiedBundle) -> Result<u32> {
         for key in component.files.keys() {
             required += bundle.file("extensions", key)?.len();
         }
-        required += b"RepriseOS core extensions v1\n".len();
+        required += MIGRATION_RECEIPT.len();
     }
     if let Some(component) = bundle.manifest().components.get("renewos_assets") {
         for key in component.files.keys() {

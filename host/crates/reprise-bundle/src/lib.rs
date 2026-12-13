@@ -89,18 +89,13 @@ impl Manifest {
         let installer =
             Version::parse(installer_version).map_err(|_| invalid("Invalid installer version"))?;
         if installer < minimum {
-            let name = if self.components.contains_key("renewos_assets") {
-                "RenewOS Installer"
-            } else {
-                "RepriseOS Installer"
-            };
             return Err(invalid(format!(
-                "This firmware release requires installer {minimum} or newer. Update {name}, then try again."
+                "This firmware release requires installer {minimum} or newer. Update the installer, then try again."
             )));
         }
         if self.schema != 2 {
             return Err(invalid(
-                "This firmware package uses an unsupported format. Update RepriseOS Installer, then try again.",
+                "This firmware package uses an unsupported format. Update the installer, then try again.",
             ));
         }
         let c = &self.compatibility;

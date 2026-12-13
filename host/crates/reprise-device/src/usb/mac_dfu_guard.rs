@@ -129,7 +129,8 @@ mod imp {
         "com.apple.AMPDevicesAgent",
         "com.apple.AMPDeviceDiscoveryAgent",
     ];
-    /// The desktop app's Tauri identifier, so the CLI and the app share files.
+    /// Keep this path shared with older installers and the CLI: all versions must
+    /// contend for the same lock and recover the same preferences after a crash.
     const DATA_DIRECTORY: &str =
         "Library/Application Support/com.lukasgreicius.repriseos.installer";
     /// Lock file contents while a standalone guard holds the lock.
@@ -409,7 +410,7 @@ mod imp {
         /// The tests share one domain in the user's preferences store; run
         /// them one at a time.
         static SERIAL: Mutex<()> = Mutex::new(());
-        const TEST_DOMAIN: &str = "com.lukasgreicius.repriseos.installer.test";
+        const TEST_DOMAIN: &str = "com.gabrielchantayan.renewos.installer.test";
 
         struct Scratch {
             store_directory: PathBuf,

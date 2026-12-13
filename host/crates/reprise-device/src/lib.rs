@@ -58,7 +58,7 @@ pub enum Error {
     /// that never enumerates or a DFU return that never comes.
     #[error("{0}")]
     TimedOut(String),
-    #[error("Another RepriseOS installer is working with an iPod; close it first")]
+    #[error("Another installer is working with an iPod; close it first")]
     OtherInstaller,
     #[error("{operation}: received {actual} bytes, expected {expected}")]
     ShortTransfer {

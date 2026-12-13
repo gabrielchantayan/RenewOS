@@ -738,7 +738,7 @@ impl Session {
         )
     }
 
-    /// Delete the RepriseOS files from the data volume, then recover the nonce-verified
+    /// Delete the custom firmware files from the data volume, then recover the nonce-verified
     /// DFU session. Files that are already missing are not an error.
     pub fn remove_files_with_log(
         self,

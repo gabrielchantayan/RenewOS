@@ -41,7 +41,8 @@ def collect(directory, output, reprise, seed, key, version, *, renew_device_evid
         package = staging / target
         shutil.copytree(directory / target / "package", package)
         manifest = json.loads(bundle.read(package / "manifest.json", 256 * 1024))
-        if "renewos_assets" in manifest["components"]:
+        renew = "renewos_assets" in manifest["components"]
+        if renew:
             if not renew_device_evidence:
                 raise ValueError("Signing RenewOS requires --renew-device-evidence")
             verify_device_evidence(
@@ -62,7 +63,7 @@ def collect(directory, output, reprise, seed, key, version, *, renew_device_evid
             "--directory",
             package,
             "--out",
-            assets / f"repriseos-{target}.zip",
+            assets / f"{'renewos' if renew else 'repriseos'}-{target}.zip",
         )
         for name in ("manifest.json", "manifest.json.sig"):
             shutil.copyfile(package / name, assets / f"{target}-{name}")

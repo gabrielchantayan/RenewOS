@@ -96,7 +96,9 @@ def build_package(
         extension_dir=extension_dir,
         renew_ui_dir=renew_ui_dir,
     )
-    bundle.pack(output / "package", output / "repriseos.zip")
+    archive = output / ("renewos.zip" if renew_ui_dir else "repriseos.zip")
+    bundle.pack(output / "package", archive)
+    return archive.name
 
 
 def sdk_name():
@@ -191,7 +193,7 @@ def main():
         output = staging / "output"
         output.mkdir()
         config = build.BuildConfig(staging / "compile", prefix, args.jobs)
-        build_package(
+        archive_name = build_package(
             config,
             output / "classic",
             rockbox,
@@ -215,7 +217,7 @@ def main():
             archive_sources(output, args.tag, rockbox, dependencies)
         destination = args.out.absolute()
         publish(output, destination)
-    print(f"Built {info['version']}: {destination / 'classic' / 'repriseos.zip'}")
+    print(f"Built {info['version']}: {destination / 'classic' / archive_name}")
     if renew_ui_dir and not args.renew_device_evidence:
         print("RenewOS candidate only: on-device acceptance not verified.")
 

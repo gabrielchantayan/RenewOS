@@ -189,7 +189,7 @@ fn future_packages_explain_installer_requirements() {
     let f = Fixture::new();
     let mut manifest = f.load().unwrap().manifest().clone();
     manifest.minimum_installer_version = "0.3.0".into();
-    let expected = "This firmware release requires installer 0.3.0 or newer. Update RepriseOS Installer, then try again.";
+    let expected = "This firmware release requires installer 0.3.0 or newer. Update the installer, then try again.";
     assert_eq!(
         manifest.validate("0.2.0").unwrap_err().to_string(),
         expected
@@ -204,7 +204,7 @@ fn future_packages_explain_installer_requirements() {
     );
     assert_eq!(
         manifest.validate("0.3.0").unwrap_err().to_string(),
-        "This firmware package uses an unsupported format. Update RepriseOS Installer, then try again."
+        "This firmware package uses an unsupported format. Update the installer, then try again."
     );
 }
 

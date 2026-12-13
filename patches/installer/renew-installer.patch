@@ -1,32 +1,2299 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 14c208f..4e3787c 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -81,8 +81,8 @@ jobs:
+             fi
+           done
+           umask 077
+-          printf '%s' "$APPLE_API_KEY_P8_B64" | base64 --decode > "$RUNNER_TEMP/repriseos-notary-key.p8"
+-          printf 'APPLE_API_KEY_PATH=%s\n' "$RUNNER_TEMP/repriseos-notary-key.p8" >> "$GITHUB_ENV"
++          printf '%s' "$APPLE_API_KEY_P8_B64" | base64 --decode > "$RUNNER_TEMP/renewos-notary-key.p8"
++          printf 'APPLE_API_KEY_PATH=%s\n' "$RUNNER_TEMP/renewos-notary-key.p8" >> "$GITHUB_ENV"
+       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+         with:
+           node-version: '24'
+@@ -119,7 +119,7 @@ jobs:
+           tauriScript: pnpm tauri
+           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+           tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
+-          releaseName: RepriseOS Installer ${{ github.ref_name }}
++          releaseName: RenewOS Installer ${{ github.ref_name }}
+           releaseDraft: true
+           prerelease: ${{ contains(github.ref_name, '-') }}
+           generateReleaseNotes: true
+@@ -134,7 +134,7 @@ jobs:
+           python3 scripts/verify-linux-packages.py src-tauri/target/${{ matrix.target }}/release/bundle
+       - name: Remove notarization key
+         if: always() && runner.os == 'macOS'
+-        run: rm -f "$RUNNER_TEMP/repriseos-notary-key.p8"
++        run: rm -f "$RUNNER_TEMP/renewos-notary-key.p8"
+ 
+   verify-updater:
+     needs: build
+@@ -157,16 +157,16 @@ jobs:
+           assets = {asset["name"] for asset in release_assets}
+           api_assets = {asset["apiUrl"]: asset["name"] for asset in release_assets}
+           required = {
+-              "repriseos-installer_darwin_universal.dmg",
+-              "repriseos-installer_darwin_universal.app.tar.gz",
+-              "repriseos-installer_darwin_universal.app.tar.gz.sig",
+-              "repriseos-installer_windows_x64-setup.exe",
+-              "repriseos-installer_windows_x64-setup.exe.sig",
+-              "repriseos-installer_windows_x64.exe",
+-              "repriseos-installer_linux_amd64.deb",
+-              "repriseos-installer_linux_x86_64.rpm",
+-              "repriseos-installer_linux_amd64.AppImage",
+-              "repriseos-installer_linux_amd64.AppImage.sig",
++              "renewos-installer_darwin_universal.dmg",
++              "renewos-installer_darwin_universal.app.tar.gz",
++              "renewos-installer_darwin_universal.app.tar.gz.sig",
++              "renewos-installer_windows_x64-setup.exe",
++              "renewos-installer_windows_x64-setup.exe.sig",
++              "renewos-installer_windows_x64.exe",
++              "renewos-installer_linux_amd64.deb",
++              "renewos-installer_linux_x86_64.rpm",
++              "renewos-installer_linux_amd64.AppImage",
++              "renewos-installer_linux_amd64.AppImage.sig",
+           }
+           assert required <= assets, f"Missing release assets: {required - assets}"
+           feed = json.load(open("latest.json"))
+diff --git a/README.md b/README.md
+index 705c4e6..16528fd 100644
+--- a/README.md
++++ b/README.md
+@@ -1,7 +1,7 @@
+-# RepriseOS Installer
++# RenewOS Installer
+ 
+-Desktop app for installing RepriseOS and managing extensions on an iPod classic.
+-It verifies the firmware, backs up NOR/SysCfg and installs RepriseOS and its bootloader.
++Desktop app for installing RenewOS and managing extensions on an iPod Classic.
++It verifies the firmware, backs up NOR/SysCfg and installs RenewOS and its bootloader.
+ All supported models use Apple firmware **2.0.5** as the base.
+ 
+ ## Compatibility
+@@ -11,12 +11,17 @@ All supported models use Apple firmware **2.0.5** as the base.
+ 
+ ## Install
+ 
+-Download RepriseOS Installer from [the website](https://repriseos.com/download/)
+-or [GitHub releases](https://github.com/RepriseOS/installer/releases).
+-Choose **Install/Update RepriseOS** and select **`iPod_38.2.0.5.ipsw`** for any
+-supported model, even if the iPod runs older Apple firmware.
+-Follow the DFU instructions in the app. The installer downloads and verifies the
+-latest RepriseOS package.
++Check [GitHub releases](https://github.com/gabrielchantayan/RenewOS/releases)
++for RenewOS Installer. Choose the install or update option and select
++**`iPod_38.2.0.5.ipsw`** for any supported model, even if the iPod runs older
++Apple firmware. Follow the DFU instructions in the app. The installer verifies
++the included RenewOS package without downloading firmware or checking for updates.
++
++On Linux, the Debian and RPM packages include `70-renewos.rules`. If the app
++asks to enable USB access, authorize the request with your desktop's polkit
++agent. If necessary, install `src-tauri/linux/70-renewos.rules` in
++`/etc/udev/rules.d/` as root, run `udevadm control --reload-rules` and reconnect
++the iPod.
+ 
+ On macOS, the installer keeps the system from moving the iPod out of DFU mode
+ while the DFU, checks and installation screens are shown: it sets the
+@@ -27,25 +32,25 @@ When the keys cannot be set, the session log says so and the install goes on.
+ 
+ ## Uninstall
+ 
+-Choose **Uninstall RepriseOS** and follow the DFU instructions. The installer
+-restores Apple's bootloader and deletes RepriseOS, its extensions and their
+-settings; your music stays. Tick **Keep the RepriseOS files** to restore only the
+-bootloader and keep the Reprise folder for a later install. Cancelling is possible
+-until the file removal or the bootloader handoff starts; from there the run
+-completes, so the iPod never keeps the RepriseOS bootloader without its firmware
+-file.
++Choose **Uninstall RenewOS** and follow the DFU instructions. The installer
++restores Apple's bootloader and deletes RenewOS, its extensions and their
++settings; your music stays. Choose to keep the files to restore only the
++bootloader and preserve your settings for a later install. You can cancel
++until file removal or the bootloader handoff starts.
+ 
+ ## Manage extensions
+ 
+-Connect your iPod running RepriseOS 0.4.0 and let the volume mount.
+-In Installer 0.3.0, choose **Manage extensions** to browse the [catalog](https://repriseos.com/extensions/),
+-install a local `.rvx`, update or remove an extension. Choose **Restart iPod** to load your changes.
++Connect your iPod running RenewOS and let the volume mount. Choose **Manage
++extensions** to install a local `.rvx`, update or remove an extension. Choose
++**Restart iPod** to load your changes.
+ 
+ ## Development
+ 
+ Built with Tauri and React. Requires Node.js, pnpm, Rust, the Tauri platform
+-prerequisites, libusb, and pkg-config. Cargo fetches the shared Rust crates from
+-[RepriseOS](https://github.com/RepriseOS/repriseos), pinned in `Cargo.toml` and `Cargo.lock`.
++prerequisites, libusb, and pkg-config. Cargo uses the local Rust crates in
++`host/crates`. Build the installer from the RenewOS checkout with
++`tools/build_renew_installer.py` to include the firmware package and its checksum.
++To work on the staged app:
+ 
+ ```sh
+ pnpm install
+@@ -55,9 +60,8 @@ pnpm tauri dev
+ ## Build and check
+ 
+ ```sh
+-pnpm tauri build
+ pnpm check
+-cargo test --manifest-path src-tauri/Cargo.toml -j 8
++cargo test --manifest-path src-tauri/Cargo.toml --locked -j 8
+ ```
+ 
+ The About screen shows `COPYING` and `src-tauri/THIRD-PARTY-LICENSES`, which lists the licence of every third-party Rust crate and npm package the app ships, plus libusb and the Windows WebView2 loader. Regenerate it after changing dependencies. CI fails when it is stale or when `src-tauri/deny.toml` rejects a licence:
+@@ -69,4 +73,4 @@ cargo deny --manifest-path src-tauri/Cargo.toml --locked check licenses
+ 
+ ## Support
+ 
+-♥ [Support on Ko-fi](https://ko-fi.com/lgreitis). Help fund my questionable iPod purchases.
++[Support the original installer author on Ko-fi](https://ko-fi.com/lgreitis).
 diff --git a/index.html b/index.html
-index 1c7b0b5..e6659cc 100644
+index 1c7b0b5..35b6b2c 100644
 --- a/index.html
 +++ b/index.html
-@@ -4,7 +4,7 @@
+@@ -3,8 +3,9 @@
+   <head>
      <meta charset="UTF-8" />
      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-     <meta name="theme-color" content="#eeedea" />
+-    <meta name="theme-color" content="#eeedea" />
 -    <title>RepriseOS Installer</title>
++    <meta name="color-scheme" content="only light" />
++    <meta name="theme-color" content="#ffffff" />
 +    <title>RenewOS Installer</title>
    </head>
  
    <body>
 diff --git a/package.json b/package.json
-index ac5d782..82d6496 100644
+index ac5d782..d098d18 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,5 +1,6 @@
  {
-   "name": "repriseos-installer",
+-  "name": "repriseos-installer",
++  "name": "renewos-installer",
 +  "version": "0.3.6",
    "private": true,
    "license": "GPL-3.0-only",
    "type": "module",
+diff --git a/renewos.svg b/renewos.svg
+new file mode 100644
+index 0000000..0b1efeb
+--- /dev/null
++++ b/renewos.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
++  <rect x="44" y="44" width="936" height="936" rx="210" fill="#041422"/>
++  <rect x="267" y="145" width="490" height="734" rx="74" fill="#fff"/>
++  <rect x="308" y="186" width="408" height="306" rx="34" fill="#041422"/>
++  <path d="M512 244v188m-86-86 86 86 86-86" fill="none" stroke="#58e8d0" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
++  <circle cx="512" cy="682" r="146" fill="#041422"/>
++  <circle cx="512" cy="682" r="56" fill="#fff"/>
++</svg>
+diff --git a/scripts/third_party.py b/scripts/third_party.py
+index 3c8d103..e98fa1d 100644
+--- a/scripts/third_party.py
++++ b/scripts/third_party.py
+@@ -5,7 +5,7 @@ tree, libusb from the copy rusb compiles in, and the WebView2 loader licence,
+ which Windows builds need, from scripts/third-party/webview2-sdk.txt. npm
+ licences must be on the allow list in src-tauri/deny.toml, which cargo-deny
+ applies to the crates; cargo-about's list in scripts/third-party/about.toml must
+-match it. The RepriseOS crates are part of this project and are left out. The
++match it. The local host crates are part of this project and are left out. The
+ About screen shows the file.
+ """
+ 
+@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
+ MANIFEST = ROOT / "src-tauri/Cargo.toml"
+ CONFIG = ROOT / "scripts/third-party"
+ OUTPUT = ROOT / "src-tauri/THIRD-PARTY-LICENSES"
+-OWN_SOURCE = "git+https://github.com/RepriseOS/repriseos.git"
+ RULE = "=" * 80
+ LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "UNLICENSE")
+ 
+@@ -165,12 +164,7 @@ def npm_sections():
+ 
+ def render():
+     metadata = cargo_metadata()
+-    members = set(metadata["workspace_members"])
+-    own = {
+-        p["name"]
+-        for p in metadata["packages"]
+-        if p["id"] in members or (p["source"] or "").startswith(OWN_SOURCE)
+-    }
++    own = {p["name"] for p in metadata["packages"] if p["source"] is None}
+     sections = [
+         libusb_section(package(metadata, "libusb1-sys")),
+         webview2_section(package(metadata, "webview2-com-sys")),
+@@ -179,7 +173,7 @@ def render():
+     ]
+     parts = [
+         (
+-            "Third-party software in the RepriseOS Installer desktop app.\n"
++            "Third-party software in the RenewOS Installer desktop app.\n"
+             "Generated by scripts/third_party.py; do not edit by hand.\n"
+         )
+     ]
+diff --git a/scripts/verify-linux-packages.py b/scripts/verify-linux-packages.py
+index 64d193e..592ab6a 100644
+--- a/scripts/verify-linux-packages.py
++++ b/scripts/verify-linux-packages.py
+@@ -11,17 +11,17 @@ for kind, suffix in [("deb", ".deb"), ("rpm", ".rpm"), ("appimage", ".AppImage")
+     assert len(matches) == 1, f"Expected one {kind} artifact, found {matches}"
+     artifacts[kind] = matches[0]
+ 
+-expected = pathlib.Path("src-tauri/linux/70-repriseos.rules").read_bytes()
++expected = pathlib.Path("src-tauri/linux/70-renewos.rules").read_bytes()
+ with tempfile.TemporaryDirectory() as directory:
+     subprocess.run(["dpkg-deb", "--extract", str(artifacts["deb"]), directory], check=True)
+-    rule = pathlib.Path(directory) / "usr/lib/udev/rules.d/70-repriseos.rules"
++    rule = pathlib.Path(directory) / "usr/lib/udev/rules.d/70-renewos.rules"
+     assert rule.read_bytes() == expected, "Debian helper rule differs"
+     subprocess.run(["dpkg-deb", "--control", str(artifacts["deb"]), directory + "/control"], check=True)
+     for hook in ["postinst", "postrm"]:
+         assert "udevadm control --reload-rules" in (pathlib.Path(directory) / "control" / hook).read_text()
+ 
+ rpm_files = subprocess.check_output(["rpm", "-qpl", str(artifacts["rpm"])], text=True)
+-assert "/usr/lib/udev/rules.d/70-repriseos.rules" in rpm_files.splitlines()
++assert "/usr/lib/udev/rules.d/70-renewos.rules" in rpm_files.splitlines()
+ rpm_scripts = subprocess.check_output(["rpm", "-qp", "--scripts", str(artifacts["rpm"])], text=True)
+ assert rpm_scripts.count("udevadm control --reload-rules") == 2, "Missing RPM lifecycle hooks"
+ rpm_requires = subprocess.check_output(["rpm", "-qp", "--requires", str(artifacts["rpm"])], text=True)
+diff --git a/src/App.css b/src/App.css
+index 9f73b95..0493725 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -1,13 +1,18 @@
+ @import "tailwindcss";
+ 
+ @theme {
+-  --font-sans: "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", Geneva, Verdana, sans-serif;
+-  --color-surface: #eeedea;
+-  --color-ink: #302f2d;
+-  --color-body: #5b5955;
+-  --color-muted: #77736d;
+-  --color-error: #aa3e36;
+-  --color-focus: #aa7435;
++  --font-sans: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
++  --color-surface: #fff;
++  --color-ink: #111;
++  --color-focus: #171717;
++  --color-body: #404448;
++  --color-muted: #5c6064;
++  --color-line: #dce0e4;
++  --color-panel: #f6f7f8;
++  --color-selection: #e8ebee;
++  --color-error: #a4201b;
++  --color-warning: #965400;
++  --color-success: #126130;
+ }
+ 
+ @layer base {
+@@ -15,11 +20,10 @@
+     font-family: var(--font-sans);
+     color: var(--color-ink);
+     background: var(--color-surface);
+-    font-synthesis: none;
+-    text-rendering: optimizeLegibility;
++    accent-color: var(--color-focus);
+     -webkit-font-smoothing: antialiased;
+     -moz-osx-font-smoothing: grayscale;
+-    color-scheme: light;
++    color-scheme: only light;
+   }
+ 
+   html,
+@@ -34,47 +38,72 @@
+     min-width: 320px;
+   }
+ 
+-  button {
++  button,
++  select {
+     -webkit-tap-highlight-color: transparent;
+   }
+ 
++  option {
++    background: var(--color-surface);
++    color: var(--color-ink);
++  }
++
+   ::selection {
+-    background: #e8cfa8;
+-    color: #302f2d;
++    background: var(--color-focus);
++    color: var(--color-surface);
+   }
+ }
+ 
+ @layer components {
+-  .installer-panel {
+-    @apply rounded-2xl border border-[#d4d1cb] bg-[#f8f7f4]/90 shadow-[inset_0_1px_0_#ffffff,0_2px_8px_#3a332b08];
++  .renew-menu {
++    display: grid;
++    gap: 4px;
++    margin-top: 2rem;
++    font-size: 1.125rem;
++    font-weight: 550;
++    text-align: left;
++  }
++
++  .renew-menu > button {
++    display: flex;
++    align-items: center;
++    gap: 1rem;
++    min-height: 3.5rem;
++    padding: 0.625rem 1.25rem;
++    border-radius: 1.125rem;
++    text-align: left;
++    cursor: pointer;
+   }
+ 
+-  .extension-chip {
+-    @apply rounded-full border border-[#d7c39c] bg-[#f8efdf] px-2 text-[10.5px] text-[#7a5a24];
++  .renew-menu button:disabled {
++    opacity: 0.5;
++    cursor: default;
+   }
+ 
+-  .app-surface {
+-    background:
+-      radial-gradient(ellipse at 50% 38%, #ffffffb3 0%, #ffffff00 65%),
+-      linear-gradient(180deg, #f4f3f0 0%, #eeedea 58%, #e5e3df 100%);
+-    box-shadow: inset 0 1px 0 #fff;
++  .renew-menu > button:enabled:hover,
++  .renew-menu > button:focus-visible {
++    background: var(--color-selection);
+   }
+ 
+-  .warning-symbol {
+-    position: relative;
+-    filter: drop-shadow(0 2px 1px #70491525) drop-shadow(0 12px 12px #805b2720);
++  .renew-menu > button:focus-visible {
++    outline: 2px solid var(--color-focus);
++    outline-offset: 1px;
+   }
+ 
+-  .warning-pulse {
+-    background: #bd8b3d;
++  .installer-panel,
++  .installer-well,
++  .installation-log {
++    border: 1px solid var(--color-line);
++    background: var(--color-panel);
++    border-radius: 1rem;
++  }
++
++  .extension-chip {
++    @apply rounded-full bg-selection px-2 text-[11px] text-focus;
+   }
+ 
+-  .installer-well {
+-    border: 1px solid #cbc8c2;
+-    background: linear-gradient(180deg, #e9e7e2 0%, #f6f5f2 100%);
+-    box-shadow:
+-      inset 0 1px 3px #3028200d,
+-      0 1px 0 #ffffff;
++  .warning-pulse {
++    background: var(--color-warning);
+   }
+ 
+   .glass-button {
+@@ -82,51 +111,29 @@
+   }
+ 
+   .glass-button-neutral {
+-    background: linear-gradient(180deg, #fdfcfb 0%, #eae8e5 100%);
+-    box-shadow:
+-      inset 0 1px 0 #ffffffb3,
+-      0 2px 3px #29241c0d;
++    background: var(--color-selection);
+   }
+ 
+-  .glass-button-danger {
+-    background: linear-gradient(180deg, #cb5b50 0%, #b94137 100%);
+-    box-shadow:
+-      inset 0 1px 0 #ffffff33,
+-      0 2px 4px #68231e1a;
++  .glass-button-neutral:is(:hover, :active, :focus-visible) {
++    border-color: var(--color-focus);
+   }
+ 
+-  .glass-button:hover {
+-    filter: brightness(1.035);
+-  }
+-
+-  .glass-button:active,
+-  .glass-button[data-holding] {
+-    filter: brightness(0.97);
+-    box-shadow:
+-      inset 0 1px 3px #36171426,
+-      0 1px 1px #29241c0a;
++  .glass-button-danger {
++    background: #ac2923;
+   }
+ 
+-  .installation-log {
+-    border: 1px solid #bcbab5;
+-    background: #fafaf8;
+-    box-shadow:
+-      0 1px 0 #fff,
+-      0 4px 12px #3028200a;
++  .glass-button-danger:hover {
++    background: #c23028;
+   }
+ 
+   .installation-log-toolbar {
+-    border-bottom: 1px solid #bcbab5;
+-    background: linear-gradient(180deg, #faf9f7 0%, #e5e3df 100%);
+-    box-shadow: inset 0 1px 0 #fff;
+-    text-shadow: 0 1px 0 #ffffffb3;
++    border-bottom: 1px solid var(--color-line);
+   }
+ 
+   .installation-log-content {
+-    background: #fcfcfa;
+-    box-shadow: inset 0 1px 3px #3028200a;
++    background: var(--color-surface);
+     scrollbar-width: thin;
+-    scrollbar-color: #c1beb7 #f3f2ee;
++    scrollbar-color: var(--color-muted) var(--color-panel);
+     font-family: Menlo, Monaco, Consolas, monospace;
+   }
+ }
+diff --git a/src/App.tsx b/src/App.tsx
+index f1bf764..9a4557f 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -13,7 +13,6 @@ import { SuccessScreen } from "./components/SuccessScreen";
+ import { UninstallScreen } from "./components/UninstallScreen";
+ import { UsbPermissionsScreen } from "./components/UsbPermissionsScreen";
+ import { DebugLog } from "./components/ui/DebugLog";
+-import { ExternalLink } from "./components/ui/ExternalLink";
+ import { setMacDfuGuardWanted, startDeviceChecks } from "./lib/deviceChecks";
+ import { errorDetail } from "./lib/errors";
+ import type { FirmwareInfo } from "./lib/firmware";
+@@ -92,10 +91,7 @@ const App: React.FC<AppProps> = ({ initial }) => {
+   }, [usesDfu]);
+ 
+   return (
+-    <main
+-      ref={scrollRef}
+-      className="app-surface h-full overflow-x-hidden overflow-y-auto overscroll-none"
+-    >
++    <main ref={scrollRef} className="h-full overflow-x-hidden overflow-y-auto overscroll-none">
+       <div
+         className={`flex min-h-full flex-col items-center px-6 sm:px-12 ${screen === "dfu" ? "py-8" : "py-14"}`}
+       >
+@@ -224,20 +220,11 @@ const App: React.FC<AppProps> = ({ initial }) => {
+           </motion.div>
+         </AnimatePresence>
+       </div>
+-      <ExternalLink
+-        href="https://ko-fi.com/lgreitis"
+-        className="absolute bottom-4 left-4 rounded text-xs text-muted no-underline hover:underline"
+-      >
+-        <span aria-hidden="true" className="text-red-500">
+-          ♥
+-        </span>{" "}
+-        Support on Ko-fi
+-      </ExternalLink>
+       {screen !== "extensions" && <DebugLog />}
+       {import.meta.env.DEV && !initial && screen === "main" && !updateIsBusy(updater.status) && (
+         <a
+           href="?dev-panel"
+-          className="fixed right-3 bottom-3 rounded border border-black/20 bg-white px-3 py-2 text-xs text-black"
++          className="fixed right-3 bottom-3 rounded border border-line bg-panel px-3 py-2 text-xs text-ink"
+         >
+           Dev panel
+         </a>
+diff --git a/src/components/AboutScreen.tsx b/src/components/AboutScreen.tsx
+index d0223a5..2d320b2 100644
+--- a/src/components/AboutScreen.tsx
++++ b/src/components/AboutScreen.tsx
+@@ -48,7 +48,7 @@ const AboutScreen: React.FC<IAboutScreenProps> = ({ onBack }) => {
+   return (
+     <InstallerScreen.Root aria-labelledby="about-title">
+       <InstallerScreen.Title id="about-title" ref={headingRef} tabIndex={-1}>
+-        RepriseOS Installer
++        RenewOS Installer
+       </InstallerScreen.Title>
+       <InstallerScreen.Description>
+         {info ? `Version ${info.version}` : (error ?? "Loading…")}
+diff --git a/src/components/DisclaimerScreen.tsx b/src/components/DisclaimerScreen.tsx
+index 978b193..2305266 100644
+--- a/src/components/DisclaimerScreen.tsx
++++ b/src/components/DisclaimerScreen.tsx
+@@ -4,7 +4,7 @@ import { Button } from "./ui/Button";
+ import { HoldButton } from "./ui/HoldButton";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+ import { ReadyReveal } from "./ui/ScreenReveal";
+-import { WarningSymbol } from "./ui/WarningSymbol";
++import { StatusSymbol } from "./ui/StatusSymbol";
+ 
+ interface IDisclaimerScreenProps {
+   onContinue: () => void;
+@@ -77,7 +77,7 @@ const DisclaimerScreen: React.FC<IDisclaimerScreenProps> = ({ onContinue, onQuit
+               }}
+             />
+           ))}
+-        <WarningSymbol />
++        <StatusSymbol tone="warning" />
+       </motion.div>
+       <ReadyReveal ready={ready}>
+         <InstallerScreen.Title id="disclaimer-title">Before you install.</InstallerScreen.Title>
+@@ -86,10 +86,7 @@ const DisclaimerScreen: React.FC<IDisclaimerScreenProps> = ({ onContinue, onQuit
+           <strong className="font-bold text-ink">You are a beta tester.</strong>
+           <br className="hidden sm:block" /> Your iPod could lose data or stop working permanently.
+         </InstallerScreen.Description>
+-        <div
+-          className="mx-auto my-6 h-px w-14 bg-black/15 shadow-[0_1px_0_#ffffff]"
+-          aria-hidden="true"
+-        />
++        <div className="mx-auto my-6 h-px w-14 bg-line" aria-hidden="true" />
+         <p className="mx-auto max-w-124 text-[13px] leading-[1.85] text-body">
+           Proceed at your own risk. The developers accept no responsibility for damage, data loss,
+           or any other consequences of using this software.
+diff --git a/src/components/FirmwareScreen.tsx b/src/components/FirmwareScreen.tsx
+index c806ecd..a784adc 100644
+--- a/src/components/FirmwareScreen.tsx
++++ b/src/components/FirmwareScreen.tsx
+@@ -8,9 +8,9 @@ import { appendSessionLog } from "../lib/sessionLog";
+ import { LocalPackagePicker } from "./LocalPackagePicker";
+ import { Button } from "./ui/Button";
+ import { CheckStatusIndicator } from "./ui/CheckList";
+-import { InformationSymbol } from "./ui/InformationSymbol";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+ import { ScreenReveal } from "./ui/ScreenReveal";
++import { StatusSymbol } from "./ui/StatusSymbol";
+ 
+ interface IFirmwareScreenProps {
+   file: FirmwareInfo | null;
+@@ -110,7 +110,7 @@ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
+     <InstallerScreen.Root aria-labelledby="firmware-title">
+       <ScreenReveal>
+         <div className="mx-auto mb-8 size-20">
+-          <InformationSymbol />
++          <StatusSymbol tone="information" />
+         </div>
+         <InstallerScreen.Title id="firmware-title" ref={headingRef} tabIndex={-1}>
+           Choose your firmware file.
+@@ -205,10 +205,10 @@ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
+           disabled={!!loading || choosingFirmware}
+           packageError={packageError}
+           onChoose={choosePackage}
+-          onAutomatic={() => {
++          onIncluded={() => {
+             onSelectPackage(null);
+             setPackageError("");
+-            appendSessionLog("Automatic package download selected.");
++            appendSessionLog("Included RenewOS package selected.");
+           }}
+         />
+       </ScreenReveal>
+@@ -221,9 +221,7 @@ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
+             disabled={!file || !!error || !!loading || choosingFirmware}
+             onClick={continueSetup}
+           >
+-            <Button.Label>
+-              {loading === "prepare" ? (localPackage ? "Preparing…" : "Downloading…") : "Continue"}
+-            </Button.Label>
++            <Button.Label>{loading === "prepare" ? "Preparing…" : "Continue"}</Button.Label>
+           </Button.Root>
+         </InstallerScreen.Actions>
+       </ScreenReveal>
+diff --git a/src/components/InstallationScreen.tsx b/src/components/InstallationScreen.tsx
+index 0197c94..be272bc 100644
+--- a/src/components/InstallationScreen.tsx
++++ b/src/components/InstallationScreen.tsx
+@@ -83,10 +83,10 @@ const InstallationScreen: React.FC<IInstallationScreenProps> = ({
+             ? "Uninstall stopped."
+             : state.keepFiles
+               ? "Restoring Apple’s bootloader."
+-              : "Removing RepriseOS."
++              : "Removing RenewOS."
+           : state.failure
+             ? "Installation stopped."
+-            : "Installing RepriseOS."}
++            : "Installing RenewOS."}
+       </InstallerScreen.Title>
+       {!state.failure && (
+         <div className="mx-auto mt-6 max-w-112">
+diff --git a/src/components/LocalPackagePicker.tsx b/src/components/LocalPackagePicker.tsx
+index 21cb379..83532fa 100644
+--- a/src/components/LocalPackagePicker.tsx
++++ b/src/components/LocalPackagePicker.tsx
+@@ -9,7 +9,7 @@ interface LocalPackagePickerProps {
+   disabled: boolean;
+   packageError: string;
+   onChoose: () => void;
+-  onAutomatic: () => void;
++  onIncluded: () => void;
+ }
+ 
+ export function LocalPackagePicker({
+@@ -18,7 +18,7 @@ export function LocalPackagePicker({
+   disabled,
+   packageError,
+   onChoose,
+-  onAutomatic,
++  onIncluded,
+ }: LocalPackagePickerProps) {
+   return (
+     <>
+@@ -45,32 +45,28 @@ export function LocalPackagePicker({
+             type="button"
+             className="mt-2 cursor-pointer rounded-sm py-1 text-[12px] text-muted underline-offset-4 outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-focus/50 disabled:pointer-events-none disabled:opacity-50"
+             disabled={disabled}
+-            onClick={onAutomatic}
++            onClick={onIncluded}
+           >
+-            Use automatic download
++            Use included RenewOS package
+           </button>
+         </section>
+       ) : (
+-        <HelpDisclosure label="Use a local package">
+-          <p>
+-            A local package isn’t needed. The latest compatible RepriseOS package downloads
+-            automatically when you continue. This option is intended for development and testing.
+-          </p>
+-          <Button.Root className="mt-3" size="compact" disabled={disabled} onClick={onChoose}>
+-            <Button.Label>Choose package…</Button.Label>
+-          </Button.Root>
+-        </HelpDisclosure>
++        <>
++          <p className="mx-auto mt-5 max-w-125 text-[13px] text-ink">Included RenewOS package</p>
++          <HelpDisclosure label="Use a local package">
++            <p>The installer uses the included package unless you choose a local ZIP.</p>
++            <Button.Root className="mt-3" size="compact" disabled={disabled} onClick={onChoose}>
++              <Button.Label>Choose package…</Button.Label>
++            </Button.Root>
++          </HelpDisclosure>
++        </>
+       )}
+       <div className="mx-auto max-w-125 text-left">
+         <div role="status" aria-atomic="true">
+           {loading && (
+             <p className="mt-4 flex items-center gap-2 text-[13px] text-body">
+               <CheckStatusIndicator status="checking" />
+-              {loading === "choose"
+-                ? "Loading local package…"
+-                : localPackage
+-                  ? "Preparing package…"
+-                  : "Downloading and verifying RepriseOS…"}
++              {loading === "choose" ? "Loading local package…" : "Preparing…"}
+             </p>
+           )}
+         </div>
+diff --git a/src/components/MainScreen.tsx b/src/components/MainScreen.tsx
+index 47e3853..80e5e27 100644
+--- a/src/components/MainScreen.tsx
++++ b/src/components/MainScreen.tsx
+@@ -23,37 +23,25 @@ const MainScreen: React.FC<IMainScreenProps> = ({
+   const { headingRef } = useHeadingFocus();
+ 
+   return (
+-    <InstallerScreen.Root aria-labelledby="main-title">
++    <InstallerScreen.Root aria-labelledby="main-title" className="max-w-120">
+       <InstallerScreen.Title id="main-title" ref={headingRef} tabIndex={-1}>
+-        RepriseOS
++        RenewOS Installer
+       </InstallerScreen.Title>
+-      <InstallerScreen.Actions className="mx-auto mt-9 max-w-100 flex-col gap-3">
+-        <ChoiceButton
+-          title="Install/Update RepriseOS"
+-          description="Install or update RepriseOS on your iPod."
+-          onClick={onInstall}
+-          disabled={installDisabled}
+-        />
+-        <ChoiceButton
+-          title="Manage extensions"
+-          description="Add, update or remove extensions and games on a connected iPod."
+-          onClick={onManageExtensions}
+-          disabled={installDisabled}
+-        />
+-        <ChoiceButton
+-          title="Uninstall RepriseOS"
+-          description="Restore Apple’s bootloader and remove RepriseOS from your iPod."
+-          onClick={onUninstall}
+-          disabled={installDisabled}
+-        />
+-      </InstallerScreen.Actions>
+-      <button
+-        type="button"
+-        onClick={onAbout}
+-        className="mx-auto mt-3 block cursor-pointer rounded-sm text-[12px] text-muted underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+-      >
+-        About
+-      </button>
++      <p className="mt-2 text-body">iPod classic · 6G, 6.5G &amp; 7G</p>
++      <div className="renew-menu">
++        <ChoiceButton icon="install" onClick={onInstall} disabled={installDisabled}>
++          Install or update RenewOS
++        </ChoiceButton>
++        <ChoiceButton icon="extensions" onClick={onManageExtensions} disabled={installDisabled}>
++          Manage extensions
++        </ChoiceButton>
++        <ChoiceButton icon="uninstall" onClick={onUninstall} disabled={installDisabled}>
++          Uninstall RenewOS
++        </ChoiceButton>
++        <ChoiceButton icon="about" onClick={onAbout}>
++          About
++        </ChoiceButton>
++      </div>
+       {updates}
+     </InstallerScreen.Root>
+   );
+diff --git a/src/components/SuccessScreen.tsx b/src/components/SuccessScreen.tsx
+index 0676cd8..236facf 100644
+--- a/src/components/SuccessScreen.tsx
++++ b/src/components/SuccessScreen.tsx
+@@ -3,8 +3,7 @@ import { useHeadingFocus } from "../hooks/useHeadingFocus";
+ import { getInstallationState, subscribeToInstallation } from "../lib/installation";
+ import { Button } from "./ui/Button";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+-import { SuccessSymbol } from "./ui/SuccessSymbol";
+-import { WarningSymbol } from "./ui/WarningSymbol";
++import { StatusSymbol } from "./ui/StatusSymbol";
+ 
+ interface ISuccessScreenProps {
+   onDone: () => void;
+@@ -12,7 +11,7 @@ interface ISuccessScreenProps {
+ 
+ const bootOptions = [
+   { controls: "Hold MENU", system: "RetailOS (original Apple OS)" },
+-  { controls: "No buttons", system: "RepriseOS" },
++  { controls: "No buttons", system: "RenewOS" },
+   { controls: "Hold Play/Pause", system: "Rockbox (if installed separately)" },
+ ];
+ 
+@@ -27,7 +26,7 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+   return (
+     <InstallerScreen.Root aria-labelledby="success-title">
+       <div className="mx-auto mb-8 size-20">
+-        <SuccessSymbol />
++        <StatusSymbol tone="success" />
+       </div>
+       <InstallerScreen.Title id="success-title" ref={headingRef} tabIndex={-1}>
+         You’re all set.
+@@ -36,18 +35,18 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+         {outcome === "files_updated"
+           ? "Update complete. Your iPod will restart. Once it restarts, disconnect USB."
+           : outcome === "files_removed"
+-            ? `${leftovers.length ? "" : "RepriseOS is removed. "}Your iPod will restart into Apple’s software. Once it restarts, disconnect USB.`
++            ? `${leftovers.length ? "" : "RenewOS is removed. "}Your iPod will restart into Apple’s software. Once it restarts, disconnect USB.`
+             : outcome === "uninstaller_sent"
+-              ? `${keepFiles ? "The RepriseOS files stay on your iPod and the" : leftovers.length ? "The" : "The RepriseOS files are removed and the"} bootloader uninstaller was sent. Your iPod puts Apple’s bootloader back on its own and restarts into Apple’s software. Once it restarts, disconnect USB.`
++              ? `${keepFiles ? "The RenewOS files stay on your iPod and the" : leftovers.length ? "The" : "The RenewOS files are removed and the"} bootloader uninstaller was sent. Your iPod puts Apple’s bootloader back on its own and restarts into Apple’s software. Once it restarts, disconnect USB.`
+               : "Your iPod will restart. Once it restarts, disconnect USB."}
+       </InstallerScreen.Description>
+       {checkExtensions && (
+         <aside
+           aria-labelledby="extension-updates-title"
+-          className="mx-auto mt-5 flex max-w-125 items-start gap-3 rounded-xl border border-[#d8b568] bg-[#fff3ce] px-4 py-3 text-left"
++          className="mx-auto mt-5 flex max-w-125 items-start gap-3 rounded-xl border border-warning bg-panel px-4 py-3 text-left"
+         >
+           <div className="mt-0.5 size-7 shrink-0">
+-            <WarningSymbol />
++            <StatusSymbol tone="warning" />
+           </div>
+           <div>
+             <h2 id="extension-updates-title" className="text-[16px] font-bold text-ink">
+@@ -88,11 +87,11 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+       {!uninstalled && (
+         <div className="mx-auto mt-7 max-w-125">
+           <p className="text-[13px] leading-6 text-body">Choose a system as your iPod starts:</p>
+-          <dl className="mt-4 rounded-2xl border border-[#d4d1cb] bg-[#f8f7f4]/90 px-5 py-2 text-[13px] shadow-[inset_0_1px_0_#ffffff,0_2px_6px_#30282006]">
++          <dl className="mt-4 installer-panel px-5 py-2 text-[13px]">
+             {bootOptions.map(({ controls, system }) => (
+               <div
+                 key={system}
+-                className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-b border-[#e2dfd9] py-3 text-left last:border-0"
++                className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-b border-line py-3 text-left last:border-0"
+               >
+                 <dt className="text-body">{controls}</dt>
+                 <dd className="font-medium text-ink">{system}</dd>
+@@ -101,7 +100,7 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+           </dl>
+           <p className="mt-3 text-[12px] leading-5 text-muted">
+             To restart manually, hold Menu + Center until the screen goes black, then release both
+-            buttons to start RepriseOS.
++            buttons to start RenewOS.
+           </p>
+         </div>
+       )}
+diff --git a/src/components/UninstallScreen.tsx b/src/components/UninstallScreen.tsx
+index c0f9c5d..08be960 100644
+--- a/src/components/UninstallScreen.tsx
++++ b/src/components/UninstallScreen.tsx
+@@ -7,7 +7,7 @@ import { LocalPackagePicker } from "./LocalPackagePicker";
+ import { Button } from "./ui/Button";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+ import { ScreenReveal } from "./ui/ScreenReveal";
+-import { WarningSymbol } from "./ui/WarningSymbol";
++import { StatusSymbol } from "./ui/StatusSymbol";
+ 
+ interface IUninstallScreenProps {
+   localPackage: PackageInfo | null;
+@@ -62,31 +62,31 @@ const UninstallScreen: React.FC<IUninstallScreenProps> = ({
+     <InstallerScreen.Root aria-labelledby="uninstall-title">
+       <ScreenReveal>
+         <div className="mx-auto mb-8 h-28 w-30" aria-hidden="true">
+-          <WarningSymbol />
++          <StatusSymbol tone="warning" />
+         </div>
+         <InstallerScreen.Title id="uninstall-title" ref={headingRef} tabIndex={-1}>
+-          Remove RepriseOS.
++          Remove RenewOS.
+         </InstallerScreen.Title>
+       </ScreenReveal>
+       <ScreenReveal delay={0.08}>
+         <InstallerScreen.Description className="max-w-125">
+           {keepFiles
+-            ? "This restores Apple’s bootloader and leaves RepriseOS, its extensions and their settings on your iPod. Your music and Apple’s firmware stay too."
+-            : "This restores Apple’s bootloader and deletes RepriseOS, its extensions and their settings. Your music and Apple’s firmware stay on your iPod."}
++            ? "This restores Apple’s bootloader and leaves RenewOS, its extensions and their settings on your iPod. Your music and Apple’s firmware stay too."
++            : "This restores Apple’s bootloader and deletes RenewOS, its extensions and their settings. Your music and Apple’s firmware stay on your iPod."}
+         </InstallerScreen.Description>
+         <label className="installer-well mx-auto mt-7 flex max-w-125 cursor-pointer items-start gap-3 rounded-lg p-4 text-left">
+           <input
+             type="checkbox"
+-            className="mt-1 accent-[#3e89c5]"
++            className="mt-1 accent-focus"
+             checked={keepFiles}
+             disabled={!!loading}
+             onChange={(event) => onKeepFiles(event.target.checked)}
+           />
+           <span className="text-[13px] leading-5">
+-            <span className="block font-medium text-ink">Keep the RepriseOS files</span>
++            <span className="block font-medium text-ink">Keep the RenewOS files</span>
+             <span className="mt-1 block text-[12px] text-body">
+-              Only Apple’s bootloader is restored. Your extensions and their settings stay in the
+-              Reprise folder for a later install.
++              Only Apple’s bootloader is restored. Your extensions and their settings stay on your
++              iPod for a later install.
+             </span>
+           </span>
+         </label>
+@@ -96,10 +96,10 @@ const UninstallScreen: React.FC<IUninstallScreenProps> = ({
+           disabled={!!loading}
+           packageError={packageError}
+           onChoose={() => run("choose")}
+-          onAutomatic={() => {
++          onIncluded={() => {
+             onSelectPackage(null);
+             setPackageError("");
+-            appendSessionLog("Automatic package download selected.");
++            appendSessionLog("Included RenewOS package selected.");
+           }}
+         />
+       </ScreenReveal>
+@@ -109,9 +109,7 @@ const UninstallScreen: React.FC<IUninstallScreenProps> = ({
+             <Button.Label>Back</Button.Label>
+           </Button.Root>
+           <Button.Root disabled={!!loading} onClick={() => run("prepare")}>
+-            <Button.Label>
+-              {loading === "prepare" ? (localPackage ? "Preparing…" : "Downloading…") : "Continue"}
+-            </Button.Label>
++            <Button.Label>{loading === "prepare" ? "Preparing…" : "Continue"}</Button.Label>
+           </Button.Root>
+         </InstallerScreen.Actions>
+       </ScreenReveal>
+diff --git a/src/components/extensions/ExtensionDetails.tsx b/src/components/extensions/ExtensionDetails.tsx
+index e4c9de9..f53d533 100644
+--- a/src/components/extensions/ExtensionDetails.tsx
++++ b/src/components/extensions/ExtensionDetails.tsx
+@@ -141,10 +141,10 @@ const ExtensionDetails: React.FC<IExtensionDetailsProps> = ({ state, entry, onOp
+           <dl className="installer-well grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 rounded-lg p-4 text-[12px]">
+             <dt className="text-body">Category</dt>
+             <dd>{categoryLabels[categoryOf(entry.category)]}</dd>
+-            {entry.min_repriseos && (
++            {entry.minFirmwareVersion && (
+               <>
+                 <dt className="text-body">Works with</dt>
+-                <dd>RepriseOS {entry.min_repriseos} or later</dd>
++                <dd>Firmware {entry.minFirmwareVersion} or later</dd>
+               </>
+             )}
+             {entry.models?.length ? (
+@@ -161,7 +161,7 @@ const ExtensionDetails: React.FC<IExtensionDetailsProps> = ({ state, entry, onOp
+                     <span key={library.id}>
+                       <button
+                         type="button"
+-                        className="cursor-pointer rounded-sm underline decoration-[#b9b5ae] underline-offset-4 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/50"
++                        className="cursor-pointer rounded-sm underline decoration-focus underline-offset-4 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/50"
+                         onClick={() => onOpen(library.id)}
+                       >
+                         {library.name}
+@@ -178,13 +178,13 @@ const ExtensionDetails: React.FC<IExtensionDetailsProps> = ({ state, entry, onOp
+             <dd className="font-mono text-[11.5px] break-all">{extensionFolder}</dd>
+             <dt className="text-body">Source</dt>
+             <dd className="break-all">
+-              <ExternalLink href={sourceUrl(entry)}>{entry.repo}</ExternalLink>
++              <ExternalLink href={sourceUrl(entry)}>View on GitHub</ExternalLink>
+             </dd>
+             {entry.release && (
+               <>
+                 <dt className="text-body">Release</dt>
+                 <dd>
+-                  <ExternalLink href={entry.release.url}>{entry.release.tag}</ExternalLink>
++                  <ExternalLink href={entry.release.url}>View release</ExternalLink>
+                   {released && <span className="text-body"> · {released}</span>}
+                 </dd>
+               </>
+@@ -194,7 +194,7 @@ const ExtensionDetails: React.FC<IExtensionDetailsProps> = ({ state, entry, onOp
+           </dl>
+           <p className="mt-3 text-[12px] leading-[1.8] text-body">
+             <ExternalLink
+-              href={`https://github.com/RepriseOS/repriseos-extensions/issues/new?title=${encodeURIComponent(`${entry.name} ${entry.version}: `)}`}
++              href={`https://github.com/${entry.repo}/issues/new?title=${encodeURIComponent(`${entry.name} ${entry.version}: `)}`}
+             >
+               Report a problem
+             </ExternalLink>
+diff --git a/src/components/extensions/ExtensionRow.tsx b/src/components/extensions/ExtensionRow.tsx
+index d1c6ce2..c75151d 100644
+--- a/src/components/extensions/ExtensionRow.tsx
++++ b/src/components/extensions/ExtensionRow.tsx
+@@ -69,7 +69,7 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+   else if (!status?.installed && compatible) action = "Install";
+ 
+   return (
+-    <li className="border-t border-[#e2dfda] first:border-t-0">
++    <li className="border-t border-line first:border-t-0">
+       <div className="flex items-center gap-3.5 rounded-[10px] px-2.5 py-3">
+         <ExtensionIcon entry={entry} />
+         <div className="min-w-0 flex-1">
+@@ -97,7 +97,9 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+               <p className="mt-0.5 truncate text-[12px] leading-5 text-body">{entry.description}</p>
+               <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11.5px] text-body">
+                 <span>{entry.author_handle ? `@${entry.author_handle}` : entry.author}</span>
+-                <ExternalLink href={`https://github.com/${entry.repo}`}>{entry.repo}</ExternalLink>
++                <ExternalLink href={`https://github.com/${entry.repo}`}>
++                  View on GitHub
++                </ExternalLink>
+               </p>
+             </>
+           )}
+@@ -113,17 +115,17 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+                 <span
+                   className={cn(
+                     "flex max-w-44 items-center gap-1.5 text-right text-[12px]",
+-                    label.tone === "ok" && "text-[#4c7a50]",
+-                    label.tone === "update" && "text-[#2f6ea3]",
+-                    label.tone === "warn" && "text-[#7a5a24]",
++                    label.tone === "ok" && "text-success",
++                    label.tone === "update" && "text-focus",
++                    label.tone === "warn" && "text-warning",
+                   )}
+                 >
+                   <span
+                     className={cn(
+                       "size-2 shrink-0 rounded-full",
+-                      label.tone === "ok" && "bg-[#609064]",
+-                      label.tone === "update" && "bg-[#3e89c5]",
+-                      label.tone === "warn" && "bg-[#bd8b3d]",
++                      label.tone === "ok" && "bg-success",
++                      label.tone === "update" && "bg-focus",
++                      label.tone === "warn" && "bg-warning",
+                     )}
+                   />
+                   {label.text}
+diff --git a/src/components/extensions/ExtensionsScreen.tsx b/src/components/extensions/ExtensionsScreen.tsx
+index b02f78b..95f8d6c 100644
+--- a/src/components/extensions/ExtensionsScreen.tsx
++++ b/src/components/extensions/ExtensionsScreen.tsx
+@@ -217,10 +217,10 @@ const DeviceLine: React.FC<{ state: ReturnType<typeof getExtensionsState> }> = (
+         <>
+           <CheckStatusIndicator status="passed" />
+           <span>
+-            <strong className="font-bold text-ink">{device.info.model}</strong> · RepriseOS
+-            {device.info.repriseos !== "Development" && ` ${device.info.repriseos}`}
++            <strong className="font-bold text-ink">{device.info.model}</strong> · RenewOS
++            {device.info.firmwareVersion !== "Development" && ` ${device.info.firmwareVersion}`}
+           </span>
+-          {device.info.repriseos === "Development" && (
++          {device.info.firmwareVersion === "Development" && (
+             <span title={device.info.revision ?? undefined} className="extension-chip">
+               Development
+             </span>
+@@ -237,7 +237,7 @@ const DeviceLine: React.FC<{ state: ReturnType<typeof getExtensionsState> }> = (
+         </>
+       ) : device.status === "absent" ? (
+         <>
+-          <CheckStatusIndicator status="skipped" /> Mount your RepriseOS iPod to install extensions.
++          <CheckStatusIndicator status="skipped" /> Mount your RenewOS iPod to install extensions.
+         </>
+       ) : (
+         <span className="text-error">{device.error}</span>
+diff --git a/src/components/extensions/ExtensionsToolbar.tsx b/src/components/extensions/ExtensionsToolbar.tsx
+index 985d415..a457cf8 100644
+--- a/src/components/extensions/ExtensionsToolbar.tsx
++++ b/src/components/extensions/ExtensionsToolbar.tsx
+@@ -51,7 +51,7 @@ export function ExtensionsToolbar({
+   ];
+ 
+   return (
+-    <div className="sticky top-0 z-10 -mx-6 -mt-14 border-b border-[#dedbd5] bg-[#efeeebf0] px-6 pt-5 pb-4 backdrop-blur-md sm:-mx-12 sm:px-12">
++    <div className="sticky top-0 z-10 -mx-6 -mt-14 border-b border-line bg-surface/95 px-6 pt-5 pb-4 backdrop-blur-md sm:-mx-12 sm:px-12">
+       <div className="mx-auto flex max-w-220 flex-wrap items-center justify-between gap-3">
+         <Button.Root
+           size="compact"
+@@ -69,7 +69,7 @@ export function ExtensionsToolbar({
+                 strokeLinejoin="round"
+               />
+             </svg>
+-            {selected ? (tab === "games" ? "Games" : "Extensions") : "RepriseOS"}
++            {selected ? (tab === "games" ? "Games" : "Extensions") : "RenewOS"}
+           </Button.Label>
+         </Button.Root>
+         <nav
+@@ -84,14 +84,12 @@ export function ExtensionsToolbar({
+               onClick={() => onTabChange(item.id)}
+               className={cn(
+                 "flex cursor-pointer items-center gap-1.5 rounded-[7px] px-4 py-1.5 text-body outline-none focus-visible:ring-2 focus-visible:ring-focus/50",
+-                !selected &&
+-                  tab === item.id &&
+-                  "glass-button-neutral font-bold text-ink shadow-[inset_0_1px_0_#fff,0_1px_2px_#29241c1f]",
++                !selected && tab === item.id && "glass-button-neutral font-bold text-ink",
+               )}
+             >
+               {item.label}
+               {item.badge ? (
+-                <span className="rounded-full bg-[#3e89c5] px-1.5 text-[10.5px] font-bold text-white">
++                <span className="rounded-full bg-focus px-1.5 text-[10.5px] font-bold text-surface">
+                   {item.count}
+                 </span>
+               ) : item.count ? (
+@@ -113,10 +111,10 @@ export function ExtensionsToolbar({
+         <div className="mx-auto mt-3.5 flex max-w-220 flex-wrap items-center gap-x-4 gap-y-2.5">
+           <label className="installer-well flex h-9 min-w-55 flex-1 items-center gap-2 rounded-[10px] px-3 focus-within:ring-2 focus-within:ring-focus/50">
+             <svg className="size-4 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+-              <circle cx="9" cy="9" r="5.5" stroke="#5b5955" strokeWidth="1.6" />
++              <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
+               <path
+                 d="m13.2 13.2 3.3 3.3"
+-                stroke="#5b5955"
++                stroke="currentColor"
+                 strokeWidth="1.6"
+                 strokeLinecap="round"
+               />
+@@ -129,7 +127,7 @@ export function ExtensionsToolbar({
+                 onFilterChange({ ...filters, query: event.target.value });
+               }}
+               placeholder="Search by name, author or repo"
+-              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-[#6e6a64]"
++              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-muted"
+             />
+           </label>
+           {categories.length > 1 && (
+@@ -143,7 +141,7 @@ export function ExtensionsToolbar({
+                     category: event.target.value as Filters["category"],
+                   });
+                 }}
+-                className="glass-button-neutral h-8 rounded-lg border border-[#c2bfba] px-2 text-[12px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
++                className="glass-button-neutral h-8 rounded-lg border border-line px-2 text-[12px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+               >
+                 <option value="all">All</option>
+                 {categories.map((value) => (
+@@ -161,7 +159,7 @@ export function ExtensionsToolbar({
+               onChange={(event) =>
+                 onFilterChange({ ...filters, compatibleOnly: event.target.checked })
+               }
+-              className="accent-[#3e89c5]"
++              className="accent-focus"
+             />
+             Compatible only
+           </label>
+diff --git a/src/components/extensions/GamesView.tsx b/src/components/extensions/GamesView.tsx
+index cba8c25..e31d2da 100644
+--- a/src/components/extensions/GamesView.tsx
++++ b/src/components/extensions/GamesView.tsx
+@@ -103,18 +103,14 @@ const Screenshot: React.FC<{ entry: HomebrewEntry; className?: string; panel?: b
+           ? "aspect-4/3 bg-black object-cover [image-rendering:pixelated]"
+           : panel
+             ? "block h-auto w-full rounded-lg shadow-[0_2px_12px_#29241c33]"
+-            : "aspect-4/3 bg-[#e9e6e1] object-contain",
++            : "aspect-4/3 bg-panel object-contain",
+         (screen || !panel) && className,
+       )}
+     />
+   ) : (
+-    <span className={cn("block aspect-4/3 bg-[#d9d6d0]", className)} />
+-  );
+-  return panel && screen ? (
+-    <div className="rounded-2xl border border-[#d5d2cc] bg-white/45 px-5 py-6">{image}</div>
+-  ) : (
+-    image
++    <span className={cn("block aspect-4/3 bg-selection", className)} />
+   );
++  return panel && screen ? <div className="installer-panel px-5 py-6">{image}</div> : image;
+ };
+ 
+ const verbs = { install: "Installing", update: "Updating", remove: "Removing" } as const;
+@@ -129,7 +125,6 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
+   const operation = manager.operations["game/" + entry.id];
+   const download =
+     entry.package && entry.version ? { ...entry.package, version: entry.version } : null;
+-  const tag = entry.release?.split("/tag/")[1];
+   return (
+     <article className="text-left" aria-labelledby="game-title">
+       <div className="flex flex-wrap items-center gap-5">
+@@ -204,12 +199,12 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
+                     <dt
+                       className={cn(
+                         "py-2 pr-4 font-medium text-ink",
+-                        index > 0 && "border-t border-[#dedbd5]",
++                        index > 0 && "border-t border-line",
+                       )}
+                     >
+                       {control.input}
+                     </dt>
+-                    <dd className={cn("py-2 text-body", index > 0 && "border-t border-[#dedbd5]")}>
++                    <dd className={cn("py-2 text-body", index > 0 && "border-t border-line")}>
+                       {control.action}
+                     </dd>
+                   </React.Fragment>
+@@ -241,13 +236,13 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
+             </dd>
+             <dt className="text-body">Source</dt>
+             <dd className="break-all">
+-              <ExternalLink href={entry.source_url}>{entry.repo}</ExternalLink>
++              <ExternalLink href={entry.source_url}>View on GitHub</ExternalLink>
+             </dd>
+             {entry.release && (
+               <>
+                 <dt className="text-body">Release</dt>
+                 <dd>
+-                  <ExternalLink href={entry.release}>{tag ?? "GitHub"}</ExternalLink>
++                  <ExternalLink href={entry.release}>View release</ExternalLink>
+                 </dd>
+               </>
+             )}
+diff --git a/src/components/extensions/RestartPanel.tsx b/src/components/extensions/RestartPanel.tsx
+index 0f11f27..fa7bb87 100644
+--- a/src/components/extensions/RestartPanel.tsx
++++ b/src/components/extensions/RestartPanel.tsx
+@@ -6,7 +6,12 @@ import { Spinner } from "../ui/Spinner";
+ 
+ const StatusSymbol: React.FC<{ tone: "pending" | "failed" }> = ({ tone }) => (
+   <svg className="size-9 shrink-0" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+-    <circle cx="18" cy="18" r="16" fill={tone === "pending" ? "#bd8b3d" : "#b94137"} />
++    <circle
++      cx="18"
++      cy="18"
++      r="16"
++      fill={tone === "pending" ? "var(--color-warning)" : "var(--color-error)"}
++    />
+     {tone === "pending" ? (
+       // Lucide rotate-cw (ISC).
+       <svg
+@@ -16,7 +21,7 @@ const StatusSymbol: React.FC<{ tone: "pending" | "failed" }> = ({ tone }) => (
+         width="20"
+         height="20"
+         viewBox="0 0 24 24"
+-        stroke="#fff"
++        stroke="var(--color-surface)"
+         strokeWidth="2.5"
+         strokeLinecap="round"
+         strokeLinejoin="round"
+@@ -25,7 +30,12 @@ const StatusSymbol: React.FC<{ tone: "pending" | "failed" }> = ({ tone }) => (
+         <path d="M21 3v5h-5" />
+       </svg>
+     ) : (
+-      <path d="M18 10v10M18 25v.5" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" />
++      <path
++        d="M18 10v10M18 25v.5"
++        stroke="var(--color-surface)"
++        strokeWidth="2.8"
++        strokeLinecap="round"
++      />
+     )}
+   </svg>
+ );
+@@ -88,7 +98,7 @@ const RestartPanel: React.FC<{ state: ExtensionsState }> = ({ state }) => {
+     return (
+       <Panel
+         alert
+-        className="items-start border-[#e2c1bc]"
++        className="items-start border-error"
+         symbol={<StatusSymbol tone="failed" />}
+         title="Couldn’t eject your iPod"
+         action={
+diff --git a/src/components/extensions/ScreenshotCarousel.tsx b/src/components/extensions/ScreenshotCarousel.tsx
+index ce1ff56..a3a2221 100644
+--- a/src/components/extensions/ScreenshotCarousel.tsx
++++ b/src/components/extensions/ScreenshotCarousel.tsx
+@@ -3,7 +3,7 @@ import type { CatalogScreenshot } from "../../lib/catalog";
+ import { cn } from "../../lib/cn";
+ 
+ const arrowClass =
+-  "glass-button glass-button-neutral inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[#c2bfba] text-ink transition-opacity disabled:pointer-events-none disabled:opacity-0";
++  "glass-button glass-button-neutral inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-line text-ink transition-opacity disabled:pointer-events-none disabled:opacity-0";
+ 
+ const Chevron = ({ back }: { back?: boolean }) => (
+   <svg className="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+@@ -46,7 +46,7 @@ export function ScreenshotCarousel({ screenshots }: { screenshots: CatalogScreen
+ 
+   return (
+     <section
+-      className="mt-6 rounded-2xl border border-[#d5d2cc] bg-white/45 px-5 py-6"
++      className="mt-6 installer-panel px-5 py-6"
+       aria-roledescription="carousel"
+       aria-label="Screenshots"
+     >
+diff --git a/src/components/ui/Button.tsx b/src/components/ui/Button.tsx
+index 33af226..c38e1b7 100644
+--- a/src/components/ui/Button.tsx
++++ b/src/components/ui/Button.tsx
+@@ -4,12 +4,12 @@ import type React from "react";
+ import { cn } from "../../lib/cn";
+ 
+ const buttonVariants = cva(
+-  "glass-button relative isolate inline-flex shrink-0 touch-none select-none items-center justify-center overflow-hidden rounded-[10px] border font-medium outline-none transition-[box-shadow,filter] duration-150 focus-visible:ring-3 focus-visible:ring-focus/50 focus-visible:ring-offset-3 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50",
++  "glass-button relative isolate inline-flex shrink-0 touch-none select-none items-center justify-center overflow-hidden rounded-[10px] border font-medium outline-none transition-colors duration-150 focus-visible:ring-3 focus-visible:ring-focus/50 focus-visible:ring-offset-3 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50",
+   {
+     variants: {
+       intent: {
+-        neutral: "glass-button-neutral border-[#c2bfba] text-ink",
+-        danger: "glass-button-danger border-[#aa3e36] text-white",
++        neutral: "glass-button-neutral border-line text-ink",
++        danger: "glass-button-danger border-error text-white",
+       },
+       size: {
+         default: "h-12 min-w-28 gap-3 px-6 text-[14px]",
+diff --git a/src/components/ui/CheckList.tsx b/src/components/ui/CheckList.tsx
+index 7fb34ed..63fc0b0 100644
+--- a/src/components/ui/CheckList.tsx
++++ b/src/components/ui/CheckList.tsx
+@@ -12,7 +12,7 @@ const checkItemVariants = cva(
+     variants: {
+       status: {
+         pending: "text-muted",
+-        checking: "bg-black/[0.025] text-ink",
++        checking: "bg-selection text-ink",
+         passed: "text-ink",
+         failed: "text-error",
+         skipped: "text-muted",
+@@ -50,15 +50,15 @@ export const CheckStatusIndicator: React.FC<ICheckStatusIndicatorProps> = ({ sta
+               />
+             </svg>
+           ) : status === "pending" ? (
+-            <span className="size-3 rounded-full border border-black/15" />
++            <span className="size-3 rounded-full border border-muted" />
+           ) : status === "checking" ? (
+             <Spinner />
+           ) : (
+             <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+-              <circle cx="10" cy="10" r="9" fill="#609064" />
++              <circle cx="10" cy="10" r="9" fill="var(--color-focus)" />
+               <path
+                 d="m5.8 10 2.7 2.8 5.7-5.7"
+-                stroke="white"
++                stroke="var(--color-surface)"
+                 strokeWidth="1.8"
+                 strokeLinecap="round"
+                 strokeLinejoin="round"
+diff --git a/src/components/ui/ChoiceButton.tsx b/src/components/ui/ChoiceButton.tsx
+index 533eaa9..3161e2f 100644
+--- a/src/components/ui/ChoiceButton.tsx
++++ b/src/components/ui/ChoiceButton.tsx
+@@ -1,32 +1,32 @@
+ import type React from "react";
+-import { cn } from "../../lib/cn";
+-import { Button } from "./Button";
+ 
+-interface IChoiceButtonProps
+-  extends Omit<React.ComponentProps<typeof Button.Root>, "children" | "title"> {
+-  title: string;
+-  description: string;
++const icons = {
++  install: "M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4",
++  extensions: "M3 3h7v7H3zM14 14h7v7h-7zM3 14h7v7H3zM14 6.5h7M17.5 3v7",
++  uninstall: "M4 6h16M9 6V3h6v3M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7",
++  about: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v6m0-10v.25",
++};
++
++interface IChoiceButtonProps extends React.ComponentProps<"button"> {
++  icon: keyof typeof icons;
+ }
+ 
+-const ChoiceButton: React.FC<IChoiceButtonProps> = ({
+-  title,
+-  description,
+-  className,
+-  ...props
+-}) => {
++export function ChoiceButton({ icon, children, ...props }: IChoiceButtonProps) {
+   return (
+-    <Button.Root
+-      className={cn("h-auto min-h-24 w-full justify-start rounded-xl py-5 text-left", className)}
+-      {...props}
+-    >
+-      <Button.Label>
+-        <span className="block text-[15px] font-bold">{title}</span>
+-        <span className="mt-2 block text-[12px] leading-5 font-normal text-body">
+-          {description}
+-        </span>
+-      </Button.Label>
+-    </Button.Root>
++    <button type="button" {...props}>
++      <svg
++        aria-hidden="true"
++        className="size-6 shrink-0 text-focus"
++        viewBox="0 0 24 24"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="2"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      >
++        <path d={icons[icon]} />
++      </svg>
++      {children}
++    </button>
+   );
+-};
+-
+-export { ChoiceButton };
++}
+diff --git a/src/components/ui/DebugLog.tsx b/src/components/ui/DebugLog.tsx
+index c145e4a..f68cd94 100644
+--- a/src/components/ui/DebugLog.tsx
++++ b/src/components/ui/DebugLog.tsx
+@@ -60,7 +60,7 @@ const DebugLog: React.FC = () => {
+         aria-expanded={open}
+         aria-controls={panelId}
+         onClick={() => setOpen((previous) => !previous)}
+-        className="glass-button glass-button-neutral fixed top-3 left-3 z-50 rounded-md border border-[#bcbab5] px-3 py-2 text-[11px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
++        className="glass-button glass-button-neutral fixed top-3 left-3 z-50 rounded-md border border-line px-3 py-2 text-[11px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+       >
+         Installation log{" "}
+         <span aria-hidden="true" className="ml-2">
+@@ -81,7 +81,7 @@ const DebugLog: React.FC = () => {
+           <BaseButton
+             onClick={copyLog}
+             disabled={!entries.length}
+-            className="glass-button glass-button-neutral rounded-md border border-[#bcbab5] px-3 py-1 text-[11px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
++            className="glass-button glass-button-neutral rounded-md border border-line px-3 py-1 text-[11px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
+           >
+             {copyStatus}
+           </BaseButton>
+diff --git a/src/components/ui/ExternalLink.tsx b/src/components/ui/ExternalLink.tsx
+index 914c237..6224423 100644
+--- a/src/components/ui/ExternalLink.tsx
++++ b/src/components/ui/ExternalLink.tsx
+@@ -15,15 +15,15 @@ const ExternalLink: React.FC<IExternalLinkProps> = ({ href, className, ...props
+       target="_blank"
+       rel="noopener noreferrer"
+       className={cn(
+-        "rounded-sm underline decoration-[#b9b5ae] underline-offset-4 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/50",
++        "rounded-sm underline decoration-focus underline-offset-4 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/50",
+         className,
+       )}
+       onClick={(event) => {
+         event.stopPropagation();
+         if (!backendAvailable()) return;
+         event.preventDefault();
+-        void openExternalUrl(href).catch((error: unknown) => {
+-          appendSessionLog(`Could not open ${href}: ${String(error)}`);
++        void openExternalUrl(href).catch(() => {
++          appendSessionLog("Could not open the link in your default browser.");
+         });
+       }}
+       {...props}
+diff --git a/src/components/ui/GlassSymbol.tsx b/src/components/ui/GlassSymbol.tsx
+deleted file mode 100644
+index 8829eca..0000000
+--- a/src/components/ui/GlassSymbol.tsx
++++ /dev/null
+@@ -1,65 +0,0 @@
+-import React from "react";
+-
+-const palettes = {
+-  information: {
+-    top: "#78b4e5",
+-    middle: "#3e89c5",
+-    bottom: "#286da5",
+-    rim: "#376f9d",
+-    shadow: "#244b6b",
+-  },
+-  success: {
+-    top: "#a0cd8d",
+-    middle: "#6aa451",
+-    bottom: "#477c36",
+-    rim: "#548143",
+-    shadow: "#34512b",
+-  },
+-};
+-
+-interface IGlassSymbolProps {
+-  tone: keyof typeof palettes;
+-  children: React.ReactNode;
+-}
+-
+-const GlassSymbol: React.FC<IGlassSymbolProps> = ({ tone, children }) => {
+-  const id = React.useId();
+-  const palette = palettes[tone];
+-
+-  return (
+-    <svg className="h-full w-full" viewBox="0 0 80 80" fill="none" aria-hidden="true">
+-      <defs>
+-        <linearGradient
+-          id={`${id}-glass`}
+-          x1="40"
+-          y1="4"
+-          x2="40"
+-          y2="74"
+-          gradientUnits="userSpaceOnUse"
+-        >
+-          <stop stopColor={palette.top} />
+-          <stop offset="0.5" stopColor={palette.middle} />
+-          <stop offset="1" stopColor={palette.bottom} />
+-        </linearGradient>
+-        <linearGradient
+-          id={`${id}-shine`}
+-          x1="40"
+-          y1="6"
+-          x2="40"
+-          y2="40"
+-          gradientUnits="userSpaceOnUse"
+-        >
+-          <stop stopColor="white" stopOpacity="0.55" />
+-          <stop offset="1" stopColor="white" stopOpacity="0" />
+-        </linearGradient>
+-      </defs>
+-      <circle cx="40" cy="41" r="35" fill={palette.shadow} opacity="0.12" />
+-      <circle cx="40" cy="39" r="35" fill={`url(#${id}-glass)`} stroke={palette.rim} />
+-      <circle cx="40" cy="39" r="33.5" stroke="white" strokeOpacity="0.3" />
+-      <ellipse cx="40" cy="25" rx="28" ry="18" fill={`url(#${id}-shine)`} />
+-      {children}
+-    </svg>
+-  );
+-};
+-
+-export { GlassSymbol };
+diff --git a/src/components/ui/InformationSymbol.tsx b/src/components/ui/InformationSymbol.tsx
+deleted file mode 100644
+index 0e8dce5..0000000
+--- a/src/components/ui/InformationSymbol.tsx
++++ /dev/null
+@@ -1,13 +0,0 @@
+-import type React from "react";
+-import { GlassSymbol } from "./GlassSymbol";
+-
+-const InformationSymbol: React.FC = () => {
+-  return (
+-    <GlassSymbol tone="information">
+-      <circle cx="40" cy="25" r="3" fill="white" />
+-      <path d="M40 36v19" stroke="white" strokeWidth="5" strokeLinecap="round" />
+-    </GlassSymbol>
+-  );
+-};
+-
+-export { InformationSymbol };
+diff --git a/src/components/ui/InstallationProgress.tsx b/src/components/ui/InstallationProgress.tsx
+index e1489b2..08f66a2 100644
+--- a/src/components/ui/InstallationProgress.tsx
++++ b/src/components/ui/InstallationProgress.tsx
+@@ -13,28 +13,20 @@ const InstallationProgress: React.FC<IInstallationProgressProps> = ({ label, val
+ 
+   return (
+     <Progress.Root value={complete ? 100 : value} aria-label={label}>
+-      <Progress.Track className="relative h-[18px] overflow-hidden rounded-full border border-[#9babb6] bg-[#dbe0e3] shadow-[inset_0_1px_3px_#36495826,0_1px_0_#ffffff]">
++      <Progress.Track className="relative h-2.5 overflow-hidden rounded-full bg-selection">
+         <motion.div
+-          className="absolute inset-y-0 left-0 overflow-hidden rounded-full bg-[#6baddb]"
++          className="absolute inset-y-0 left-0 overflow-hidden rounded-full bg-focus"
+           initial={false}
+-          animate={{ width: `${value ?? 100}%` }}
++          animate={{ width: `${complete ? 100 : (value ?? 100)}%` }}
+           transition={{ duration: reducedMotion ? 0 : 0.12, ease: "linear" }}
+         >
+-          <motion.div
+-            className="absolute inset-y-0 -left-8 right-0"
+-            style={{
+-              backgroundImage:
+-                "repeating-linear-gradient(115deg, transparent 0px, transparent 14.5px, #ffffff45 14.5px, #ffffff45 29px)",
+-              backgroundSize: "32px 100%",
+-            }}
+-            animate={{ x: reducedMotion || complete ? 0 : [0, 32] }}
+-            transition={{
+-              duration: 0.85,
+-              repeat: reducedMotion || complete ? 0 : Number.POSITIVE_INFINITY,
+-              ease: "linear",
+-            }}
+-          />
+-          <div className="absolute inset-0 rounded-full bg-[linear-gradient(180deg,#ffffff65_0%,#ffffff18_45%,#347ca422_55%,#2a71922b_100%)] shadow-[inset_0_1px_0_#ffffff80]" />
++          {value === null && !complete && (
++            <motion.div
++              className="absolute inset-y-0 w-1/3 rounded-full bg-surface/60"
++              animate={{ x: reducedMotion ? "100%" : ["-100%", "300%"] }}
++              transition={{ duration: 1.2, repeat: reducedMotion ? 0 : Infinity, ease: "linear" }}
++            />
++          )}
+         </motion.div>
+       </Progress.Track>
+     </Progress.Root>
+diff --git a/src/components/ui/StatusSymbol.tsx b/src/components/ui/StatusSymbol.tsx
+new file mode 100644
+index 0000000..8dd00d4
+--- /dev/null
++++ b/src/components/ui/StatusSymbol.tsx
+@@ -0,0 +1,44 @@
++import { useContext } from "react";
++import { SystemSymbolContext } from "../../lib/systemAppearance";
++
++interface StatusSymbolProps {
++  tone: "information" | "success" | "warning";
++}
++
++export function StatusSymbol({ tone }: StatusSymbolProps) {
++  const image = useContext(SystemSymbolContext)[tone];
++  const color = tone === "warning" ? "var(--color-warning)" : "var(--color-focus)";
++  if (image) {
++    const mask = `url("${image}") center / contain no-repeat`;
++    return (
++      <span
++        aria-hidden="true"
++        className="block size-full"
++        style={{ mask, WebkitMask: mask, backgroundColor: color }}
++      />
++    );
++  }
++  return (
++    <svg className="size-full" viewBox="0 0 80 80" fill={color} aria-hidden="true">
++      {tone === "warning" ? (
++        <path d="M34 10q6-10 12 0l32 56q5 9-6 9H8q-11 0-6-9Z" />
++      ) : (
++        <circle cx="40" cy="40" r="35" />
++      )}
++      <path
++        d={
++          tone === "success"
++            ? "m25 39 10 10 21-23"
++            : tone === "warning"
++              ? "M40 29v18m0 12v.4"
++              : "M40 25v.4M40 36v19"
++        }
++        fill="none"
++        stroke="var(--color-surface)"
++        strokeWidth="6"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </svg>
++  );
++}
+diff --git a/src/components/ui/SuccessSymbol.tsx b/src/components/ui/SuccessSymbol.tsx
+deleted file mode 100644
+index eb80bca..0000000
+--- a/src/components/ui/SuccessSymbol.tsx
++++ /dev/null
+@@ -1,18 +0,0 @@
+-import type React from "react";
+-import { GlassSymbol } from "./GlassSymbol";
+-
+-const SuccessSymbol: React.FC = () => {
+-  return (
+-    <GlassSymbol tone="success">
+-      <path
+-        d="m25 39 10 10 21-23"
+-        stroke="white"
+-        strokeWidth="5"
+-        strokeLinecap="round"
+-        strokeLinejoin="round"
+-      />
+-    </GlassSymbol>
+-  );
+-};
+-
+-export { SuccessSymbol };
+diff --git a/src/components/ui/WarningSymbol.tsx b/src/components/ui/WarningSymbol.tsx
+deleted file mode 100644
+index 2d32a27..0000000
+--- a/src/components/ui/WarningSymbol.tsx
++++ /dev/null
+@@ -1,79 +0,0 @@
+-import React from "react";
+-
+-const WarningSymbol: React.FC = () => {
+-  const id = React.useId();
+-
+-  return (
+-    <svg
+-      className="warning-symbol h-full w-full overflow-visible"
+-      viewBox="0 0 120 112"
+-      fill="none"
+-      aria-hidden="true"
+-    >
+-      <defs>
+-        <linearGradient
+-          id={`${id}-rim`}
+-          x1="60"
+-          y1="6"
+-          x2="60"
+-          y2="105"
+-          gradientUnits="userSpaceOnUse"
+-        >
+-          <stop stopColor="#efbd55" />
+-          <stop offset="0.5" stopColor="#b57a23" />
+-          <stop offset="1" stopColor="#93601c" />
+-        </linearGradient>
+-        <linearGradient
+-          id={`${id}-face`}
+-          x1="60"
+-          y1="9"
+-          x2="60"
+-          y2="102"
+-          gradientUnits="userSpaceOnUse"
+-        >
+-          <stop stopColor="#fff1b3" />
+-          <stop offset="0.47" stopColor="#fbd169" />
+-          <stop offset="0.49" stopColor="#efb73d" />
+-          <stop offset="1" stopColor="#f6cb5b" />
+-        </linearGradient>
+-        <linearGradient
+-          id={`${id}-shine`}
+-          x1="60"
+-          y1="13"
+-          x2="60"
+-          y2="98"
+-          gradientUnits="userSpaceOnUse"
+-        >
+-          <stop stopColor="white" stopOpacity="0.9" />
+-          <stop offset="1" stopColor="white" stopOpacity="0.12" />
+-        </linearGradient>
+-      </defs>
+-      <path
+-        d="M51.3 12.7c3.9-6.8 13.5-6.8 17.4 0l45.5 78.7c3.9 6.7-.9 15.1-8.7 15.1h-91c-7.8 0-12.6-8.4-8.7-15.1L51.3 12.7Z"
+-        fill={`url(#${id}-rim)`}
+-      />
+-      <path
+-        d="M53.5 14c2.9-5 10.1-5 13 0l45.5 78.7c2.9 5-.7 11.3-6.5 11.3h-91c-5.8 0-9.4-6.3-6.5-11.3L53.5 14Z"
+-        fill={`url(#${id}-face)`}
+-      />
+-      <path
+-        d="M54.8 15.2c2.3-4 8.1-4 10.4 0l45 78c2.3 4-.6 9.1-5.2 9.1H15c-4.6 0-7.5-5.1-5.2-9.1l45-78Z"
+-        stroke={`url(#${id}-shine)`}
+-        strokeWidth="1.5"
+-      />
+-      <path
+-        d="M53.7 39.5c-.2-3.5 2.6-6.5 6.3-6.5s6.5 3 6.3 6.5l-2 31.8c-.1 2.3-2 4.1-4.3 4.1s-4.2-1.8-4.3-4.1l-2-31.8Z"
+-        fill="#593d20"
+-      />
+-      <circle cx="60" cy="88" r="5.6" fill="#593d20" />
+-      <path
+-        d="M54 39.5c-.2-3.3 2.5-6.2 6-6.2"
+-        stroke="#382818"
+-        strokeOpacity="0.4"
+-        strokeWidth="1.4"
+-      />
+-    </svg>
+-  );
+-};
+-
+-export { WarningSymbol };
+diff --git a/src/dev/DevPanel.tsx b/src/dev/DevPanel.tsx
+index 1b44252..e357681 100644
+--- a/src/dev/DevPanel.tsx
++++ b/src/dev/DevPanel.tsx
+@@ -29,7 +29,7 @@ export function DevPanel() {
+   return (
+     <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+       <aside
+-        className="border-b border-black/20 bg-white p-3 pt-14 text-xs text-ink"
++        className="border-b border-line bg-panel p-3 pt-14 text-xs text-ink"
+         aria-label="Development scenarios"
+       >
+         <div className="flex flex-wrap items-center gap-3">
+@@ -40,7 +40,7 @@ export function DevPanel() {
+             id="dev-scenario"
+             value={scenario.id}
+             onChange={(event) => selectScenario(event.target.value)}
+-            className="max-w-full rounded border border-black/20 bg-white p-2"
++            className="max-w-full rounded border border-line bg-panel p-2"
+           >
+             {[...new Set(scenarios.map((item) => item.group))].map((group) => (
+               <optgroup key={group} label={group}>
+@@ -56,7 +56,7 @@ export function DevPanel() {
+           </select>
+           <button
+             type="button"
+-            className="rounded border border-black/20 px-3 py-2"
++            className="rounded border border-line px-3 py-2"
+             onClick={() => location.reload()}
+           >
+             Replay
+@@ -75,7 +75,7 @@ export function DevPanel() {
+           firmware: scenario.firmwareError ? null : mockFirmware,
+           packageDigest: mockPackage.digest,
+           localPackage: scenario.localPackage
+-            ? { ...mockPackage, filename: "repriseos.zip" }
++            ? { ...mockPackage, filename: "renewos.zip" }
+             : undefined,
+         }}
+       />
+diff --git a/src/dev/mockBackend.ts b/src/dev/mockBackend.ts
+index 29b1622..9275a0f 100644
+--- a/src/dev/mockBackend.ts
++++ b/src/dev/mockBackend.ts
+@@ -99,14 +99,14 @@ export function createMockBackend(
+         if (scenario.firmwareError) throw new Error(scenario.firmwareError);
+         return mockFirmware;
+       case "choose_local_package":
+-      case "prepare_package":
++      case "prepare_package": {
+         overrideAvailable = false;
++        const choosing = command === "choose_local_package";
++        const source = choosing || args.localDigest ? "local" : "included";
+         await wait();
+-        if (scenario.packageError) throw new Error(scenario.packageError);
+-        return {
+-          ...mockPackage,
+-          filename: command === "choose_local_package" ? "repriseos.zip" : null,
+-        };
++        if (scenario.packageError?.source === source) throw new Error(scenario.packageError.detail);
++        return { ...mockPackage, filename: choosing ? "renewos.zip" : null };
++      }
+       case "install":
+         if (scenario.screen === "success") {
+           return {
+@@ -148,7 +148,7 @@ export function createMockBackend(
+         return {
+           version: "0.0.0-dev",
+           license: "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007",
+-          third_party: "Third-party software in the RepriseOS Installer desktop app.",
++          third_party: "Third-party software in the RenewOS Installer desktop app.",
+         };
+       case "read_extension_device": {
+         // The mount key only changes when the iPod comes or goes, as on the real backend.
+@@ -163,7 +163,7 @@ export function createMockBackend(
+             token: "mock",
+             device: {
+               model: "iPod classic 7G",
+-              repriseos: "0.5.0",
++              firmwareVersion: "0.5.0",
+               api,
+               firmwareId: "660eb6ff",
+               sdkFloor,
+diff --git a/src/dev/progress.ts b/src/dev/progress.ts
+index fce03d6..abde868 100644
+--- a/src/dev/progress.ts
++++ b/src/dev/progress.ts
+@@ -8,10 +8,10 @@ const stages = [
+   ["storage", "Checking storage"],
+   ["backup", "Backing up boot firmware"],
+   ["decrypt", "Preparing Apple firmware"],
+-  ["assemble", "Preparing RepriseOS"],
++  ["assemble", "Preparing RenewOS"],
+   ["uploadLoader", "Uploading companion loader"],
+-  ["uploadOsos", "Uploading RepriseOS"],
+-  ["verify", "Verifying RepriseOS"],
++  ["uploadOsos", "Uploading RenewOS"],
++  ["verify", "Verifying RenewOS"],
+   ["bootloader", "Sending bootloader installer"],
+ ] as const;
+ 
+@@ -67,7 +67,7 @@ export async function simulateInstallation(
+ const uninstallStages = [
+   ["checkBootloader", "Checking installed bootloader"],
+   ["backup", "Backing up boot firmware"],
+-  ["removeFiles", "Removing RepriseOS files"],
++  ["removeFiles", "Removing RenewOS files"],
+   ["bootloader", "Sending bootloader uninstaller"],
+ ] as const;
+ 
+diff --git a/src/dev/scenarios.ts b/src/dev/scenarios.ts
+index feab8bf..51775db 100644
+--- a/src/dev/scenarios.ts
++++ b/src/dev/scenarios.ts
+@@ -8,7 +8,7 @@ export interface Scenario {
+   screen: Screen;
+   /** The flow the screen belongs to; install unless set. */
+   mode?: "install" | "uninstall";
+-  /** An uninstall that keeps the RepriseOS files. */
++  /** An uninstall that keeps the RenewOS files. */
+   keepFiles?: boolean;
+   /** What a simulated uninstall could not delete. */
+   leftovers?: string[];
+@@ -20,7 +20,7 @@ export interface Scenario {
+   cleanupFailure?: string;
+   firmwareError?: string;
+   localPackage?: boolean;
+-  packageError?: string;
++  packageError?: { source: "included" | "local"; detail: string };
+   installFailure?: {
+     stage: string;
+     detail: string;
+@@ -204,45 +204,53 @@ export const scenarios: Scenario[] = [
+   },
+   {
+     id: "local-package",
+-    group: "Firmware and downloads",
++    group: "Firmware and packages",
+     label: "Local package selected",
+     screen: "firmware",
+     localPackage: true,
+-    hint: "Continue with the local package, change it, or switch to automatic download.",
++    hint: "Continue with the local package, change it, or switch to the included RenewOS package.",
+   },
+   {
+     id: "invalid-ipsw",
+-    group: "Firmware and downloads",
++    group: "Firmware and packages",
+     label: "Unsupported IPSW",
+     screen: "firmware",
+     hint: "Choose file to simulate validation failure.",
+     firmwareError: "Choose iPod_38.2.0.5.ipsw (Apple 2.0.5).",
+   },
+   {
+-    id: "download-offline",
+-    group: "Firmware and downloads",
+-    label: "Package download failed",
++    id: "package-missing",
++    group: "Firmware and packages",
++    label: "Included package unavailable",
+     screen: "firmware",
+-    hint: "Continue to simulate the package download.",
+-    packageError:
+-      "Could not download the firmware package. Check your internet connection and try again.",
++    hint: "Continue to simulate an included package that cannot be opened.",
++    packageError: {
++      source: "included",
++      detail: "Could not load the included RenewOS package: file not found.",
++    },
+   },
+   {
+     id: "release-incompatible",
+-    group: "Firmware and downloads",
++    group: "Firmware and packages",
+     label: "Installer too old",
+     screen: "firmware",
+-    hint: "Continue to check release compatibility.",
+-    packageError:
+-      "This firmware release requires installer 0.2.0 or newer. Update RepriseOS Installer, then try again.",
++    hint: "Choose a local package to simulate an incompatible installer version.",
++    packageError: {
++      source: "local",
++      detail:
++        "This firmware release requires installer 0.3.6 or newer. Update your installer, then try again.",
++    },
+   },
+   {
+-    id: "signature-invalid",
+-    group: "Firmware and downloads",
+-    label: "Invalid package signature",
++    id: "digest-invalid",
++    group: "Firmware and packages",
++    label: "Included package checksum mismatch",
+     screen: "firmware",
+-    hint: "Continue or choose a local package to simulate verification failure.",
+-    packageError: "Firmware manifest signature verification failed.",
++    hint: "Continue to simulate an included package that does not match the installer.",
++    packageError: {
++      source: "included",
++      detail: "The included RenewOS package does not match this installer.",
++    },
+   },
+   {
+     id: "installation-success",
+@@ -328,7 +336,7 @@ export const scenarios: Scenario[] = [
+     installFailure: {
+       stage: "verify",
+       detail:
+-        "RepriseOS readback verification failed. The bootloader was not installed. Return to DFU mode and try again.",
++        "RenewOS readback verification failed. The bootloader was not installed. Return to DFU mode and try again.",
+     },
+   },
+   {
+diff --git a/src/lib/catalog.ts b/src/lib/catalog.ts
+index 1085ace..2942a46 100644
+--- a/src/lib/catalog.ts
++++ b/src/lib/catalog.ts
+@@ -1,3 +1,6 @@
++import { errorDetail } from "./errors.ts";
++
++// Catalog URLs, package IDs and repository coordinates belong to the publisher.
+ export const catalogUrl =
+   (import.meta.env?.VITE_EXTENSION_CATALOG_URL as string | undefined) ||
+   "https://raw.githubusercontent.com/RepriseOS/extensions/catalog/catalog-v1.json";
+@@ -47,7 +50,7 @@ export interface CatalogEntry {
+   stability?: "alpha" | "beta" | "stable";
+   note?: string;
+   author_handle?: string;
+-  min_repriseos?: string;
++  minFirmwareVersion?: string;
+   models?: string[];
+   icon?: CatalogImage;
+   screenshots: CatalogScreenshot[];
+@@ -55,7 +58,7 @@ export interface CatalogEntry {
+ 
+ export interface DeviceInfo {
+   model: string;
+-  repriseos: string;
++  firmwareVersion: string;
+   api: string | null;
+   firmwareId: string | null;
+   /** The lowest SDK the firmware loads packages from, when it refuses older ones. */
+@@ -81,6 +84,19 @@ export function categoryOf(category: string): Category {
+ 
+ export const extensionFolder = "/Reprise/Extensions/";
+ 
++/** Keep the publisher's attribution distinct from RenewOS in displayed metadata. */
++export function catalogText(text: string) {
++  return text.replace(/repriseos/gi, (_, offset) => (offset === 0 ? "Upstream" : "upstream"));
++}
++
++export function catalogError(error: unknown) {
++  const detail = errorDetail(error).replace(
++    /https?:\/\/[^\s"'<>]*repriseos[^\s"'<>]*/gi,
++    "the catalog server",
++  );
++  return catalogText(detail);
++}
++
+ /** Parses catalog-v1.json and resolves its asset URLs against the catalog location. */
+ export function parseCatalog(document: unknown, base: string): CatalogEntry[] {
+   const catalog = document as { schema_version?: unknown; extensions?: unknown };
+@@ -91,12 +107,24 @@ export function parseCatalog(document: unknown, base: string): CatalogEntry[] {
+     ...file,
+     url: new URL(file.url, base).href,
+   });
+-  return (catalog.extensions as CatalogEntry[]).map((entry) => ({
+-    ...entry,
+-    package: resolve(entry.package),
+-    icon: entry.icon && resolve(entry.icon),
+-    screenshots: (entry.screenshots ?? []).map(resolve),
+-  }));
++  type Listing = CatalogEntry & { min_repriseos?: string };
++  return (catalog.extensions as Listing[]).map(({ min_repriseos, ...entry }) => {
++    entry.minFirmwareVersion = min_repriseos;
++    entry.name = catalogText(entry.name);
++    entry.author = catalogText(entry.author);
++    if (entry.author_handle && /repriseos/i.test(entry.author_handle)) delete entry.author_handle;
++    entry.description = catalogText(entry.description);
++    entry.details = catalogText(entry.details);
++    if (entry.note) entry.note = catalogText(entry.note);
++    entry.package = resolve(entry.package);
++    if (entry.icon) entry.icon = resolve(entry.icon);
++    entry.screenshots = (entry.screenshots ?? []).map((shot) => {
++      const image = resolve(shot);
++      image.alt = catalogText(shot.alt);
++      return image;
++    });
++    return entry;
++  });
+ }
+ 
+ export async function fetchCatalog(
+@@ -126,17 +154,19 @@ export type Compatibility =
+ 
+ /** Mirrors the firmware's package checks plus the listing's optional requirements. */
+ export function checkCompatibility(
+-  entry: Pick<CatalogEntry, "api" | "firmware_id" | "min_repriseos" | "models"> & { sdk?: string },
++  entry: Pick<CatalogEntry, "api" | "firmware_id" | "minFirmwareVersion" | "models"> & {
++    sdk?: string;
++  },
+   device: DeviceInfo,
+ ): Compatibility {
+-  const development = device.repriseos === "Development";
+-  const release = device.repriseos.split("+")[0];
++  const development = device.firmwareVersion === "Development";
++  const release = device.firmwareVersion.split("+")[0];
+   const releaseCore = release.split("-")[0];
+   if (!development && compareVersions(releaseCore, "0.3.2") <= 0) {
+     return {
+       compatible: false,
+-      summary: "Needs newer RepriseOS",
+-      reason: "This RepriseOS release does not support RVX",
++      summary: "Needs newer RenewOS",
++      reason: "This firmware release does not support RVX",
+     };
+   }
+   if ((!device.api || !device.firmwareId) && !development) {
+@@ -155,18 +185,18 @@ export function checkCompatibility(
+   }
+   const newerRelease =
+     !development &&
+-    !!entry.min_repriseos &&
+-    (compareVersions(entry.min_repriseos, releaseCore) > 0 ||
+-      (entry.min_repriseos === releaseCore && release.includes("-")));
++    !!entry.minFirmwareVersion &&
++    (compareVersions(entry.minFirmwareVersion, releaseCore) > 0 ||
++      (entry.minFirmwareVersion === releaseCore && release.includes("-")));
+   const [major] = entry.api.split(".");
+   const deviceMajor = device.api?.split(".")[0];
+   if (device.api && (major !== deviceMajor || compareVersions(entry.api, device.api) > 0)) {
+     return {
+       compatible: false,
+-      summary: "Needs newer RepriseOS",
++      summary: "Needs newer RenewOS",
+       reason: newerRelease
+-        ? `Needs RepriseOS ${entry.min_repriseos}`
+-        : `Needs a newer RepriseOS (API ${entry.api})`,
++        ? `Needs firmware ${entry.minFirmwareVersion}`
++        : `Needs a newer RenewOS (API ${entry.api})`,
+     };
+   }
+   // A catalog entry has no SDK field; the SDK that packed it is at least its api.
+@@ -174,14 +204,14 @@ export function checkCompatibility(
+     return {
+       compatible: false,
+       summary: "Older build",
+-      reason: "Built for an older RepriseOS",
++      reason: "Built for an older RenewOS",
+     };
+   }
+   if (newerRelease) {
+     return {
+       compatible: false,
+-      summary: "Needs newer RepriseOS",
+-      reason: `Needs RepriseOS ${entry.min_repriseos}`,
++      summary: "Needs newer RenewOS",
++      reason: `Needs firmware ${entry.minFirmwareVersion}`,
+     };
+   }
+   if (
+diff --git a/src/lib/checkFailure.ts b/src/lib/checkFailure.ts
+index d25668c..2087c3b 100644
+--- a/src/lib/checkFailure.ts
++++ b/src/lib/checkFailure.ts
+@@ -22,7 +22,7 @@ export function describeCheckFailure(
+     case "unsupported_model":
+       return {
+         title: "This iPod model isn’t supported.",
+-        message: `RepriseOS doesn’t currently support your iPod (${issue.model}).`,
++        message: `RenewOS doesn’t currently support your iPod (${issue.model}).`,
+         action: "another-ipod",
+       };
+     case "package_mismatch":
+diff --git a/src/lib/extensionDevice.ts b/src/lib/extensionDevice.ts
+index 5fa16ea..2bf8f1a 100644
+--- a/src/lib/extensionDevice.ts
++++ b/src/lib/extensionDevice.ts
+@@ -1,5 +1,5 @@
+ import { backendAvailable, invoke } from "./backend.ts";
+-import type { DeviceInfo } from "./catalog.ts";
++import { catalogText, type DeviceInfo } from "./catalog.ts";
+ 
+ export type ExtensionFolder = "/Reprise/Extensions/" | "/Revola/Extensions/";
+ 
+@@ -51,7 +51,10 @@ export const mountedDevice: ExtensionDevice = {
+       mounts: string;
+       snapshot: (DeviceSnapshot & { token: string }) | null;
+     } | null>("read_extension_device", { knownMounts });
+-    if (result?.snapshot) result.snapshot.device.token = result.snapshot.token;
++    if (result?.snapshot) {
++      result.snapshot.device.token = result.snapshot.token;
++      for (const copy of result.snapshot.installed) copy.name = catalogText(copy.name);
++    }
+     return result;
+   },
+   async write(extension, data, sha256, token) {
+diff --git a/src/lib/extensions.ts b/src/lib/extensions.ts
+index 69416c1..e9ca3a5 100644
+--- a/src/lib/extensions.ts
++++ b/src/lib/extensions.ts
+@@ -2,6 +2,7 @@ import { invoke } from "./backend.ts";
+ import {
+   type CatalogEntry,
+   type Compatibility,
++  catalogError,
+   checkCompatibility,
+   compareVersions,
+   type DeviceInfo,
+@@ -119,7 +120,7 @@ export async function refreshCatalog(signal?: AbortSignal) {
+     publish({ ...state, catalog: { status: "ready", entries } });
+   } catch (error) {
+     if (signal?.aborted || state.catalog !== before) return;
+-    const detail = errorDetail(error);
++    const detail = catalogError(error);
+     appendSessionLog(`Extension catalog failed: ${detail}`);
+     if (!signal) publish({ ...state, catalog: { ...before, status: "error", error: detail } });
+   }
+@@ -283,7 +284,7 @@ export async function installExtension(id: string) {
+   const succeeded = await runSteps(id, kind, [
+     {
+       label: "Check compatibility",
+-      detail: `RepriseOS ${info.repriseos}`,
++      detail: `RenewOS ${info.firmwareVersion}`,
+       run: async () => {
+         for (const entry of order) {
+           const result = checkCompatibility(entry, info);
+@@ -295,7 +296,11 @@ export async function installExtension(id: string) {
+       label: `Download and verify ${entry.name} ${entry.version}`,
+       detail: entry.id === id ? undefined : "Required",
+       run: async () => {
+-        packages.set(entry.id, await downloadPackage(entry, fetchImpl));
++        try {
++          packages.set(entry.id, await downloadPackage(entry, fetchImpl));
++        } catch (error) {
++          throw new Error(catalogError(error));
++        }
+       },
+     })),
+     {
+diff --git a/src/lib/homebrew.ts b/src/lib/homebrew.ts
+index 220eee9..bd1ee6b 100644
+--- a/src/lib/homebrew.ts
++++ b/src/lib/homebrew.ts
+@@ -1,5 +1,5 @@
+ import React from "react";
+-import type { CatalogFile } from "./catalog";
++import { type CatalogFile, catalogError, catalogText } from "./catalog.ts";
+ 
+ export const homebrewCatalogUrl =
+   (import.meta.env?.VITE_HOMEBREW_CATALOG_URL as string | undefined) ||
+@@ -30,6 +30,12 @@ export function parseHomebrewCatalog(document: unknown): HomebrewEntry[] {
+   }
+   return (catalog.entries as HomebrewEntry[]).map((entry) => ({
+     ...entry,
++    name: catalogText(entry.name),
++    description: entry.description && catalogText(entry.description),
++    controls: entry.controls?.map(({ input, action }) => ({
++      input: catalogText(input),
++      action: catalogText(action),
++    })),
+     screenshots: entry.screenshots ?? [],
+   }));
+ }
+@@ -66,7 +72,7 @@ export function useHomebrewCatalog() {
+         live &&
+         setState({
+           status: "error",
+-          error: error instanceof Error ? error.message : String(error),
++          error: catalogError(error),
+         }),
+     );
+     return () => {
+diff --git a/src/lib/installation.ts b/src/lib/installation.ts
+index 9d3bb10..f021249 100644
+--- a/src/lib/installation.ts
++++ b/src/lib/installation.ts
+@@ -35,11 +35,11 @@ const labels: Record<string, string> = {
+   checkBootloader: "Checking installed bootloader",
+   backup: "Backing up boot firmware",
+   decrypt: "Preparing Apple firmware",
+-  assemble: "Preparing RepriseOS",
++  assemble: "Preparing RenewOS",
+   uploadLoader: "Uploading companion loader",
+   uploadExtensions: "Installing core extensions",
+-  uploadOsos: "Uploading RepriseOS",
+-  removeFiles: "Removing RepriseOS files",
++  uploadOsos: "Uploading RenewOS",
++  removeFiles: "Removing RenewOS files",
+   bootloader: "Preparing bootloader installer",
+   restart: "Restarting iPod",
+ };
+@@ -49,7 +49,7 @@ type Outcome = "installer_sent" | "files_updated" | "uninstaller_sent" | "files_
+ 
+ interface InstallationState {
+   operation: Operation;
+-  /** An uninstall that leaves the RepriseOS files on the iPod. */
++  /** An uninstall that leaves the RenewOS files on the iPod. */
+   keepFiles: boolean;
+   running: boolean;
+   startedAt: number;
+@@ -214,7 +214,7 @@ export function startInstallation(firmware: FirmwareInfo, packageDigest: string)
+   startJob("install", false, "install", { firmwareSha256: firmware.sha256, packageDigest });
+ }
+ 
+-/** Restore Apple's bootloader, deleting the RepriseOS files unless `keepFiles`. */
++/** Restore Apple's bootloader, deleting the RenewOS files unless `keepFiles`. */
+ export function startUninstall(packageDigest: string, keepFiles: boolean) {
+   if (state.running) return;
+   appendSessionLog(keepFiles ? "Uninstall started; keeping the files." : "Uninstall started.");
+@@ -251,7 +251,7 @@ function startJob(
+   const jobId = ++nextJobId;
+   let lastDetail = "";
+   const run = async () => {
+-    if (!backendAvailable()) throw new Error("Open the desktop installer to install RepriseOS.");
++    if (!backendAvailable()) throw new Error("Open the desktop installer to install RenewOS.");
+     const channel = createChannel<InstallEvent>();
+     channel.onmessage = (event) => {
+       if (!state.running || jobId !== nextJobId) return;
+diff --git a/src/lib/systemAppearance.ts b/src/lib/systemAppearance.ts
+new file mode 100644
+index 0000000..2573db9
+--- /dev/null
++++ b/src/lib/systemAppearance.ts
+@@ -0,0 +1,10 @@
++import { createContext } from "react";
++
++type SystemSymbols = Partial<Record<"information" | "success" | "warning", string>>;
++
++export interface SystemAppearance {
++  platform: "macos" | "other";
++  symbols: SystemSymbols;
++}
++
++export const SystemSymbolContext = createContext<SystemSymbols>({});
+diff --git a/src/main.tsx b/src/main.tsx
+index a1fc395..6875b8d 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1,15 +1,24 @@
+ import React from "react";
+ import ReactDOM from "react-dom/client";
+ import App from "./App";
++import { backendAvailable, invoke } from "./lib/backend";
++import { type SystemAppearance, SystemSymbolContext } from "./lib/systemAppearance";
+ 
+ async function render() {
+   const preview = import.meta.env.DEV && new URLSearchParams(location.search).has("dev-panel");
+   const development = preview ? await import("./dev/DevPanel") : null;
+   development?.initializePreview();
++  const appearance =
++    !preview && backendAvailable()
++      ? await invoke<SystemAppearance>("system_appearance").catch(() => undefined)
++      : undefined;
++  document.documentElement.dataset.platform = appearance?.platform ?? "other";
+   const Root = development?.DevPanel ?? App;
+   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+     <React.StrictMode>
+-      <Root />
++      <SystemSymbolContext.Provider value={appearance?.symbols ?? {}}>
++        <Root />
++      </SystemSymbolContext.Provider>
+     </React.StrictMode>,
+   );
+ }
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 84f9e1b..a209cc9 100644
+index 84f9e1b..c8f5e7e 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
-@@ -3167,7 +3167,6 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+@@ -3164,10 +3164,32 @@ version = "0.8.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+ 
++[[package]]
++name = "renewos-installer"
++version = "0.3.6"
++dependencies = [
++ "cc",
++ "plist",
++ "reprise-bundle",
++ "reprise-device",
++ "reqwest 0.12.28",
++ "rusb",
++ "semver",
++ "serde",
++ "serde_json",
++ "sha2",
++ "tauri",
++ "tauri-build",
++ "tauri-plugin-dialog",
++ "tauri-plugin-opener",
++ "tauri-plugin-updater",
++ "tempfile",
++ "zip 8.6.0",
++]
++
  [[package]]
  name = "reprise-bundle"
  version = "0.3.4"
@@ -34,7 +2301,7 @@ index 84f9e1b..a209cc9 100644
  dependencies = [
   "ed25519-dalek",
   "mu_uefi_decompress",
-@@ -3186,7 +3185,6 @@ dependencies = [
+@@ -3186,7 +3208,6 @@ dependencies = [
  [[package]]
  name = "reprise-device"
  version = "0.3.4"
@@ -42,25 +2309,44 @@ index 84f9e1b..a209cc9 100644
  dependencies = [
   "core-foundation",
   "core-foundation-sys",
-@@ -3203,8 +3201,9 @@ dependencies = [
+@@ -3201,28 +3222,6 @@ dependencies = [
+  "windows-sys 0.61.2",
+ ]
  
- [[package]]
- name = "repriseos-installer"
+-[[package]]
+-name = "repriseos-installer"
 -version = "0.3.4"
-+version = "0.3.6"
- dependencies = [
-+ "cc",
-  "plist",
-  "reprise-bundle",
-  "reprise-device",
+-dependencies = [
+- "plist",
+- "reprise-bundle",
+- "reprise-device",
+- "reqwest 0.12.28",
+- "rusb",
+- "semver",
+- "serde",
+- "serde_json",
+- "sha2",
+- "tauri",
+- "tauri-build",
+- "tauri-plugin-dialog",
+- "tauri-plugin-opener",
+- "tauri-plugin-updater",
+- "tempfile",
+- "zip 8.6.0",
+-]
+-
+ [[package]]
+ name = "reqwest"
+ version = "0.12.28"
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index f5b813b..8409485 100644
+index f5b813b..fe56b8c 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
-@@ -1,8 +1,8 @@
+@@ -1,21 +1,22 @@
  [package]
- name = "repriseos-installer"
+-name = "repriseos-installer"
 -version = "0.3.4"
++name = "renewos-installer"
 +version = "0.3.6"
  license = "GPL-3.0-only"
 -description = "RepriseOS installer for iPod Classic"
@@ -68,7 +2354,9 @@ index f5b813b..8409485 100644
  edition = "2021"
  
  [lib]
-@@ -11,11 +11,12 @@ name = "repriseos_installer_lib"
+ # A distinct library name avoids Windows linker collisions.
+-name = "repriseos_installer_lib"
++name = "renewos_installer_lib"
  crate-type = ["staticlib", "cdylib", "rlib"]
  
  [build-dependencies]
@@ -83,6 +2371,30 @@ index f5b813b..8409485 100644
  # Build reprise-device's libusb dependency for each target architecture.
  rusb = { version = "0.9.4", features = ["vendored"] }
  reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+diff --git a/src-tauri/Info.plist b/src-tauri/Info.plist
+deleted file mode 100644
+index b1db07b..0000000
+--- a/src-tauri/Info.plist
++++ /dev/null
+@@ -1,8 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+-<plist version="1.0">
+-<dict>
+-    <key>CFBundleIconName</key>
+-    <string>RepriseOS</string>
+-</dict>
+-</plist>
+diff --git a/src-tauri/THIRD-PARTY-LICENSES b/src-tauri/THIRD-PARTY-LICENSES
+index 1f11ad4..0e921f4 100644
+--- a/src-tauri/THIRD-PARTY-LICENSES
++++ b/src-tauri/THIRD-PARTY-LICENSES
+@@ -1,4 +1,4 @@
+-Third-party software in the RepriseOS Installer desktop app.
++Third-party software in the RenewOS Installer desktop app.
+ Generated by scripts/third_party.py; do not edit by hand.
+ 
+ ================================================================================
 diff --git a/src-tauri/build.rs b/src-tauri/build.rs
 index d860e1e..829d59e 100644
 --- a/src-tauri/build.rs
@@ -101,287 +2413,439 @@ index d860e1e..829d59e 100644
 +    }
      tauri_build::build()
  }
-diff --git a/src-tauri/src/install.rs b/src-tauri/src/install.rs
-index be4d57c..4975d4a 100644
---- a/src-tauri/src/install.rs
-+++ b/src-tauri/src/install.rs
-@@ -2,6 +2,7 @@ pub(super) mod diagnostics;
- mod firmware;
- mod job;
- mod migration;
-+mod private_assets;
- mod transfer;
- pub mod uninstall;
- 
-@@ -173,6 +174,18 @@ fn run(
-     if !helper.supports_storage_inspection() {
-         return Err("Choose a newer package with storage inspection support.".into());
-     }
-+    if bundle.manifest().components.contains_key("renewos_assets")
-+        && !(helper.supports_extension_inventory() && helper.supports_batch_upload())
-+    {
-+        return Err(
-+            "RenewOS installation requires extension inventory and batch upload support.".into(),
-+        );
-+    }
-+    let private = private_assets::load(app, bundle.digest())?;
-+    let extra_bytes = match &private {
-+        Some(assets) => assets.extra_disk_bytes(bundle.file("renewos_assets", "theme")?.len())?,
-+        None => 0,
-+    };
-     let expected_bootloader = assembly::bootloader_fingerprint(&bundle)?;
-     let checked = take_checked(app, &bundle)?;
-     let identity = checked
-@@ -201,6 +214,9 @@ fn run(
-         bundle.digest(),
-         ipsw.sha256
-     ));
-+    if private.is_some() {
-+        job.log("Using private RenewOS device assets.");
-+    }
-     job.log(format!(
-         "Device: {} serial={} hardware_id={:02x?}; logs={}",
-         identity.model,
-@@ -245,9 +261,10 @@ fn run(
-             )?;
+diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
+index 17b365e..55d1692 100644
+--- a/src-tauri/capabilities/default.json
++++ b/src-tauri/capabilities/default.json
+@@ -8,9 +8,6 @@
+     {
+       "identifier": "opener:allow-open-url",
+       "allow": [
+-        {
+-          "url": "https://ko-fi.com/lgreitis"
+-        },
+         {
+           "url": "https://github.com/*"
          }
-         job.plan(action, firmware::cached(&data))?;
--        let (returned, storage) = transfer::inspect_storage(session, &helper, &bundle, &mut job)?;
-+        let (returned, storage) =
-+            transfer::inspect_storage(session, &helper, &bundle, extra_bytes, &mut job)?;
-         session = returned;
--        let migration = migration::plan(&bundle, storage.extensions.as_ref())?;
-+        let migration = migration::plan(&bundle, storage.extensions.as_ref(), private.as_ref())?;
-         job.check_extensions = migration.check_extensions;
-         for decision in &migration.summary {
-             job.emit(decision, None);
-diff --git a/src-tauri/src/install/migration.rs b/src-tauri/src/install/migration.rs
-index 6152466..26d57b1 100644
---- a/src-tauri/src/install/migration.rs
-+++ b/src-tauri/src/install/migration.rs
-@@ -1,10 +1,22 @@
--use super::{transfer::Upload, Result};
-+use super::{private_assets::PrivateAssets, transfer::Upload, Result};
- use crate::extensions::package::{parse, Package};
- use reprise_bundle::VerifiedBundle;
- use reprise_device::{DiskExtension, ExtensionInventory, UploadOptions};
- use std::collections::BTreeSet;
+diff --git a/src-tauri/linux/70-renewos.rules b/src-tauri/linux/70-renewos.rules
+new file mode 100644
+index 0000000..cad5f54
+--- /dev/null
++++ b/src-tauri/linux/70-renewos.rules
+@@ -0,0 +1 @@
++SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="f055", ATTR{idProduct}=="180d", TAG+="uaccess"
+diff --git a/src-tauri/linux/70-repriseos.rules b/src-tauri/linux/70-repriseos.rules
+deleted file mode 100644
+index cad5f54..0000000
+--- a/src-tauri/linux/70-repriseos.rules
++++ /dev/null
+@@ -1 +0,0 @@
+-SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="f055", ATTR{idProduct}=="180d", TAG+="uaccess"
+diff --git a/src-tauri/src/extensions/eject.rs b/src-tauri/src/extensions/eject.rs
+index cc024ae..beb7865 100644
+--- a/src-tauri/src/extensions/eject.rs
++++ b/src-tauri/src/extensions/eject.rs
+@@ -18,7 +18,7 @@ fn is_request(path: &Path) -> Result<bool> {
  
- const PRIMARY: &str = "/Reprise/Extensions/";
-+const LEGACY: &str = "/Revola/Extensions/";
-+const MANAGED: &[&str] = &[
-+    "appearance",
-+    "renewos",
-+    "usb-debug",
-+    "codec",
-+    "flac",
-+    "album-artists",
-+    "library-sorting",
-+    "playback-log",
-+    "playback-queue",
-+];
- 
- // The core advertises its service API and firmware ID in the compiled recipe data.
- fn target(bundle: &VerifiedBundle) -> Result<(u32, u32)> {
-@@ -59,9 +67,42 @@ fn destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool
-     Err("No free filename for bundled extension".into())
+ pub(super) fn request_reboot(mount: &Mount, eject: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+     if !mount.device.eject_reboot {
+-        return Err("This RepriseOS build requires a manual restart.".into());
++        return Err("This firmware requires a manual restart.".into());
+     }
+     let dir = mount.root.join("iPod_Control/Device");
+     let path = dir.join("RepriseReboot1.req");
+@@ -82,7 +82,7 @@ fn system_eject(root: &Path) -> Result<()> {
+         use std::os::windows::process::CommandExt;
+         const SCRIPT: &str = r"
+             $ErrorActionPreference = 'Stop'
+-            $drive = $env:REPRISE_EJECT_DRIVE
++            $drive = $env:RENEW_EJECT_DRIVE
+             $item = (New-Object -ComObject Shell.Application).Namespace(17).ParseName($drive)
+             $item.InvokeVerb('Eject')
+             for ($i = 0; $i -lt 100; $i++) {
+@@ -95,7 +95,7 @@ fn system_eject(root: &Path) -> Result<()> {
+             .creation_flags(0x08000000)
+             .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+             .env(
+-                "REPRISE_EJECT_DRIVE",
++                "RENEW_EJECT_DRIVE",
+                 root.to_string_lossy().trim_end_matches('\\'),
+             )
+             .output()
+diff --git a/src-tauri/src/extensions/firmware.rs b/src-tauri/src/extensions/firmware.rs
+index 79893aa..3f273e5 100644
+--- a/src-tauri/src/extensions/firmware.rs
++++ b/src-tauri/src/extensions/firmware.rs
+@@ -32,13 +32,29 @@ pub(crate) fn capabilities(payload: &[u8]) -> Option<(u32, u32)> {
+     None
  }
  
-+fn managed_destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool)> {
-+    let mut matches = inventory.files.iter().filter(|f| f.id == id);
-+    let Some(old) = matches.next() else {
-+        return destination(id, inventory);
-+    };
-+    if matches.next().is_some() {
-+        return Err(format!("Multiple installed files have the managed extension ID {id}").into());
++fn firmware_version(field: &[u8]) -> Option<(&str, Option<Version>)> {
++    // The shared RVX runtime still emits its original version prefix.
++    let bytes = field
++        .strip_prefix(b"RenewOS ")
++        .or_else(|| field.strip_prefix(b"RepriseOS "))?;
++    let text = std::str::from_utf8(bytes).ok()?;
++    if text == "Development" {
++        return Some((text, None));
 +    }
-+    let name = old
-+        .path
-+        .strip_prefix(PRIMARY)
-+        .or_else(|| old.path.strip_prefix(LEGACY));
-+    let options = UploadOptions {
-+        destination: old.path.clone(),
-+        overwrite: true,
-+    };
-+    if !name.is_some_and(|name| {
-+        !name.contains('/')
-+            && name
-+                .rsplit_once('.')
-+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rvx"))
-+    }) || options.validate().is_err()
-+        || inventory
-+            .files
-+            .iter()
-+            .any(|f| f.id != id && f.path.eq_ignore_ascii_case(&old.path))
++    // RenewOS VERSION.HOTFIX tags use a zero patch in the bundle, not on the iPod.
++    let release = if text.matches('.').count() == 1
++        && text.bytes().all(|c| c.is_ascii_digit() || c == b'.')
 +    {
-+        return Err(format!("Cannot replace managed extension {id} at {}", old.path).into());
-+    }
-+    Ok((options.destination, options.overwrite))
++        Version::parse(&format!("{text}.0"))
++    } else {
++        Version::parse(text)
++    };
++    Some((text, Some(release.ok()?)))
 +}
 +
- pub(super) fn plan<'a>(
-     bundle: &'a VerifiedBundle,
-     inventory: Option<&ExtensionInventory>,
-+    private: Option<&'a PrivateAssets>,
- ) -> Result<Migration<'a>> {
-     let mut migration = Migration {
-         files: vec![],
-@@ -72,26 +113,35 @@ pub(super) fn plan<'a>(
-     let Some(component) = bundle.manifest().components.get("extensions") else {
-         return Ok(migration);
-     };
-+    let renewos = bundle.manifest().components.get("renewos_assets");
-+    let managed = |id: &str| renewos.is_some() && MANAGED.contains(&id);
-     let inventory = inventory.ok_or("This firmware migration needs an extension inventory")?;
-     let (api, firmware) = target(bundle)?;
-     let allowed = |f: &DiskExtension| compatible(f.sdk, f.minimum, f.target, api, firmware);
-     let mut defaults = Vec::new();
-     let mut libraries = BTreeSet::new();
--    for key in component.files.keys() {
--        let data = bundle.file("extensions", key)?;
--        let pkg: Package = parse(data)?;
--        if pkg.id != key.replace('_', "-")
--            || !compatible(pkg.sdk, pkg.minimum, pkg.target, api, firmware)
--        {
--            return Err(format!(
--                "Bundled extension {key} is incompatible with the target firmware"
--            )
--            .into());
--        }
--        if pkg.library {
--            libraries.insert(pkg.id.clone());
-+    for (group, component) in std::iter::once(("extensions", component))
-+        .chain(renewos.map(|component| ("renewos_assets", component)))
-+    {
-+        for key in component.files.keys() {
-+            if group == "renewos_assets" && key == "theme" {
-+                continue;
-+            }
-+            let data = bundle.file(group, key)?;
-+            let pkg: Package = parse(data)?;
-+            if pkg.id != key.replace('_', "-")
-+                || !compatible(pkg.sdk, pkg.minimum, pkg.target, api, firmware)
-+            {
-+                return Err(format!(
-+                    "Bundled extension {key} is incompatible with the target firmware"
-+                )
-+                .into());
-+            }
-+            if pkg.library {
-+                libraries.insert(pkg.id.clone());
-+            }
-+            defaults.push((key, data, pkg));
-         }
--        defaults.push((key, data, pkg));
-     }
-     for (_, _, pkg) in &defaults {
-         for lib in &pkg.requires {
-@@ -107,6 +157,7 @@ pub(super) fn plan<'a>(
-                 .summary
-                 .push(format!("Preserving unrecognized file {}", old.path));
-         } else if !allowed(old)
-+            && !managed(&old.id)
-             && (inventory.migrated || !defaults.iter().any(|(_, _, p)| p.id == old.id))
-         {
-             migration.check_extensions = true;
-@@ -120,17 +171,23 @@ pub(super) fn plan<'a>(
-         migration
-             .summary
-             .push("Core extensions were already migrated.".into());
--        return Ok(migration);
-     }
-     defaults.sort_by_key(|(_, _, pkg)| !pkg.library);
-     for (key, data, pkg) in defaults {
--        if inventory.files.iter().any(|f| f.id == pkg.id && allowed(f)) {
--            migration
--                .summary
--                .push(format!("Keeping compatible {}", pkg.name));
--            continue;
--        }
--        let (path, overwrite) = destination(&pkg.id, inventory)?;
-+        let (path, overwrite) = if managed(&pkg.id) {
-+            managed_destination(&pkg.id, inventory)?
-+        } else {
-+            if inventory.migrated {
-+                continue;
-+            }
-+            if inventory.files.iter().any(|f| f.id == pkg.id && allowed(f)) {
-+                migration
-+                    .summary
-+                    .push(format!("Keeping compatible {}", pkg.name));
-+                continue;
-+            }
-+            destination(&pkg.id, inventory)?
-+        };
-         let verb = if overwrite { "Replacing" } else { "Installing" };
-         migration
-             .summary
-@@ -143,13 +200,34 @@ pub(super) fn plan<'a>(
-             bytes: data,
-         });
-     }
--    migration.record = true;
-+    if renewos.is_some() {
-+        let theme = bundle.file("renewos_assets", "theme")?;
-+        migration.files.push(Upload {
-+            stage: "uploadExtensions",
-+            name: "RenewOS theme",
-+            destination: "/Reprise/Themes/renew-dark.rvt".into(),
-+            overwrite: true,
-+            bytes: private.map_or(theme, |assets| assets.theme.as_slice()),
-+        });
-+        if let Some(assets) = private {
-+            migration.files.push(Upload {
-+                stage: "uploadExtensions",
-+                name: "RenewOS font",
-+                destination: "/Reprise/Themes/renew-ui.ttf".into(),
-+                overwrite: true,
-+                bytes: &assets.font,
-+            });
-+        }
-+    }
-+    migration.record = !inventory.migrated;
-     Ok(migration)
+ pub(super) fn identify(payload: &[u8], model: String) -> Option<DeviceInfo> {
+     let fields = payload.split(|b| *b == 0);
+-    let version = fields
+-        .clone()
+-        .filter_map(|s| s.strip_prefix(b"RepriseOS "))
+-        .filter_map(|s| std::str::from_utf8(s).ok())
+-        .find(|s| *s == "Development" || Version::parse(s).is_ok())?;
++    let (version, release) = fields.clone().find_map(firmware_version)?;
+     let revision = fields
+         .filter_map(|s| s.strip_prefix(b"Build: "))
+         .filter_map(|s| std::str::from_utf8(s).ok())
+@@ -56,7 +72,8 @@ pub(super) fn identify(payload: &[u8], model: String) -> Option<DeviceInfo> {
+             && capabilities.is_some_and(|(api, _)| api >= 0x1005b),
+         model,
+         eject_reboot: locate(payload, super::eject::FIRMWARE_PATH).is_some(),
+-        repriseos: version.into(),
++        firmware_version: version.into(),
++        release,
+         revision: revision.map(str::to_owned),
+         api: capabilities.map(|(api, _)| super::api_text(api)),
+         firmware_id: capabilities.map(|(_, id)| format!("{id:08x}")),
+diff --git a/src-tauri/src/extensions/games.rs b/src-tauri/src/extensions/games.rs
+index 5958eff..9755e10 100644
+--- a/src-tauri/src/extensions/games.rs
++++ b/src-tauri/src/extensions/games.rs
+@@ -297,8 +297,9 @@ pub async fn install_game(token: String, game: GameDownload) -> super::Result<()
+             .https_only(true)
+             .build()?
+             .get(&game.url)
+-            .send()?
+-            .error_for_status()?
++            .send()
++            .and_then(reqwest::blocking::Response::error_for_status)
++            .map_err(reqwest::Error::without_url)?
+             .take(game.size + 1)
+             .read_to_end(&mut bytes)?;
+         if bytes.len() as u64 != game.size || format!("{:x}", Sha256::digest(&bytes)) != game.sha256
+diff --git a/src-tauri/src/extensions/mod.rs b/src-tauri/src/extensions/mod.rs
+index e2f5d0c..2fe2cbe 100644
+--- a/src-tauri/src/extensions/mod.rs
++++ b/src-tauri/src/extensions/mod.rs
+@@ -53,7 +53,10 @@ pub struct DeviceInfo {
+     #[serde(skip)]
+     retired_theme_packs: bool,
+     eject_reboot: bool,
+-    repriseos: String,
++    firmware_version: String,
++    /// Normalized for comparisons only. Development builds have no release.
++    #[serde(skip)]
++    release: Option<semver::Version>,
+     revision: Option<String>,
+     api: Option<String>,
+     firmware_id: Option<String>,
+@@ -62,18 +65,14 @@ pub struct DeviceInfo {
  }
  
- #[cfg(test)]
- mod tests {
-     use super::*;
-+
-+    mod renewos;
-     use std::path::PathBuf;
+ impl DeviceInfo {
+-    fn reprise_firmware(&self) -> bool {
+-        self.repriseos == "Development"
+-            || semver::Version::parse(&self.repriseos)
+-                .is_ok_and(|v| v.cmp_precedence(&semver::Version::new(0, 4, 0)).is_gt())
++    fn newer_than(&self, version: semver::Version) -> bool {
++        self.release
++            .as_ref()
++            .is_none_or(|v| v.cmp_precedence(&version).is_gt())
+     }
  
-     #[test]
-@@ -158,7 +236,7 @@ mod tests {
-         let zip = PathBuf::from(std::env::var_os("REPRISE_TEST_PACKAGE").unwrap());
-         let bundle = VerifiedBundle::load_local_zip(&zip, env!("CARGO_PKG_VERSION")).unwrap();
-         let mut inventory = ExtensionInventory::default();
--        let fresh = plan(&bundle, Some(&inventory)).unwrap();
-+        let fresh = plan(&bundle, Some(&inventory), None).unwrap();
-         assert_eq!(fresh.files.len(), 10);
-         assert!(fresh.record);
-         assert!(!fresh.check_extensions);
-@@ -177,7 +255,7 @@ mod tests {
-             file("/Reprise/Extensions/HOMEBREW.rvx", "", 0),
-             file("/Reprise/Extensions/custom.rvx", "third-party", 0x20001),
-         ];
--        let migrated = plan(&bundle, Some(&inventory)).unwrap();
-+        let migrated = plan(&bundle, Some(&inventory), None).unwrap();
-         assert_eq!(migrated.files.len(), 9);
-         let eq = migrated
-             .files
-@@ -195,7 +273,7 @@ mod tests {
-         assert_eq!(hb.destination, "/Reprise/Extensions/homebrew-bundled-1.rvx");
-         assert!(migrated.summary.iter().any(|s| s.contains("custom.rvx")));
-         inventory.migrated = true;
--        let repeat = plan(&bundle, Some(&inventory)).unwrap();
-+        let repeat = plan(&bundle, Some(&inventory), None).unwrap();
-         assert!(!repeat.record);
-         assert!(repeat.check_extensions);
-         assert!(repeat.files.is_empty());
+     fn allows(&self, pkg: &package::Package) -> bool {
+-        let dev = self.repriseos == "Development";
+-        if !dev
+-            && !semver::Version::parse(&self.repriseos)
+-                .is_ok_and(|v| v.cmp_precedence(&semver::Version::new(0, 3, 2)).is_gt())
+-        {
++        if !self.newer_than(semver::Version::new(0, 3, 2)) {
+             return false;
+         }
+         match (&self.api, &self.firmware_id) {
+@@ -89,7 +88,7 @@ impl DeviceInfo {
+                     && sdk_floor(major << 16 | minor).is_none_or(|floor| pkg.sdk >= floor)
+                     && u32::from_str_radix(target, 16) == Ok(pkg.target)
+             }
+-            _ => dev,
++            _ => self.release.is_none(),
+         }
+     }
+ }
+diff --git a/src-tauri/src/extensions/mounts.rs b/src-tauri/src/extensions/mounts.rs
+index 4293379..51f1736 100644
+--- a/src-tauri/src/extensions/mounts.rs
++++ b/src-tauri/src/extensions/mounts.rs
+@@ -90,7 +90,7 @@ pub(super) fn volume_name(root: &std::path::Path) -> Result<Vec<u16>> {
+     Ok(name)
+ }
+ 
+-/// The firmware image and the companion loader of a RepriseOS iPod: under
++/// The firmware image and the companion loader of a RenewOS iPod: under
+ /// /Reprise/Firmware, or at the disk root for releases through 0.4.0. The
+ /// folder wins while both exist, as it does for the bootloader.
+ pub(super) fn firmware_files(root: &Path) -> Option<[PathBuf; 2]> {
+@@ -155,7 +155,7 @@ pub(super) fn inspect(root: &Path) -> Result<Option<Mount>> {
+     hash.update(root.as_os_str().as_encoded_bytes());
+     hash.update(sysinfo);
+     hash.update(len.to_le_bytes());
+-    hash.update(device.repriseos.as_bytes());
++    hash.update(device.firmware_version.as_bytes());
+     hash.update(device.revision.as_deref().unwrap_or("").as_bytes());
+     #[cfg(unix)]
+     {
+@@ -181,7 +181,7 @@ pub(super) fn discover(roots: &[PathBuf]) -> Result<Option<Mount>> {
+         if let Some(mount) = inspect(path)? {
+             if found.is_some() {
+                 return Err(
+-                    "More than one RepriseOS iPod is mounted. Connect one at a time.".into(),
++                    "More than one compatible iPod is mounted. Connect one at a time.".into(),
+                 );
+             }
+             found = Some(mount);
+diff --git a/src-tauri/src/extensions/storage.rs b/src-tauri/src/extensions/storage.rs
+index 5067c37..2ce5a25 100644
+--- a/src-tauri/src/extensions/storage.rs
++++ b/src-tauri/src/extensions/storage.rs
+@@ -44,7 +44,7 @@ pub(super) fn file(path: &Path) -> bool {
+     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !link(&m))
+ }
+ 
+-/// Moves the extension data folders a RepriseOS release through 0.4.0 kept
++/// Moves the extension data folders firmware through 0.4.0 kept
+ /// under /Revola/Data/Extensions to /Reprise/Data/Extensions, where later
+ /// firmware reads them. Only runs for such firmware; an older one would lose
+ /// its settings. A folder already present on the Reprise side is kept and its
+@@ -103,7 +103,7 @@ pub(super) fn migrate_data(root: &Path, device: &DeviceInfo) {
+     let _ = fs::remove_dir(&old);
+ }
+ 
+-/// Removes the theme packs a RepriseOS release through 0.4.0 read from
++/// Removes the theme packs firmware through 0.4.0 read from
+ /// /themes/default/theme.bin and /themes/dark/theme.bin, and the /themes
+ /// folder once it is empty. Later firmware does not read them; only runs for
+ /// such firmware. Other content under /themes stays, links are not followed
+@@ -137,14 +137,16 @@ pub(super) fn remove_themes(root: &Path, device: &DeviceInfo) {
+     let _ = fs::remove_dir(&themes);
+ }
+ 
+-/// Removes the firmware files a RepriseOS release through 0.4.0 booted from
++/// Removes the firmware files releases through 0.4.0 booted from
+ /// the disk root, /osos-cfw.bin and /cfw-loader.bin, once /Reprise/Firmware
+ /// holds both files of a later firmware; the bootloader of that firmware
+ /// reads only the folder. Links are not followed and a failure only prints;
+ /// the device still lists.
+ pub(super) fn remove_root_firmware(root: &Path, device: &DeviceInfo) {
+     let folder = root.join(FIRMWARE_FOLDER);
+-    if !device.reprise_firmware() || !FIRMWARE_FILES.iter().all(|name| file(&folder.join(name))) {
++    if !device.newer_than(semver::Version::new(0, 4, 0))
++        || !FIRMWARE_FILES.iter().all(|name| file(&folder.join(name)))
++    {
+         return;
+     }
+     for name in ROOT_FIRMWARE_FILES {
+diff --git a/src-tauri/src/extensions/tests.rs b/src-tauri/src/extensions/tests.rs
+index 235c358..022f647 100644
+--- a/src-tauri/src/extensions/tests.rs
++++ b/src-tauri/src/extensions/tests.rs
+@@ -13,7 +13,7 @@ fn image(version: &str) -> Vec<u8> {
+ 
+ fn core(version: &str, api: u32) -> Vec<u8> {
+     let mut bytes =
+-        format!("\0Build: abc12345-dirty\0RepriseOS {version}\0RepriseRVX1\0").into_bytes();
++        format!("\0Build: abc12345-dirty\0RenewOS {version}\0RepriseRVX1\0").into_bytes();
+     bytes.extend(api.to_le_bytes());
+     bytes.extend(0x660eb6ffu32.to_le_bytes());
+     bytes
+@@ -401,7 +401,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+     fs::write(root.join("osos-cfw.bin"), image("0.4.0")).unwrap();
+     fs::write(root.join("cfw-loader.bin"), vec![0; 0x25220]).unwrap();
+     let old = probe(None).unwrap();
+-    assert_eq!(old.snapshot.unwrap().device.repriseos, "0.4.0");
++    assert_eq!(old.snapshot.unwrap().device.firmware_version, "0.4.0");
+     assert!(root.join("osos-cfw.bin").is_file());
+ 
+     // The folder wins once it holds both files, and the root copies go.
+@@ -410,7 +410,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+     assert!(probe(Some(&old.mounts)).is_none());
+     fs::write(folder.join("loader.bin"), vec![0; 0x25220]).unwrap();
+     let new = probe(Some(&old.mounts)).unwrap();
+-    assert_eq!(new.snapshot.unwrap().device.repriseos, "Development");
++    assert_eq!(new.snapshot.unwrap().device.firmware_version, "Development");
+     assert!(!root.join("osos-cfw.bin").exists());
+     assert!(!root.join("cfw-loader.bin").exists());
+     assert!(probe(Some(&new.mounts)).is_none());
+@@ -424,9 +424,23 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+     }
+ }
+ 
++#[test]
++fn two_part_releases_keep_the_device_version_and_enforce_rvx_compatibility() {
++    let ext = parse(&request("sample", "1.0.0", 81, None).data).unwrap();
++    let device = firmware::identify(&image("2.10"), "iPod".into()).unwrap();
++    assert_eq!(device.firmware_version, "2.10");
++    assert!(device.allows(&ext));
++    let unknown = firmware::identify(b"RepriseOS 2.10\0", "iPod".into()).unwrap();
++    assert_eq!(unknown.firmware_version, "2.10");
++    assert!(!unknown.allows(&ext));
++    for invalid in ["01.0", "1.00", "1.0-rc", "1"] {
++        assert!(firmware::identify(&image(invalid), "iPod".into()).is_none());
++    }
++}
++
+ #[test]
+ fn unknown_development_can_install_and_old_release_cannot() {
+-    let dev = firmware::identify(b"RepriseOS Development\0", "iPod".into()).unwrap();
++    let dev = firmware::identify(b"RenewOS Development\0", "iPod".into()).unwrap();
+     let ext = parse(&request("sample", "1.0.0", 81, None).data).unwrap();
+     assert!(dev.allows(&ext));
+     for version in ["0.3.1", "0.3.2"] {
+@@ -547,11 +561,11 @@ fn layout_floor_refuses_packages_from_older_sdks() {
+ }
+ 
+ #[test]
+-#[ignore = "requires a mounted RepriseOS iPod; reads only"]
++#[ignore = "requires a mounted RenewOS iPod; reads only"]
+ fn read_connected_ipod() {
+     let m = discover(&mounts::roots().unwrap())
+         .unwrap()
+-        .expect("mount a RepriseOS iPod");
++        .expect("mount a RenewOS iPod");
+     println!("{:?}", m.device);
+     for item in inventory(&m.root).unwrap() {
+         println!("{} {} {}", item.folder, item.id, item.version);
+diff --git a/src-tauri/src/install/diagnostics.rs b/src-tauri/src/install/diagnostics.rs
+index 79f91d2..5310f2f 100644
+--- a/src-tauri/src/install/diagnostics.rs
++++ b/src-tauri/src/install/diagnostics.rs
+@@ -57,7 +57,7 @@ fn export(app: &AppHandle, session_log: &str, preview: bool) -> Result<Option<St
+         .dialog()
+         .file()
+         .set_title("Save debug ZIP")
+-        .set_file_name("repriseos-debug.zip")
++        .set_file_name("renewos-debug.zip")
+         .add_filter("ZIP archive", &["zip"])
+         .blocking_save_file()
+     else {
+diff --git a/src-tauri/src/install/firmware.rs b/src-tauri/src/install/firmware.rs
+index 07abf16..489f8c2 100644
+--- a/src-tauri/src/install/firmware.rs
++++ b/src-tauri/src/install/firmware.rs
+@@ -127,7 +127,7 @@ pub(super) fn assemble(
+     };
+     job.emit("Validating Apple firmware", None);
+     let prepared = PreparedInputs::from_plaintext(ipsw, &osos, &aupd)?;
+-    job.stage("assemble", "Preparing RepriseOS")?;
++    job.stage("assemble", "Preparing RenewOS")?;
+     let artifacts = assembly::assemble_with_hardware_policy(
+         bundle,
+         &prepared.apple_inputs()?,
+diff --git a/src-tauri/src/install/job/tests.rs b/src-tauri/src/install/job/tests.rs
+index dc1c3b3..67fcad3 100644
+--- a/src-tauri/src/install/job/tests.rs
++++ b/src-tauri/src/install/job/tests.rs
+@@ -5,7 +5,7 @@ fn job(state: &InstallState) -> Job<'_> {
+ }
+ 
+ fn job_for<'a>(state: &'a InstallState, operation: &str) -> Job<'a> {
+-    let device = format!("reprise-job-test-{:?}", std::thread::current().id());
++    let device = format!("renewos-job-test-{:?}", std::thread::current().id());
+     let directory = backup_directory(&std::env::temp_dir(), device.as_bytes()).unwrap();
+     Job::new(state, Channel::new(|_| Ok(())), directory, operation).unwrap()
+ }
+@@ -172,7 +172,7 @@ fn outcomes_preserve_result_files_and_recovery_details() {
+ #[test]
+ fn backup_never_overwrites_a_previous_file() {
+     let directory = std::env::temp_dir().join(format!(
+-        "reprise-backup-{}",
++        "renewos-backup-{}",
+         SystemTime::now()
+             .duration_since(UNIX_EPOCH)
+             .unwrap()
+@@ -188,7 +188,7 @@ fn backup_never_overwrites_a_previous_file() {
+ 
+ #[test]
+ fn nor_snapshots_are_reused_verified_and_separated_by_device_and_content() {
+-    let root = backup_directory(&std::env::temp_dir(), b"reprise-nor-test").unwrap();
++    let root = backup_directory(&std::env::temp_dir(), b"renewos-nor-test").unwrap();
+     let state = InstallState::default();
+     let make_job = |device: &[u8]| {
+         Job::new(
+@@ -255,7 +255,7 @@ fn nor_snapshots_are_reused_verified_and_separated_by_device_and_content() {
+ 
+ #[test]
+ fn firmware_is_replaced_per_device_while_run_reports_remain() {
+-    let root = backup_directory(&std::env::temp_dir(), b"reprise-firmware-test").unwrap();
++    let root = backup_directory(&std::env::temp_dir(), b"renewos-firmware-test").unwrap();
+     let state = InstallState::default();
+     let mut artifacts = Artifacts {
+         osos: b"first".to_vec(),
+@@ -357,7 +357,7 @@ fn a_kept_files_uninstall_plans_without_the_removal_phase() {
+         .map(|line| serde_json::from_str(line).unwrap())
+         .collect();
+     assert!(events.iter().any(|event| event["detail"]
+-        == "UNINSTALL: keeping RepriseOS files; restoring Apple's bootloader"));
++        == "UNINSTALL: keeping RenewOS files; restoring Apple's bootloader"));
+     // Without the removal phase the backup ends just short of the handoff's share.
+     let handoff = events.last().unwrap();
+     assert_eq!(handoff["stage"], "bootloader");
+diff --git a/src-tauri/src/install/job.rs b/src-tauri/src/install/job.rs
+index caa7b02..08fd3c4 100644
+--- a/src-tauri/src/install/job.rs
++++ b/src-tauri/src/install/job.rs
+@@ -237,7 +237,7 @@ impl<'a> Job<'a> {
+                     "UPDATE: bootloader matches package; updating disk files only"
+                 }
+                 BootloaderAction::Install => {
+-                    "INSTALL: Apple bootloader detected; installing RepriseOS and dual boot"
++                    "INSTALL: Apple bootloader detected; installing RenewOS and dual boot"
+                 }
+                 BootloaderAction::Upgrade => {
+                     "UPDATE: bootloader differs from package; installing new bootloader after a fresh NOR backup"
+@@ -266,11 +266,11 @@ impl<'a> Job<'a> {
+         )?;
+         self.emit(
+             match (apple_bootloader, keep_files) {
+-                (true, _) => "UNINSTALL: Apple bootloader detected; removing RepriseOS files only",
++                (true, _) => "UNINSTALL: Apple bootloader detected; removing RenewOS files only",
+                 (false, false) => {
+-                    "UNINSTALL: removing RepriseOS files, then restoring Apple's bootloader"
++                    "UNINSTALL: removing RenewOS files, then restoring Apple's bootloader"
+                 }
+-                (false, true) => "UNINSTALL: keeping RepriseOS files; restoring Apple's bootloader",
++                (false, true) => "UNINSTALL: keeping RenewOS files; restoring Apple's bootloader",
+             },
+             None,
+         );
+@@ -501,9 +501,9 @@ impl<'a> Job<'a> {
+ 
+     /// File removal cannot be cancelled: once files are gone the bootloader has
+     /// to be restored, and a cancel between the two would leave the iPod with
+-    /// the RepriseOS bootloader and no firmware file.
++    /// the RenewOS bootloader and no firmware file.
+     pub(super) fn begin_file_removal(&mut self) -> Result<()> {
+-        self.stop_cancelling("removeFiles", "Removing RepriseOS files")
++        self.stop_cancelling("removeFiles", "Removing RenewOS files")
+     }
+ 
+     fn begin_handoff(&mut self, stage: &str, detail: &str) -> Result<()> {
 diff --git a/src-tauri/src/install/migration/tests/renewos.rs b/src-tauri/src/install/migration/tests/renewos.rs
 new file mode 100644
-index 0000000..ffa7a1d
+index 0000000..b81ce15
 --- /dev/null
 +++ b/src-tauri/src/install/migration/tests/renewos.rs
 @@ -0,0 +1,364 @@
@@ -749,6 +3213,233 @@ index 0000000..ffa7a1d
 +        .iter()
 +        .any(|file| file.destination == THEME_PATH));
 +}
+diff --git a/src-tauri/src/install/migration.rs b/src-tauri/src/install/migration.rs
+index 6152466..b6ad99a 100644
+--- a/src-tauri/src/install/migration.rs
++++ b/src-tauri/src/install/migration.rs
+@@ -1,10 +1,22 @@
+-use super::{transfer::Upload, Result};
++use super::{private_assets::PrivateAssets, transfer::Upload, Result};
+ use crate::extensions::package::{parse, Package};
+ use reprise_bundle::VerifiedBundle;
+ use reprise_device::{DiskExtension, ExtensionInventory, UploadOptions};
+ use std::collections::BTreeSet;
+ 
+ const PRIMARY: &str = "/Reprise/Extensions/";
++const LEGACY: &str = "/Revola/Extensions/";
++const MANAGED: &[&str] = &[
++    "appearance",
++    "renewos",
++    "usb-debug",
++    "codec",
++    "flac",
++    "album-artists",
++    "library-sorting",
++    "playback-log",
++    "playback-queue",
++];
+ 
+ // The core advertises its service API and firmware ID in the compiled recipe data.
+ fn target(bundle: &VerifiedBundle) -> Result<(u32, u32)> {
+@@ -59,9 +71,42 @@ fn destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool
+     Err("No free filename for bundled extension".into())
+ }
+ 
++fn managed_destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool)> {
++    let mut matches = inventory.files.iter().filter(|f| f.id == id);
++    let Some(old) = matches.next() else {
++        return destination(id, inventory);
++    };
++    if matches.next().is_some() {
++        return Err(format!("Multiple installed files have the managed extension ID {id}").into());
++    }
++    let name = old
++        .path
++        .strip_prefix(PRIMARY)
++        .or_else(|| old.path.strip_prefix(LEGACY));
++    let options = UploadOptions {
++        destination: old.path.clone(),
++        overwrite: true,
++    };
++    if !name.is_some_and(|name| {
++        !name.contains('/')
++            && name
++                .rsplit_once('.')
++                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rvx"))
++    }) || options.validate().is_err()
++        || inventory
++            .files
++            .iter()
++            .any(|f| f.id != id && f.path.eq_ignore_ascii_case(&old.path))
++    {
++        return Err(format!("Cannot replace managed extension {id} at {}", old.path).into());
++    }
++    Ok((options.destination, options.overwrite))
++}
++
+ pub(super) fn plan<'a>(
+     bundle: &'a VerifiedBundle,
+     inventory: Option<&ExtensionInventory>,
++    private: Option<&'a PrivateAssets>,
+ ) -> Result<Migration<'a>> {
+     let mut migration = Migration {
+         files: vec![],
+@@ -72,26 +117,35 @@ pub(super) fn plan<'a>(
+     let Some(component) = bundle.manifest().components.get("extensions") else {
+         return Ok(migration);
+     };
++    let renewos = bundle.manifest().components.get("renewos_assets");
++    let managed = |id: &str| renewos.is_some() && MANAGED.contains(&id);
+     let inventory = inventory.ok_or("This firmware migration needs an extension inventory")?;
+     let (api, firmware) = target(bundle)?;
+     let allowed = |f: &DiskExtension| compatible(f.sdk, f.minimum, f.target, api, firmware);
+     let mut defaults = Vec::new();
+     let mut libraries = BTreeSet::new();
+-    for key in component.files.keys() {
+-        let data = bundle.file("extensions", key)?;
+-        let pkg: Package = parse(data)?;
+-        if pkg.id != key.replace('_', "-")
+-            || !compatible(pkg.sdk, pkg.minimum, pkg.target, api, firmware)
+-        {
+-            return Err(format!(
+-                "Bundled extension {key} is incompatible with the target firmware"
+-            )
+-            .into());
+-        }
+-        if pkg.library {
+-            libraries.insert(pkg.id.clone());
++    for (group, component) in std::iter::once(("extensions", component))
++        .chain(renewos.map(|component| ("renewos_assets", component)))
++    {
++        for key in component.files.keys() {
++            if group == "renewos_assets" && key == "theme" {
++                continue;
++            }
++            let data = bundle.file(group, key)?;
++            let pkg: Package = parse(data)?;
++            if pkg.id != key.replace('_', "-")
++                || !compatible(pkg.sdk, pkg.minimum, pkg.target, api, firmware)
++            {
++                return Err(format!(
++                    "Bundled extension {key} is incompatible with the target firmware"
++                )
++                .into());
++            }
++            if pkg.library {
++                libraries.insert(pkg.id.clone());
++            }
++            defaults.push((key, data, pkg));
+         }
+-        defaults.push((key, data, pkg));
+     }
+     for (_, _, pkg) in &defaults {
+         for lib in &pkg.requires {
+@@ -107,6 +161,7 @@ pub(super) fn plan<'a>(
+                 .summary
+                 .push(format!("Preserving unrecognized file {}", old.path));
+         } else if !allowed(old)
++            && !managed(&old.id)
+             && (inventory.migrated || !defaults.iter().any(|(_, _, p)| p.id == old.id))
+         {
+             migration.check_extensions = true;
+@@ -120,17 +175,23 @@ pub(super) fn plan<'a>(
+         migration
+             .summary
+             .push("Core extensions were already migrated.".into());
+-        return Ok(migration);
+     }
+     defaults.sort_by_key(|(_, _, pkg)| !pkg.library);
+     for (key, data, pkg) in defaults {
+-        if inventory.files.iter().any(|f| f.id == pkg.id && allowed(f)) {
+-            migration
+-                .summary
+-                .push(format!("Keeping compatible {}", pkg.name));
+-            continue;
+-        }
+-        let (path, overwrite) = destination(&pkg.id, inventory)?;
++        let (path, overwrite) = if managed(&pkg.id) {
++            managed_destination(&pkg.id, inventory)?
++        } else {
++            if inventory.migrated {
++                continue;
++            }
++            if inventory.files.iter().any(|f| f.id == pkg.id && allowed(f)) {
++                migration
++                    .summary
++                    .push(format!("Keeping compatible {}", pkg.name));
++                continue;
++            }
++            destination(&pkg.id, inventory)?
++        };
+         let verb = if overwrite { "Replacing" } else { "Installing" };
+         migration
+             .summary
+@@ -143,22 +204,43 @@ pub(super) fn plan<'a>(
+             bytes: data,
+         });
+     }
+-    migration.record = true;
++    if renewos.is_some() {
++        let theme = bundle.file("renewos_assets", "theme")?;
++        migration.files.push(Upload {
++            stage: "uploadExtensions",
++            name: "RenewOS theme",
++            destination: "/Reprise/Themes/renew-dark.rvt".into(),
++            overwrite: true,
++            bytes: private.map_or(theme, |assets| assets.theme.as_slice()),
++        });
++        if let Some(assets) = private {
++            migration.files.push(Upload {
++                stage: "uploadExtensions",
++                name: "RenewOS font",
++                destination: "/Reprise/Themes/renew-ui.ttf".into(),
++                overwrite: true,
++                bytes: &assets.font,
++            });
++        }
++    }
++    migration.record = !inventory.migrated;
+     Ok(migration)
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    mod renewos;
+     use std::path::PathBuf;
+ 
+     #[test]
+-    #[ignore = "requires REPRISE_TEST_PACKAGE with the bundled core RVXs"]
++    #[ignore = "requires RENEWOS_LEGACY_TEST_PACKAGE with the bundled core RVXs"]
+     fn upgrade_with_existing_extensions() {
+-        let zip = PathBuf::from(std::env::var_os("REPRISE_TEST_PACKAGE").unwrap());
++        let zip = PathBuf::from(std::env::var_os("RENEWOS_LEGACY_TEST_PACKAGE").unwrap());
+         let bundle = VerifiedBundle::load_local_zip(&zip, env!("CARGO_PKG_VERSION")).unwrap();
+         let mut inventory = ExtensionInventory::default();
+-        let fresh = plan(&bundle, Some(&inventory)).unwrap();
++        let fresh = plan(&bundle, Some(&inventory), None).unwrap();
+         assert_eq!(fresh.files.len(), 10);
+         assert!(fresh.record);
+         assert!(!fresh.check_extensions);
+@@ -177,7 +259,7 @@ mod tests {
+             file("/Reprise/Extensions/HOMEBREW.rvx", "", 0),
+             file("/Reprise/Extensions/custom.rvx", "third-party", 0x20001),
+         ];
+-        let migrated = plan(&bundle, Some(&inventory)).unwrap();
++        let migrated = plan(&bundle, Some(&inventory), None).unwrap();
+         assert_eq!(migrated.files.len(), 9);
+         let eq = migrated
+             .files
+@@ -195,7 +277,7 @@ mod tests {
+         assert_eq!(hb.destination, "/Reprise/Extensions/homebrew-bundled-1.rvx");
+         assert!(migrated.summary.iter().any(|s| s.contains("custom.rvx")));
+         inventory.migrated = true;
+-        let repeat = plan(&bundle, Some(&inventory)).unwrap();
++        let repeat = plan(&bundle, Some(&inventory), None).unwrap();
+         assert!(!repeat.record);
+         assert!(repeat.check_extensions);
+         assert!(repeat.files.is_empty());
 diff --git a/src-tauri/src/install/private_assets.rs b/src-tauri/src/install/private_assets.rs
 new file mode 100644
 index 0000000..d13bf20
@@ -885,7 +3576,7 @@ index 0000000..d13bf20
 +    }
 +}
 diff --git a/src-tauri/src/install/transfer.rs b/src-tauri/src/install/transfer.rs
-index 93c4bab..3f708a8 100644
+index 93c4bab..60de27c 100644
 --- a/src-tauri/src/install/transfer.rs
 +++ b/src-tauri/src/install/transfer.rs
 @@ -33,10 +33,13 @@ pub(super) fn inspect_storage(
@@ -903,8 +3594,120 @@ index 93c4bab..3f708a8 100644
      let directory = job.directory.clone();
      let (returned, storage) =
          session.inspect_storage_with_diagnostics(helper, required, Some(&directory), |detail| {
+@@ -82,7 +85,7 @@ pub(super) fn install(
+         },
+         Upload {
+             stage: "uploadOsos",
+-            name: "RepriseOS",
++            name: "RenewOS",
+             destination: "/Reprise/Firmware/reprise.bin".into(),
+             overwrite: true,
+             bytes: &artifacts.osos,
+@@ -96,7 +99,7 @@ pub(super) fn install(
+             name: "migration receipt",
+             destination: "/Reprise/Firmware/core-extensions-v1.done".into(),
+             overwrite: false,
+-            bytes: b"RepriseOS core extensions v1\n",
++            bytes: assembly::MIGRATION_RECEIPT,
+         });
+     }
+     let weights: Vec<u64> = uploads
+diff --git a/src-tauri/src/install/uninstall.rs b/src-tauri/src/install/uninstall.rs
+index beb81ea..b21bedc 100644
+--- a/src-tauri/src/install/uninstall.rs
++++ b/src-tauri/src/install/uninstall.rs
+@@ -7,11 +7,11 @@ use reprise_bundle::assembly;
+ use reprise_device::UploadHelper;
+ use tauri::{ipc::Channel, AppHandle, Manager};
+ 
+-/// Remove the RepriseOS files, then restore Apple's bootloader. Files go first
+-/// because the RepriseOS bootloader stops at a missing-file screen without them,
++/// Remove the RenewOS files, then restore Apple's bootloader. Files go first
++/// because the RenewOS bootloader stops at a missing-file screen without them,
+ /// while the restored Apple bootloader ignores them. Removal is best effort:
+ /// whatever refuses to go is reported and the bootloader is restored anyway, so
+-/// the iPod never ends up with the RepriseOS bootloader and no firmware file.
++/// the iPod never ends up with the RenewOS bootloader and no firmware file.
+ /// With `keep_files` the files stay for a later install and only the bootloader
+ /// changes. Both steps can run again.
+ #[tauri::command]
+@@ -118,7 +118,7 @@ fn run(
+             job.save_json("removal.json", &removed)?;
+             job.emit(
+                 format!(
+-                    "Removed: companion loader {}; RepriseOS {}; extensions {}; unfinished uploads {}",
++                    "Removed: companion loader {}; RenewOS {}; extensions {}; unfinished uploads {}",
+                     removed.companion, removed.firmware, removed.extensions, removed.staged_uploads
+                 ),
+                 None,
+diff --git a/src-tauri/src/install.rs b/src-tauri/src/install.rs
+index be4d57c..8f9a4b1 100644
+--- a/src-tauri/src/install.rs
++++ b/src-tauri/src/install.rs
+@@ -2,6 +2,7 @@ pub(super) mod diagnostics;
+ mod firmware;
+ mod job;
+ mod migration;
++mod private_assets;
+ mod transfer;
+ pub mod uninstall;
+ 
+@@ -173,6 +174,18 @@ fn run(
+     if !helper.supports_storage_inspection() {
+         return Err("Choose a newer package with storage inspection support.".into());
+     }
++    if bundle.manifest().components.contains_key("renewos_assets")
++        && !(helper.supports_extension_inventory() && helper.supports_batch_upload())
++    {
++        return Err(
++            "RenewOS installation requires extension inventory and batch upload support.".into(),
++        );
++    }
++    let private = private_assets::load(app, bundle.digest())?;
++    let extra_bytes = match &private {
++        Some(assets) => assets.extra_disk_bytes(bundle.file("renewos_assets", "theme")?.len())?,
++        None => 0,
++    };
+     let expected_bootloader = assembly::bootloader_fingerprint(&bundle)?;
+     let checked = take_checked(app, &bundle)?;
+     let identity = checked
+@@ -201,6 +214,9 @@ fn run(
+         bundle.digest(),
+         ipsw.sha256
+     ));
++    if private.is_some() {
++        job.log("Using private RenewOS device assets.");
++    }
+     job.log(format!(
+         "Device: {} serial={} hardware_id={:02x?}; logs={}",
+         identity.model,
+@@ -245,9 +261,10 @@ fn run(
+             )?;
+         }
+         job.plan(action, firmware::cached(&data))?;
+-        let (returned, storage) = transfer::inspect_storage(session, &helper, &bundle, &mut job)?;
++        let (returned, storage) =
++            transfer::inspect_storage(session, &helper, &bundle, extra_bytes, &mut job)?;
+         session = returned;
+-        let migration = migration::plan(&bundle, storage.extensions.as_ref())?;
++        let migration = migration::plan(&bundle, storage.extensions.as_ref(), private.as_ref())?;
+         job.check_extensions = migration.check_extensions;
+         for decision in &migration.summary {
+             job.emit(decision, None);
+@@ -273,9 +290,9 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    #[ignore = "set REPRISE_LEGACY_NOR_IMAGE to the NOR image from 0.3.1 or 0.4.0"]
++    #[ignore = "set RENEWOS_LEGACY_NOR_IMAGE to the NOR image from 0.3.1 or 0.4.0"]
+     fn legacy_package_rejects_only_the_affected_stock_loader() {
+-        let path = std::env::var_os("REPRISE_LEGACY_NOR_IMAGE").unwrap();
++        let path = std::env::var_os("RENEWOS_LEGACY_NOR_IMAGE").unwrap();
+         let image = std::fs::read(path).unwrap();
+         let affected = "44e05ac49253b1d2c1b417b00aabf9e67cdee466806f5929bb4a67c9d7edebdf";
+         let supported = "7caf3863376cf7890adc73601d24fbf11bc9ce89c7b40366fd61b45a1d6633e8";
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 480bc2e..0c46356 100644
+index 480bc2e..a9b7c89 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
 @@ -4,6 +4,7 @@ mod extensions;
@@ -915,7 +3718,24 @@ index 480bc2e..0c46356 100644
  mod updates;
  mod usb_permissions;
  
-@@ -40,6 +41,7 @@ pub fn run() {
+@@ -13,10 +14,14 @@ pub fn run() {
+     if let Err(error) = reprise_device::mac_dfu_guard::recover_stale() {
+         eprintln!("macOS DFU guard recovery: {error}");
+     }
+-    tauri::Builder::default()
++    let context = tauri::generate_context!();
++    let mut builder = tauri::Builder::default();
++    if updates::enabled(context.config()) {
++        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
++    }
++    builder
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(tauri_plugin_opener::init())
+-        .plugin(tauri_plugin_updater::Builder::new().build())
+         .manage(updates::UpdateState::default())
+         .manage(device::UsbState::default())
+         .manage(package::PackageState::default())
+@@ -40,6 +45,7 @@ pub fn run() {
          })
          .invoke_handler(tauri::generate_handler![
              about::about,
@@ -923,94 +3743,26 @@ index 480bc2e..0c46356 100644
              usb_permissions::usb_permissions_ready,
              usb_permissions::enable_usb_access,
              device::discover_devices,
-diff --git a/src-tauri/src/package.rs b/src-tauri/src/package.rs
-index bb63e88..3b25e49 100644
---- a/src-tauri/src/package.rs
-+++ b/src-tauri/src/package.rs
-@@ -1,18 +1,18 @@
--mod releases;
- #[cfg(test)]
- mod tests;
+@@ -64,7 +70,7 @@ pub fn run() {
+             updates::open_installer_download,
+             install::cancel_install
+         ])
+-        .build(tauri::generate_context!())
++        .build(context)
+         .expect("error while building tauri application")
+         .run(|app, event| {
+             use tauri::Manager;
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index ac2f6ad..585b328 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -5,5 +5,5 @@ mod linux_graphics;
  
- use crate::firmware::FirmwareState;
--use reprise_bundle::{TrustedKey, VerifiedBundle};
-+use reprise_bundle::VerifiedBundle;
- use reprise_device::firmware::Firmware;
- use serde::Serialize;
- 
--use std::sync::{Arc, Mutex};
--use tauri::{AppHandle, Manager};
-+use std::{
-+    path::Path,
-+    sync::{Arc, Mutex},
-+};
-+use tauri::{path::BaseDirectory, AppHandle, Manager};
- use tauri_plugin_dialog::DialogExt;
- 
--const RELEASE_PUBLIC_KEY: &str = "9d5d7c2777bd4e22ebac4d759effe8625c1b91b5a3e6aeae33ac64c3984b28ce";
--
- #[derive(Default)]
- pub struct PackageState(pub Mutex<Option<Arc<VerifiedBundle>>>);
- 
-@@ -64,8 +64,8 @@ pub async fn choose_local_package(app: AppHandle) -> Result<Option<PackageInfo>,
-         let Some(file) = app
-             .dialog()
-             .file()
--            .set_title("Choose a RepriseOS package")
--            .add_filter("RepriseOS package", &["zip"])
-+            .set_title("Choose a local firmware package")
-+            .add_filter("Firmware package", &["zip"])
-             .blocking_pick_file()
-         else {
-             return Ok(None);
-@@ -89,7 +89,21 @@ pub async fn choose_local_package(app: AppHandle) -> Result<Option<PackageInfo>,
-     .map_err(|e| e.to_string())?
+ fn main() {
+     linux_graphics::configure();
+-    repriseos_installer_lib::run()
++    renewos_installer_lib::run()
  }
- 
--/// Prepare the chosen or downloaded package for the selected IPSW's target, or
-+fn load_included_package(
-+    path: &Path,
-+    expected_digest: Option<&str>,
-+) -> Result<VerifiedBundle, String> {
-+    let expected_digest =
-+        expected_digest.ok_or("This installer was built without an included package checksum.")?;
-+    let bundle = VerifiedBundle::load_local_zip(path, env!("CARGO_PKG_VERSION"))
-+        .map_err(|e| format!("Could not load the included RenewOS package: {e}"))?;
-+    if bundle.digest() != expected_digest {
-+        return Err("The included RenewOS package does not match this installer.".into());
-+    }
-+    Ok(bundle)
-+}
-+
-+/// Prepare the chosen or included package for the selected IPSW's target, or
- /// without an IPSW for the installer's own target, which an uninstall needs.
- #[tauri::command]
- pub async fn prepare_package(
-@@ -128,20 +142,11 @@ pub async fn prepare_package(
-             require_target(&bundle.manifest().compatibility, target)?;
-             return package_info(bundle, None);
-         }
--        let url = match option_env!("REPRISE_BUNDLE_MANIFEST_URL") {
--            Some(url) => url.to_owned(),
--            None => releases::latest_manifest_url(&target.target)?,
--        };
--        let key = option_env!("REPRISE_BUNDLE_PUBLIC_KEY").unwrap_or(RELEASE_PUBLIC_KEY);
--        let key = TrustedKey::from_hex(key).map_err(|e| e.to_string())?;
--        let cache = app
-+        let path = app
-             .path()
--            .app_cache_dir()
--            .map_err(|e| e.to_string())?
--            .join("bundles");
--        let (_, bundle) =
--            reprise_bundle::fetch(&url, None, &key, &cache, env!("CARGO_PKG_VERSION"))
--                .map_err(|e| e.to_string())?;
-+            .resolve("resources/renewos.zip", BaseDirectory::Resource)
-+            .map_err(|e| format!("Could not locate the included RenewOS package: {e}"))?;
-+        let bundle = load_included_package(&path, option_env!("RENEWOS_PACKAGE_DIGEST"))?;
-         require_target(&bundle.manifest().compatibility, target)?;
-         let info = package_info(&bundle, None)?;
-         *selected = Some(Arc::new(bundle));
 diff --git a/src-tauri/src/package/releases.rs b/src-tauri/src/package/releases.rs
 deleted file mode 100644
 index 67645d6..0000000
@@ -1137,7 +3889,7 @@ index 67645d6..0000000
 -    }
 -}
 diff --git a/src-tauri/src/package/tests.rs b/src-tauri/src/package/tests.rs
-index e908e3b..528bee6 100644
+index e908e3b..a54cfab 100644
 --- a/src-tauri/src/package/tests.rs
 +++ b/src-tauri/src/package/tests.rs
 @@ -4,7 +4,9 @@ use reprise_bundle::{
@@ -1199,6 +3951,117 @@ index e908e3b..528bee6 100644
  #[test]
  fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware() {
      let target = firmware::current();
+@@ -57,16 +100,13 @@ fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware(
+ }
+ 
+ #[test]
+-#[ignore = "requires saved IPSW, NOR and built release ZIP; set REPRISE_FIRMWARE_ROOT"]
++#[ignore = "requires RENEWOS_FIRMWARE_ROOT with saved inputs and RENEWOS_TEST_PACKAGE with adjacent recipes"]
+ fn release_package_replays_with_each_devices_identity() {
+-    let root = PathBuf::from(std::env::var_os("REPRISE_FIRMWARE_ROOT").expect("firmware root"));
+-    let built = std::env::var_os("REPRISE_ASSEMBLY_BUILD")
+-        .map(PathBuf::from)
+-        .unwrap_or_else(|| root.join("build/releases/classic"));
+-    let bundle =
+-        VerifiedBundle::load_local_zip(&built.join("repriseos.zip"), env!("CARGO_PKG_VERSION"))
+-            .unwrap();
+-    assert!(VerifiedBundle::load_local_zip(&built.join("repriseos.zip"), "0.2.7").is_err());
++    let root = PathBuf::from(std::env::var_os("RENEWOS_FIRMWARE_ROOT").expect("firmware root"));
++    let package = PathBuf::from(std::env::var_os("RENEWOS_TEST_PACKAGE").expect("release ZIP"));
++    let built = package.parent().unwrap();
++    let bundle = VerifiedBundle::load_local_zip(&package, env!("CARGO_PKG_VERSION")).unwrap();
++    assert!(VerifiedBundle::load_local_zip(&package, "0.2.7").is_err());
+     package_info(&bundle, None).unwrap();
+     let ipsw = Ipsw::load(&root.join("inputs/ipsw/iPod_38.2.0.5.ipsw")).unwrap();
+     let target = ipsw.metadata.target().unwrap();
+diff --git a/src-tauri/src/package.rs b/src-tauri/src/package.rs
+index bb63e88..3b25e49 100644
+--- a/src-tauri/src/package.rs
++++ b/src-tauri/src/package.rs
+@@ -1,18 +1,18 @@
+-mod releases;
+ #[cfg(test)]
+ mod tests;
+ 
+ use crate::firmware::FirmwareState;
+-use reprise_bundle::{TrustedKey, VerifiedBundle};
++use reprise_bundle::VerifiedBundle;
+ use reprise_device::firmware::Firmware;
+ use serde::Serialize;
+ 
+-use std::sync::{Arc, Mutex};
+-use tauri::{AppHandle, Manager};
++use std::{
++    path::Path,
++    sync::{Arc, Mutex},
++};
++use tauri::{path::BaseDirectory, AppHandle, Manager};
+ use tauri_plugin_dialog::DialogExt;
+ 
+-const RELEASE_PUBLIC_KEY: &str = "9d5d7c2777bd4e22ebac4d759effe8625c1b91b5a3e6aeae33ac64c3984b28ce";
+-
+ #[derive(Default)]
+ pub struct PackageState(pub Mutex<Option<Arc<VerifiedBundle>>>);
+ 
+@@ -64,8 +64,8 @@ pub async fn choose_local_package(app: AppHandle) -> Result<Option<PackageInfo>,
+         let Some(file) = app
+             .dialog()
+             .file()
+-            .set_title("Choose a RepriseOS package")
+-            .add_filter("RepriseOS package", &["zip"])
++            .set_title("Choose a local firmware package")
++            .add_filter("Firmware package", &["zip"])
+             .blocking_pick_file()
+         else {
+             return Ok(None);
+@@ -89,7 +89,21 @@ pub async fn choose_local_package(app: AppHandle) -> Result<Option<PackageInfo>,
+     .map_err(|e| e.to_string())?
+ }
+ 
+-/// Prepare the chosen or downloaded package for the selected IPSW's target, or
++fn load_included_package(
++    path: &Path,
++    expected_digest: Option<&str>,
++) -> Result<VerifiedBundle, String> {
++    let expected_digest =
++        expected_digest.ok_or("This installer was built without an included package checksum.")?;
++    let bundle = VerifiedBundle::load_local_zip(path, env!("CARGO_PKG_VERSION"))
++        .map_err(|e| format!("Could not load the included RenewOS package: {e}"))?;
++    if bundle.digest() != expected_digest {
++        return Err("The included RenewOS package does not match this installer.".into());
++    }
++    Ok(bundle)
++}
++
++/// Prepare the chosen or included package for the selected IPSW's target, or
+ /// without an IPSW for the installer's own target, which an uninstall needs.
+ #[tauri::command]
+ pub async fn prepare_package(
+@@ -128,20 +142,11 @@ pub async fn prepare_package(
+             require_target(&bundle.manifest().compatibility, target)?;
+             return package_info(bundle, None);
+         }
+-        let url = match option_env!("REPRISE_BUNDLE_MANIFEST_URL") {
+-            Some(url) => url.to_owned(),
+-            None => releases::latest_manifest_url(&target.target)?,
+-        };
+-        let key = option_env!("REPRISE_BUNDLE_PUBLIC_KEY").unwrap_or(RELEASE_PUBLIC_KEY);
+-        let key = TrustedKey::from_hex(key).map_err(|e| e.to_string())?;
+-        let cache = app
++        let path = app
+             .path()
+-            .app_cache_dir()
+-            .map_err(|e| e.to_string())?
+-            .join("bundles");
+-        let (_, bundle) =
+-            reprise_bundle::fetch(&url, None, &key, &cache, env!("CARGO_PKG_VERSION"))
+-                .map_err(|e| e.to_string())?;
++            .resolve("resources/renewos.zip", BaseDirectory::Resource)
++            .map_err(|e| format!("Could not locate the included RenewOS package: {e}"))?;
++        let bundle = load_included_package(&path, option_env!("RENEWOS_PACKAGE_DIGEST"))?;
+         require_target(&bundle.manifest().compatibility, target)?;
+         let info = package_info(&bundle, None)?;
+         *selected = Some(Arc::new(bundle));
 diff --git a/src-tauri/src/system_appearance.m b/src-tauri/src/system_appearance.m
 new file mode 100644
 index 0000000..90de27b
@@ -1374,20 +4237,111 @@ index 0000000..f1a113c
 +        &APPEARANCE
 +    }
 +}
-diff --git a/src-tauri/src/updates.rs b/src-tauri/src/updates.rs
-index 2bb0111..9bfcfd3 100644
---- a/src-tauri/src/updates.rs
-+++ b/src-tauri/src/updates.rs
-@@ -46,7 +46,7 @@ pub struct UpdateProgress {
+diff --git a/src-tauri/src/updates/platform.rs b/src-tauri/src/updates/platform.rs
+index 8c66aa9..5dc0cb4 100644
+--- a/src-tauri/src/updates/platform.rs
++++ b/src-tauri/src/updates/platform.rs
+@@ -20,7 +20,7 @@ pub(super) fn automatic_install(
  }
  
+ fn installed_nsis_directory(directory: &Path) -> Option<std::path::PathBuf> {
+-    let bytes = std::fs::read(directory.join(".repriseos-nsis")).ok()?;
++    let bytes = std::fs::read(directory.join(".renewos-nsis")).ok()?;
+     if bytes.len() % 2 != 0 {
+         return None;
+     }
+@@ -64,8 +64,8 @@ mod tests {
+     fn only_installed_mac_apps_can_replace_themselves() {
+         let home = Some(Path::new("/Users/test"));
+         for path in [
+-            "/Applications/RepriseOS.app/Contents/MacOS/app",
+-            "/Users/test/Applications/RepriseOS.app/Contents/MacOS/app",
++            "/Applications/RenewOS Installer.app/Contents/MacOS/app",
++            "/Users/test/Applications/RenewOS Installer.app/Contents/MacOS/app",
+         ] {
+             assert!(automatic_install(
+                 Path::new(path),
+@@ -74,8 +74,8 @@ mod tests {
+             ));
+         }
+         for path in [
+-            "/Volumes/RepriseOS/RepriseOS.app/Contents/MacOS/app",
+-            "/Users/test/Downloads/RepriseOS.app/Contents/MacOS/app",
++            "/Volumes/RenewOS Installer/RenewOS Installer.app/Contents/MacOS/app",
++            "/Users/test/Downloads/RenewOS Installer.app/Contents/MacOS/app",
+             "/Applications/app",
+         ] {
+             assert!(!automatic_install(
+@@ -93,7 +93,7 @@ mod tests {
+     }
+     #[test]
+     fn nsis_marker_is_bound_to_its_install_directory() {
+-        let root = std::env::temp_dir().join(format!("reprise-updater-{}", std::process::id()));
++        let root = std::env::temp_dir().join(format!("renewos-updater-{}", std::process::id()));
+         let installed = root.join("installed-é");
+         let portable = root.join("portable");
+         std::fs::create_dir_all(&installed).unwrap();
+@@ -105,7 +105,7 @@ mod tests {
+             .flat_map(u16::to_le_bytes)
+             .collect();
+         for directory in [&installed, &portable] {
+-            std::fs::write(directory.join(".repriseos-nsis"), &marker).unwrap();
++            std::fs::write(directory.join(".renewos-nsis"), &marker).unwrap();
+         }
+         assert!(automatic_install(
+             &installed.join("app.exe"),
+diff --git a/src-tauri/src/updates.rs b/src-tauri/src/updates.rs
+index 2bb0111..d4a9a2d 100644
+--- a/src-tauri/src/updates.rs
++++ b/src-tauri/src/updates.rs
+@@ -14,8 +14,9 @@ use tauri::{ipc::Channel, AppHandle, Manager};
+ use tauri_plugin_opener::OpenerExt;
+ use tauri_plugin_updater::{Update, UpdaterExt};
+ 
+-const FEED: &str = "https://github.com/RepriseOS/installer/releases/latest/download/latest.json";
+-const DOWNLOAD_PAGE: &str = "https://github.com/RepriseOS/installer/releases/latest";
++const FEED: &str =
++    "https://github.com/gabrielchantayan/RenewOS/releases/latest/download/latest.json";
++const DOWNLOAD_PAGE: &str = "https://github.com/gabrielchantayan/RenewOS/releases/latest";
+ 
+ #[derive(Default)]
+ pub struct UpdateState {
+@@ -45,8 +46,20 @@ pub struct UpdateProgress {
+     total: Option<u64>,
+ }
+ 
++// Do not register the plugin or contact a release feed without a signing key.
++pub(super) fn enabled(config: &tauri::utils::config::Config) -> bool {
++    !cfg!(debug_assertions)
++        && option_env!("RENEWOS_OFFLINE_INSTALLER") != Some("1")
++        && config
++            .plugins
++            .0
++            .get("updater")
++            .and_then(|updater| updater["pubkey"].as_str())
++            .is_some_and(|key| !key.trim().is_empty())
++}
++
  fn mode(app: &AppHandle) -> UpdateMode {
 -    if cfg!(debug_assertions) {
-+    if cfg!(debug_assertions) || option_env!("RENEWOS_OFFLINE_INSTALLER") == Some("1") {
++    if !enabled(app.config()) {
          return UpdateMode::Disabled;
      }
      let automatic = std::env::current_exe().ok().is_some_and(|path| {
-@@ -133,8 +133,12 @@ pub async fn install_installer_update(
+@@ -107,7 +120,11 @@ fn manual_update(current: &semver::Version) -> Result<Option<String>, String> {
+     }
+     let response = reqwest::blocking::Client::builder()
+         .timeout(Duration::from_secs(30))
+-        .user_agent(concat!("repriseos-installer/", env!("CARGO_PKG_VERSION")))
++        .user_agent(concat!(
++            env!("CARGO_PKG_NAME"),
++            "/",
++            env!("CARGO_PKG_VERSION")
++        ))
+         .build()
+         .map_err(|e| e.to_string())?
+         .get(FEED)
+@@ -133,8 +150,12 @@ pub async fn install_installer_update(
      app: AppHandle,
      on_event: Channel<UpdateProgress>,
  ) -> Result<(), String> {
@@ -1402,7 +4356,7 @@ index 2bb0111..9bfcfd3 100644
      }
      // Share the device gate for the entire download/install/restart operation.
      let _operation = app
-@@ -180,6 +184,9 @@ pub async fn install_installer_update(
+@@ -180,6 +201,9 @@ pub async fn install_installer_update(
  
  #[tauri::command]
  pub async fn open_installer_download(app: AppHandle) -> Result<(), String> {
@@ -1412,11 +4366,49 @@ index 2bb0111..9bfcfd3 100644
      app.opener()
          .open_url(DOWNLOAD_PAGE, None::<&str>)
          .map_err(|e| e.to_string())
+diff --git a/src-tauri/src/usb_permissions.rs b/src-tauri/src/usb_permissions.rs
+index 20520f4..2b156a5 100644
+--- a/src-tauri/src/usb_permissions.rs
++++ b/src-tauri/src/usb_permissions.rs
+@@ -1,6 +1,6 @@
+ // Only the helper needs an additional Linux access rule.
+ #[cfg(target_os = "linux")]
+-const RULE: &str = include_str!("../linux/70-repriseos.rules");
++const RULE: &str = include_str!("../linux/70-renewos.rules");
+ 
+ #[tauri::command]
+ pub fn usb_permissions_ready() -> bool {
+@@ -8,10 +8,10 @@ pub fn usb_permissions_ready() -> bool {
+     {
+         // /etc takes precedence over package-owned rules in /usr/lib.
+         for path in [
+-            "/etc/udev/rules.d/70-repriseos.rules",
+-            "/run/udev/rules.d/70-repriseos.rules",
+-            "/usr/local/lib/udev/rules.d/70-repriseos.rules",
+-            "/usr/lib/udev/rules.d/70-repriseos.rules",
++            "/etc/udev/rules.d/70-renewos.rules",
++            "/run/udev/rules.d/70-renewos.rules",
++            "/usr/local/lib/udev/rules.d/70-renewos.rules",
++            "/usr/lib/udev/rules.d/70-renewos.rules",
+         ] {
+             if std::path::Path::new(path).symlink_metadata().is_ok() {
+                 return std::fs::read_to_string(path)
+@@ -58,8 +58,8 @@ pub async fn enable_usb_access(app: tauri::AppHandle) -> Result<(), String> {
+             // Script and destination are compiled in; IPC accepts no paths or shell text.
+             let script = format!(
+                 "set -eu\ninstall -d -m 755 /etc/udev/rules.d\n\
+-                 umask 022\ncat > /etc/udev/rules.d/70-repriseos.rules <<'REPRISE_RULE'\n\
+-                 {RULE}REPRISE_RULE\nchmod 644 /etc/udev/rules.d/70-repriseos.rules\n\
++                 umask 022\ncat > /etc/udev/rules.d/70-renewos.rules <<'RENEWOS_RULE'\n\
++                 {RULE}RENEWOS_RULE\nchmod 644 /etc/udev/rules.d/70-renewos.rules\n\
+                  udevadm control --reload-rules\n"
+             );
+             let status = std::process::Command::new("pkexec")
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index 085ec2a..88f5eab 100644
+index 085ec2a..2c7d4e0 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
-@@ -1,7 +1,8 @@
+@@ -1,17 +1,19 @@
  {
    "$schema": "https://schema.tauri.app/config/2",
 -  "productName": "RepriseOS Installer",
@@ -1427,16 +4419,20 @@ index 085ec2a..88f5eab 100644
    "build": {
      "beforeDevCommand": "pnpm dev",
      "devUrl": "http://localhost:1420",
-@@ -11,7 +12,7 @@
+-    "beforeBuildCommand": "pnpm build",
++    "beforeBuildCommand": "pnpm tauri icon renewos.svg && pnpm build",
+     "frontendDist": "../dist"
+   },
    "app": {
      "windows": [
        {
 -        "title": "RepriseOS Installer",
 +        "title": "RenewOS Installer",
++        "theme": "Light",
          "width": 1600,
          "height": 900,
          "minWidth": 800,
-@@ -27,8 +28,8 @@
+@@ -27,8 +29,8 @@
      "active": true,
      "targets": "all",
      "category": "Utility",
@@ -1447,388 +4443,80 @@ index 085ec2a..88f5eab 100644
      "icon": [
        "icons/32x32.png",
        "icons/128x128.png",
-@@ -41,7 +42,8 @@
-         "Resources/Assets.car": "icons/Assets.car"
-       }
-     },
+@@ -36,16 +38,12 @@
+       "icons/icon.icns",
+       "icons/icon.ico"
+     ],
+-    "macOS": {
+-      "files": {
+-        "Resources/Assets.car": "icons/Assets.car"
+-      }
+-    },
 -    "createUpdaterArtifacts": true,
 +    "resources": ["resources/renewos.zip"],
 +    "createUpdaterArtifacts": false,
      "linux": {
        "deb": {
          "files": {
-diff --git a/src/App.css b/src/App.css
-index 9f73b95..ec5410c 100644
---- a/src/App.css
-+++ b/src/App.css
-@@ -22,6 +22,14 @@
-     color-scheme: light;
+-          "/usr/lib/udev/rules.d/70-repriseos.rules": "linux/70-repriseos.rules"
++          "/usr/lib/udev/rules.d/70-renewos.rules": "linux/70-renewos.rules"
+         },
+         "postInstallScript": "linux/reload-udev.sh",
+         "postRemoveScript": "linux/reload-udev.sh"
+@@ -53,7 +51,7 @@
+       "rpm": {
+         "depends": ["webkit2gtk4.1", "gtk3"],
+         "files": {
+-          "/usr/lib/udev/rules.d/70-repriseos.rules": "linux/70-repriseos.rules"
++          "/usr/lib/udev/rules.d/70-renewos.rules": "linux/70-renewos.rules"
+         },
+         "postInstallScript": "linux/reload-udev.sh",
+         "postRemoveScript": "linux/reload-udev.sh"
+@@ -64,13 +62,5 @@
+         "installerHooks": "./windows/hooks.nsh"
+       }
+     }
+-  },
+-  "plugins": {
+-    "updater": {
+-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdBNUE4RjU4OUI4QUQ0OTUKUldTVjFJcWJXSTlhZW8rUE5WY2lvTDh6MitYdFJRRjZEZjRyWVJOL2JQbG9BOGNNSGM1MTJmbGQK",
+-      "windows": {
+-        "installMode": "passive"
+-      }
+-    }
    }
- 
-+  html[data-platform="macos"] {
-+    --font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-+  }
-+
-+  html[data-platform="macos"] :is(h1, h2, h3, h4, h5, h6) {
-+    font-family: ui-rounded, var(--font-sans);
-+  }
-+
-   html,
-   body,
-   #root {
-diff --git a/src/components/AboutScreen.tsx b/src/components/AboutScreen.tsx
-index d0223a5..2d320b2 100644
---- a/src/components/AboutScreen.tsx
-+++ b/src/components/AboutScreen.tsx
-@@ -48,7 +48,7 @@ const AboutScreen: React.FC<IAboutScreenProps> = ({ onBack }) => {
-   return (
-     <InstallerScreen.Root aria-labelledby="about-title">
-       <InstallerScreen.Title id="about-title" ref={headingRef} tabIndex={-1}>
--        RepriseOS Installer
-+        RenewOS Installer
-       </InstallerScreen.Title>
-       <InstallerScreen.Description>
-         {info ? `Version ${info.version}` : (error ?? "Loading…")}
-diff --git a/src/components/FirmwareScreen.tsx b/src/components/FirmwareScreen.tsx
-index c806ecd..a35e08c 100644
---- a/src/components/FirmwareScreen.tsx
-+++ b/src/components/FirmwareScreen.tsx
-@@ -205,10 +205,10 @@ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
-           disabled={!!loading || choosingFirmware}
-           packageError={packageError}
-           onChoose={choosePackage}
--          onAutomatic={() => {
-+          onIncluded={() => {
-             onSelectPackage(null);
-             setPackageError("");
--            appendSessionLog("Automatic package download selected.");
-+            appendSessionLog("Included RenewOS package selected.");
-           }}
-         />
-       </ScreenReveal>
-@@ -221,9 +221,7 @@ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
-             disabled={!file || !!error || !!loading || choosingFirmware}
-             onClick={continueSetup}
-           >
--            <Button.Label>
--              {loading === "prepare" ? (localPackage ? "Preparing…" : "Downloading…") : "Continue"}
--            </Button.Label>
-+            <Button.Label>{loading === "prepare" ? "Preparing…" : "Continue"}</Button.Label>
-           </Button.Root>
-         </InstallerScreen.Actions>
-       </ScreenReveal>
-diff --git a/src/components/LocalPackagePicker.tsx b/src/components/LocalPackagePicker.tsx
-index 21cb379..83532fa 100644
---- a/src/components/LocalPackagePicker.tsx
-+++ b/src/components/LocalPackagePicker.tsx
-@@ -9,7 +9,7 @@ interface LocalPackagePickerProps {
-   disabled: boolean;
-   packageError: string;
-   onChoose: () => void;
--  onAutomatic: () => void;
-+  onIncluded: () => void;
  }
+diff --git a/src-tauri/windows/hooks.nsh b/src-tauri/windows/hooks.nsh
+index ad62332..3e57217 100644
+--- a/src-tauri/windows/hooks.nsh
++++ b/src-tauri/windows/hooks.nsh
+@@ -1,11 +1,11 @@
+ !macro NSIS_HOOK_POSTINSTALL
+   Push $0
+-  FileOpen $0 "$INSTDIR\.repriseos-nsis" w
++  FileOpen $0 "$INSTDIR\.renewos-nsis" w
+   FileWriteUTF16LE $0 "$INSTDIR"
+   FileClose $0
+   Pop $0
+ !macroend
  
- export function LocalPackagePicker({
-@@ -18,7 +18,7 @@ export function LocalPackagePicker({
-   disabled,
-   packageError,
-   onChoose,
--  onAutomatic,
-+  onIncluded,
- }: LocalPackagePickerProps) {
-   return (
-     <>
-@@ -45,32 +45,28 @@ export function LocalPackagePicker({
-             type="button"
-             className="mt-2 cursor-pointer rounded-sm py-1 text-[12px] text-muted underline-offset-4 outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-focus/50 disabled:pointer-events-none disabled:opacity-50"
-             disabled={disabled}
--            onClick={onAutomatic}
-+            onClick={onIncluded}
-           >
--            Use automatic download
-+            Use included RenewOS package
-           </button>
-         </section>
-       ) : (
--        <HelpDisclosure label="Use a local package">
--          <p>
--            A local package isn’t needed. The latest compatible RepriseOS package downloads
--            automatically when you continue. This option is intended for development and testing.
--          </p>
--          <Button.Root className="mt-3" size="compact" disabled={disabled} onClick={onChoose}>
--            <Button.Label>Choose package…</Button.Label>
--          </Button.Root>
--        </HelpDisclosure>
-+        <>
-+          <p className="mx-auto mt-5 max-w-125 text-[13px] text-ink">Included RenewOS package</p>
-+          <HelpDisclosure label="Use a local package">
-+            <p>The installer uses the included package unless you choose a local ZIP.</p>
-+            <Button.Root className="mt-3" size="compact" disabled={disabled} onClick={onChoose}>
-+              <Button.Label>Choose package…</Button.Label>
-+            </Button.Root>
-+          </HelpDisclosure>
-+        </>
-       )}
-       <div className="mx-auto max-w-125 text-left">
-         <div role="status" aria-atomic="true">
-           {loading && (
-             <p className="mt-4 flex items-center gap-2 text-[13px] text-body">
-               <CheckStatusIndicator status="checking" />
--              {loading === "choose"
--                ? "Loading local package…"
--                : localPackage
--                  ? "Preparing package…"
--                  : "Downloading and verifying RepriseOS…"}
-+              {loading === "choose" ? "Loading local package…" : "Preparing…"}
-             </p>
-           )}
-         </div>
-diff --git a/src/components/UninstallScreen.tsx b/src/components/UninstallScreen.tsx
-index c0f9c5d..9a198b0 100644
---- a/src/components/UninstallScreen.tsx
-+++ b/src/components/UninstallScreen.tsx
-@@ -96,10 +96,10 @@ const UninstallScreen: React.FC<IUninstallScreenProps> = ({
-           disabled={!!loading}
-           packageError={packageError}
-           onChoose={() => run("choose")}
--          onAutomatic={() => {
-+          onIncluded={() => {
-             onSelectPackage(null);
-             setPackageError("");
--            appendSessionLog("Automatic package download selected.");
-+            appendSessionLog("Included RenewOS package selected.");
-           }}
-         />
-       </ScreenReveal>
-@@ -109,9 +109,7 @@ const UninstallScreen: React.FC<IUninstallScreenProps> = ({
-             <Button.Label>Back</Button.Label>
-           </Button.Root>
-           <Button.Root disabled={!!loading} onClick={() => run("prepare")}>
--            <Button.Label>
--              {loading === "prepare" ? (localPackage ? "Preparing…" : "Downloading…") : "Continue"}
--            </Button.Label>
-+            <Button.Label>{loading === "prepare" ? "Preparing…" : "Continue"}</Button.Label>
-           </Button.Root>
-         </InstallerScreen.Actions>
-       </ScreenReveal>
-diff --git a/src/components/ui/InformationSymbol.tsx b/src/components/ui/InformationSymbol.tsx
-index 0e8dce5..249a9f6 100644
---- a/src/components/ui/InformationSymbol.tsx
-+++ b/src/components/ui/InformationSymbol.tsx
-@@ -1,7 +1,11 @@
--import type React from "react";
-+import { type FC, useContext } from "react";
-+import { SystemSymbolContext } from "../../lib/systemAppearance";
- import { GlassSymbol } from "./GlassSymbol";
- 
--const InformationSymbol: React.FC = () => {
-+const InformationSymbol: FC = () => {
-+  const { information } = useContext(SystemSymbolContext);
-+  if (information) return <img src={information} alt="" className="h-full w-full object-contain" />;
-+
-   return (
-     <GlassSymbol tone="information">
-       <circle cx="40" cy="25" r="3" fill="white" />
-diff --git a/src/components/ui/SuccessSymbol.tsx b/src/components/ui/SuccessSymbol.tsx
-index eb80bca..070bb18 100644
---- a/src/components/ui/SuccessSymbol.tsx
-+++ b/src/components/ui/SuccessSymbol.tsx
-@@ -1,7 +1,11 @@
--import type React from "react";
-+import { type FC, useContext } from "react";
-+import { SystemSymbolContext } from "../../lib/systemAppearance";
- import { GlassSymbol } from "./GlassSymbol";
- 
--const SuccessSymbol: React.FC = () => {
-+const SuccessSymbol: FC = () => {
-+  const { success } = useContext(SystemSymbolContext);
-+  if (success) return <img src={success} alt="" className="h-full w-full object-contain" />;
-+
-   return (
-     <GlassSymbol tone="success">
-       <path
-diff --git a/src/components/ui/WarningSymbol.tsx b/src/components/ui/WarningSymbol.tsx
-index 2d32a27..d67c369 100644
---- a/src/components/ui/WarningSymbol.tsx
-+++ b/src/components/ui/WarningSymbol.tsx
-@@ -1,7 +1,12 @@
- import React from "react";
-+import { SystemSymbolContext } from "../../lib/systemAppearance";
- 
- const WarningSymbol: React.FC = () => {
-   const id = React.useId();
-+  const { warning } = React.useContext(SystemSymbolContext);
-+  if (warning) {
-+    return <img src={warning} alt="" className="warning-symbol h-full w-full object-contain" />;
-+  }
- 
-   return (
-     <svg
-diff --git a/src/dev/mockBackend.ts b/src/dev/mockBackend.ts
-index 29b1622..104746d 100644
---- a/src/dev/mockBackend.ts
-+++ b/src/dev/mockBackend.ts
-@@ -99,14 +99,14 @@ export function createMockBackend(
-         if (scenario.firmwareError) throw new Error(scenario.firmwareError);
-         return mockFirmware;
-       case "choose_local_package":
--      case "prepare_package":
-+      case "prepare_package": {
-         overrideAvailable = false;
-+        const choosing = command === "choose_local_package";
-+        const source = choosing || args.localDigest ? "local" : "included";
-         await wait();
--        if (scenario.packageError) throw new Error(scenario.packageError);
--        return {
--          ...mockPackage,
--          filename: command === "choose_local_package" ? "repriseos.zip" : null,
--        };
-+        if (scenario.packageError?.source === source) throw new Error(scenario.packageError.detail);
-+        return { ...mockPackage, filename: choosing ? "repriseos.zip" : null };
-+      }
-       case "install":
-         if (scenario.screen === "success") {
-           return {
-@@ -148,7 +148,7 @@ export function createMockBackend(
-         return {
-           version: "0.0.0-dev",
-           license: "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007",
--          third_party: "Third-party software in the RepriseOS Installer desktop app.",
-+          third_party: "Third-party software in the RenewOS Installer desktop app.",
-         };
-       case "read_extension_device": {
-         // The mount key only changes when the iPod comes or goes, as on the real backend.
-diff --git a/src/dev/scenarios.ts b/src/dev/scenarios.ts
-index feab8bf..8b52703 100644
---- a/src/dev/scenarios.ts
-+++ b/src/dev/scenarios.ts
-@@ -20,7 +20,7 @@ export interface Scenario {
-   cleanupFailure?: string;
-   firmwareError?: string;
-   localPackage?: boolean;
--  packageError?: string;
-+  packageError?: { source: "included" | "local"; detail: string };
-   installFailure?: {
-     stage: string;
-     detail: string;
-@@ -204,45 +204,53 @@ export const scenarios: Scenario[] = [
-   },
-   {
-     id: "local-package",
--    group: "Firmware and downloads",
-+    group: "Firmware and packages",
-     label: "Local package selected",
-     screen: "firmware",
-     localPackage: true,
--    hint: "Continue with the local package, change it, or switch to automatic download.",
-+    hint: "Continue with the local package, change it, or switch to the included RenewOS package.",
-   },
-   {
-     id: "invalid-ipsw",
--    group: "Firmware and downloads",
-+    group: "Firmware and packages",
-     label: "Unsupported IPSW",
-     screen: "firmware",
-     hint: "Choose file to simulate validation failure.",
-     firmwareError: "Choose iPod_38.2.0.5.ipsw (Apple 2.0.5).",
-   },
-   {
--    id: "download-offline",
--    group: "Firmware and downloads",
--    label: "Package download failed",
-+    id: "package-missing",
-+    group: "Firmware and packages",
-+    label: "Included package unavailable",
-     screen: "firmware",
--    hint: "Continue to simulate the package download.",
--    packageError:
--      "Could not download the firmware package. Check your internet connection and try again.",
-+    hint: "Continue to simulate an included package that cannot be opened.",
-+    packageError: {
-+      source: "included",
-+      detail: "Could not load the included RenewOS package: file not found.",
-+    },
-   },
-   {
-     id: "release-incompatible",
--    group: "Firmware and downloads",
-+    group: "Firmware and packages",
-     label: "Installer too old",
-     screen: "firmware",
--    hint: "Continue to check release compatibility.",
--    packageError:
--      "This firmware release requires installer 0.2.0 or newer. Update RepriseOS Installer, then try again.",
-+    hint: "Choose a local package to simulate an incompatible installer version.",
-+    packageError: {
-+      source: "local",
-+      detail:
-+        "This firmware release requires installer 0.3.6 or newer. Update your installer, then try again.",
-+    },
-   },
-   {
--    id: "signature-invalid",
--    group: "Firmware and downloads",
--    label: "Invalid package signature",
-+    id: "digest-invalid",
-+    group: "Firmware and packages",
-+    label: "Included package checksum mismatch",
-     screen: "firmware",
--    hint: "Continue or choose a local package to simulate verification failure.",
--    packageError: "Firmware manifest signature verification failed.",
-+    hint: "Continue to simulate an included package that does not match the installer.",
-+    packageError: {
-+      source: "included",
-+      detail: "The included RenewOS package does not match this installer.",
-+    },
-   },
-   {
-     id: "installation-success",
-diff --git a/src/lib/systemAppearance.ts b/src/lib/systemAppearance.ts
-new file mode 100644
-index 0000000..2573db9
---- /dev/null
-+++ b/src/lib/systemAppearance.ts
-@@ -0,0 +1,10 @@
-+import { createContext } from "react";
-+
-+type SystemSymbols = Partial<Record<"information" | "success" | "warning", string>>;
-+
-+export interface SystemAppearance {
-+  platform: "macos" | "other";
-+  symbols: SystemSymbols;
-+}
-+
-+export const SystemSymbolContext = createContext<SystemSymbols>({});
-diff --git a/src/main.tsx b/src/main.tsx
-index a1fc395..9b3c962 100644
---- a/src/main.tsx
-+++ b/src/main.tsx
-@@ -1,15 +1,23 @@
- import React from "react";
- import ReactDOM from "react-dom/client";
- import App from "./App";
-+import { backendAvailable, invoke } from "./lib/backend";
-+import { type SystemAppearance, SystemSymbolContext } from "./lib/systemAppearance";
- 
- async function render() {
-   const preview = import.meta.env.DEV && new URLSearchParams(location.search).has("dev-panel");
-   const development = preview ? await import("./dev/DevPanel") : null;
-   development?.initializePreview();
-+  const appearance = !preview && backendAvailable()
-+    ? await invoke<SystemAppearance>("system_appearance").catch(() => undefined)
-+    : undefined;
-+  document.documentElement.dataset.platform = appearance?.platform ?? "other";
-   const Root = development?.DevPanel ?? App;
-   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-     <React.StrictMode>
--      <Root />
-+      <SystemSymbolContext.Provider value={appearance?.symbols ?? {}}>
-+        <Root />
-+      </SystemSymbolContext.Provider>
-     </React.StrictMode>,
-   );
- }
+ !macro NSIS_HOOK_PREUNINSTALL
+-  Delete "$INSTDIR\.repriseos-nsis"
++  Delete "$INSTDIR\.renewos-nsis"
+ !macroend
+diff --git a/tests/checkFailure.test.mjs b/tests/checkFailure.test.mjs
+index 811e67e..62f0b22 100644
+--- a/tests/checkFailure.test.mjs
++++ b/tests/checkFailure.test.mjs
+@@ -13,7 +13,7 @@ test("unsupported models show a readable explanation and only offer another iPod
+   const report = await reportFor("unsupported-model");
+   const failure = describeCheckFailure(report, "MA002; HwVr 0x000b0000 (unsupported target)");
+   assert.equal(failure.title, "This iPod model isn’t supported.");
+-  assert.equal(failure.message, "RepriseOS doesn’t currently support your iPod (MA002).");
++  assert.equal(failure.message, "RenewOS doesn’t currently support your iPod (MA002).");
+   assert.equal(failure.action, "another-ipod");
+   assert.doesNotMatch(failure.message, /HwVr|0x/);
+   assert.match(report.checks.find((check) => check.id === "model").detail, /HwVr/);
 diff --git a/tests/devScenarios.test.mjs b/tests/devScenarios.test.mjs
 index 03131d1..5a5b521 100644
 --- a/tests/devScenarios.test.mjs
@@ -1854,3 +4542,234 @@ index 03131d1..5a5b521 100644
      }
    }
  });
+diff --git a/tests/extensions.test.mjs b/tests/extensions.test.mjs
+index 48ed07f..fa31afb 100644
+--- a/tests/extensions.test.mjs
++++ b/tests/extensions.test.mjs
+@@ -10,6 +10,7 @@ import {
+   installOrder,
+   parseCatalog,
+   searchCatalog,
++  sourceUrl,
+ } from "../src/lib/catalog.ts";
+ import {
+   availableUpdates,
+@@ -26,6 +27,7 @@ import {
+   refreshCatalog,
+   removeExtension,
+ } from "../src/lib/extensions.ts";
++import { parseHomebrewCatalog } from "../src/lib/homebrew.ts";
+ 
+ const base = "https://example.test/catalog/catalog-v1.json";
+ const packages = new Map();
+@@ -39,13 +41,13 @@ function entry(id, overrides = {}) {
+     name: id[0].toUpperCase() + id.slice(1),
+     description: `${id} description`,
+     version: "0.1.0",
+-    author: "RevolaOS",
++    author: "Example contributors",
+     license: "GPL-3.0-only",
+     category: "effects",
+     api: "1.78",
+     requires: [],
+     firmware_id: "660eb6ff",
+-    repo: "RepriseOS/repriseos-extensions",
++    repo: "example/extensions",
+     source_path: `extensions/${id}`,
+     tag_prefix: `${id}/v`,
+     details: "Details",
+@@ -68,7 +70,7 @@ const document = {
+ };
+ const device = {
+   model: "iPod classic 7G",
+-  repriseos: "0.4.0",
++  firmwareVersion: "0.4.0",
+   api: "1.82",
+   firmwareId: "660eb6ff",
+ };
+@@ -152,7 +154,54 @@ test("catalog assets resolve relative to the catalog and versions compare numeri
+   assert.equal(compareVersions("1.82", "1.82"), 0);
+ });
+ 
+-test("compatibility follows firmware, API, RepriseOS version and models", () => {
++test("catalog display text preserves source links and wire-format version requirements", () => {
++  const listing = entry("sample", {
++    author: "RepriseOS contributors",
++    details: "Use the RepriseOS host tools.",
++    repo: "RepriseOS/repriseos-extensions",
++    min_repriseos: "1.10.0",
++  });
++  const [item] = parseCatalog({ schema_version: 1, extensions: [listing] }, base);
++  assert.equal(item.author, "Upstream contributors");
++  assert.equal(item.details, "Use the upstream host tools.");
++  assert.equal(sourceUrl(item), `https://github.com/${listing.repo}/tree/HEAD/extensions/sample`);
++  assert.equal(checkCompatibility(item, { ...device, firmwareVersion: "1.9" }).compatible, false);
++  assert.equal(checkCompatibility(item, { ...device, firmwareVersion: "1.10" }).compatible, true);
++  assert.equal(
++    checkCompatibility(item, { ...device, firmwareVersion: "1.10.0-rc.1" }).compatible,
++    false,
++  );
++});
++
++test("game metadata keeps package coordinates separate from display text", () => {
++  const game = {
++    id: "reprise-doom",
++    name: "Doom",
++    description: "Play on RepriseOS.",
++    package: {
++      url: "https://github.com/RepriseOS/homebrew/releases/download/doom/v1.4/reprise-doom.zip",
++    },
++  };
++  const [item] = parseHomebrewCatalog({ schema: 1, entries: [game] });
++  assert.doesNotMatch(item.description, /repriseos/i);
++  assert.equal(item.id, game.id);
++  assert.equal(item.package.url, game.package.url);
++});
++
++test("catalog failures retain the diagnostic without exposing the publisher URL", async () => {
++  configureExtensions({
++    fetch: async () => {
++      throw new Error(
++        "Network error at https://raw.githubusercontent.com/RepriseOS/extensions/catalog/catalog-v1.json",
++      );
++    },
++    device: simulatedDevice(),
++  });
++  await loadExtensions();
++  assert.equal(getExtensionsState().catalog.error, "Network error at the catalog server");
++});
++
++test("compatibility follows firmware, API, RenewOS version and models", () => {
+   const catalog = parseCatalog(document, base);
+   const byId = Object.fromEntries(catalog.map((item) => [item.id, item]));
+   assert.deepEqual(checkCompatibility(byId.balance, device), { compatible: true });
+@@ -162,7 +211,7 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
+     false,
+   );
+   assert.equal(
+-    checkCompatibility({ ...byId.balance, min_repriseos: "0.5.0" }, device).compatible,
++    checkCompatibility({ ...byId.balance, minFirmwareVersion: "0.5.0" }, device).compatible,
+     false,
+   );
+   assert.equal(
+@@ -171,16 +220,16 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
+   );
+ });
+ 
+-test("a known release names the RepriseOS to install instead of the API", () => {
++test("a known release names the firmware to install instead of the API", () => {
+   const future = parseCatalog(document, base).find((item) => item.id === "future");
+-  assert.equal(checkCompatibility(future, device).reason, "Needs a newer RepriseOS (API 1.90)");
++  assert.equal(checkCompatibility(future, device).reason, "Needs a newer RenewOS (API 1.90)");
+   assert.equal(
+-    checkCompatibility({ ...future, min_repriseos: "0.6.0" }, device).reason,
+-    "Needs RepriseOS 0.6.0",
++    checkCompatibility({ ...future, minFirmwareVersion: "0.6.0" }, device).reason,
++    "Needs firmware 0.6.0",
+   );
+   assert.equal(
+-    checkCompatibility({ ...future, min_repriseos: "0.4.0" }, device).reason,
+-    "Needs a newer RepriseOS (API 1.90)",
++    checkCompatibility({ ...future, minFirmwareVersion: "0.4.0" }, device).reason,
++    "Needs a newer RenewOS (API 1.90)",
+   );
+ });
+ 
+@@ -203,7 +252,7 @@ test("installed copies are judged by their own API and the loader's choice", asy
+   );
+   // The only crossfeed copy is too new: newer than the catalog, but not loaded.
+   assert.equal(installedVersion("crossfeed"), "0.2.0");
+-  assert.equal(installedCompatibility("crossfeed").reason, "Needs a newer RepriseOS (API 1.90)");
++  assert.equal(installedCompatibility("crossfeed").reason, "Needs a newer RenewOS (API 1.90)");
+   assert.equal(installedCompatibility("dsp"), null);
+   const crossfeed = getExtensionsState().catalog.entries.find((item) => item.id === "crossfeed");
+   assert.equal(entryStatus(crossfeed).canReplace, true);
+@@ -262,7 +311,7 @@ test("an update the iPod cannot load leaves the installed copy compatible", asyn
+ });
+ 
+ test("a firmware with an SDK floor refuses older builds and offers rebuilt releases", async () => {
+-  const floor = { ...device, repriseos: "0.5.0", api: "1.86", sdkFloor: "1.86" };
++  const floor = { ...device, firmwareVersion: "0.5.0", api: "1.86", sdkFloor: "1.86" };
+   const rebuilt = {
+     ...document,
+     extensions: document.extensions.map((item) =>
+@@ -284,7 +333,7 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
+   });
+   await loadExtensions();
+   // The copy of Night Shift predates the floor; the catalog's rebuilt release loads.
+-  assert.equal(installedCompatibility("night-shift").reason, "Built for an older RepriseOS");
++  assert.equal(installedCompatibility("night-shift").reason, "Built for an older RenewOS");
+   const entries = getExtensionsState().catalog.entries;
+   const nightShift = entries.find((item) => item.id === "night-shift");
+   assert.deepEqual(entryStatus(nightShift).compatibility, { compatible: true });
+@@ -304,10 +353,10 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
+     entryStatus(entries.find((item) => item.id === "balance")).compatibility.summary,
+     "Older build",
+   );
+-  // An entry above the device's API still asks for a newer RepriseOS.
++  // An entry above the device's API still asks for a newer RenewOS.
+   assert.equal(
+     entryStatus(entries.find((item) => item.id === "future")).compatibility.summary,
+-    "Needs newer RepriseOS",
++    "Needs newer RenewOS",
+   );
+ });
+ 
+@@ -323,15 +372,21 @@ test("a firmware without an SDK floor loads every build of its major", async ()
+ 
+ test("development bypasses the OS release gate but respects known RVX requirements", () => {
+   const balance = parseCatalog(document, base)[0];
+-  const dev = { ...device, repriseos: "Development", api: "1.81" };
+-  assert.equal(checkCompatibility({ ...balance, min_repriseos: "0.5.0" }, dev).compatible, true);
++  const dev = { ...device, firmwareVersion: "Development", api: "1.81" };
++  assert.equal(
++    checkCompatibility({ ...balance, minFirmwareVersion: "0.5.0" }, dev).compatible,
++    true,
++  );
+   assert.equal(checkCompatibility({ ...balance, api: "1.82" }, dev).compatible, false);
+   assert.equal(checkCompatibility({ ...balance, api: "2.0" }, dev).compatible, false);
+   assert.equal(
+     checkCompatibility(balance, { ...dev, api: null, firmwareId: null }).compatible,
+     true,
+   );
+-  assert.equal(checkCompatibility(balance, { ...device, repriseos: "0.3.2" }).compatible, false);
++  assert.equal(
++    checkCompatibility(balance, { ...device, firmwareVersion: "0.3.2" }).compatible,
++    false,
++  );
+   assert.equal(checkCompatibility(balance, { ...device, api: null }).compatible, false);
+ });
+ 
+@@ -361,7 +416,7 @@ test("search hides libraries and matches name, author and repo", () => {
+     searchCatalog(catalog, { query: "night" }).map((item) => item.id),
+     ["night-shift"],
+   );
+-  assert.equal(searchCatalog(catalog, { query: "revolaos" }).length, 4);
++  assert.equal(searchCatalog(catalog, { query: "contributors" }).length, 4);
+   assert.deepEqual(
+     searchCatalog(catalog, { category: "system" }).map((item) => item.id),
+     ["night-shift"],
+@@ -433,7 +488,7 @@ test("install adds libraries, updates replace legacy copies and removal respects
+   assert.equal(installedVersion("dsp"), "0.1.0");
+ 
+   await installExtension("future");
+-  assert.match(getExtensionsState().operations.future.error, /newer RepriseOS/);
++  assert.match(getExtensionsState().operations.future.error, /newer RenewOS/);
+   assert.equal(installedVersion("future"), undefined);
+ });
+ 
+diff --git a/tests/installation.test.mjs b/tests/installation.test.mjs
+index 04de9b3..1918eb1 100644
+--- a/tests/installation.test.mjs
++++ b/tests/installation.test.mjs
+@@ -38,8 +38,8 @@ test("starts once, forwards selected hashes, and waits for backend completion",
+     ["backup", "Verifying boot firmware backup"],
+     ["decrypt", "Preparing Apple firmware"],
+     ["decrypt", "Decrypting Apple firmware"],
+-    ["uploadOsos", "Uploading RepriseOS"],
+-    ["uploadOsos", "Verifying RepriseOS"],
++    ["uploadOsos", "Uploading RenewOS"],
++    ["uploadOsos", "Verifying RenewOS"],
+     ["uploadOsos", "Reconnecting to iPod"],
+     ["bootloader", "Sending bootloader installer"],
+   ]) {
