@@ -7,6 +7,7 @@
 #include "prefs.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
+#include "../../../payload/usb_mode.h"
 
 extern rv_extension_handle g_self;
 
@@ -84,6 +85,8 @@ void renew_language_open(void)
 
 static int select_language(int index)
 {
+    if (!cfw_disk_idle())
+        return RV_PANEL_UNAVAILABLE;
     if (index == armenian_row) {
         if (!owns_locale && rv_language_set(g_self, "hy_AM") != RV_OK)
             return RV_PANEL_UNAVAILABLE;
@@ -97,6 +100,10 @@ static int select_language(int index)
             return RV_PANEL_UNAVAILABLE;
         renew_language_close();
         osos_veneer_SettingsModel_SetLanguage(model, index);
+        /* rv_setting_flush only saves RVX settings. Use the same Preferences
+         * file as MediaDatabase_FlushPersistentState, not the UI service. */
+        void *browser = RV_FIELD(App, App_browser, void *);
+        Preferences_FlushIfDirty(RV_FIELD(browser, MediaBrowser_preferences, void *));
     }
     ui_locale_set(rv_text_locale());
     rv_setting_flush();
