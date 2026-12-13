@@ -4,14 +4,40 @@
 #include "shared_path.h"
 #include "../../rvx-sdk/rv_libc.h"
 
-struct input { void *file; uint32_t size; };
+enum { TRACK_READ_BUF = 4096 };
+struct input {
+    void *file;
+    uint32_t size;
+    uint32_t buf_start, buf_len;
+    uint8_t buf[TRACK_READ_BUF];
+};
 struct span { uint32_t at, end; };
 
-static int read_at(const struct input *in, uint32_t at, void *out, uint32_t len)
+static int read_at(struct input *in, uint32_t at, void *out, uint32_t len)
 {
-    uint32_t got;
-    return at <= in->size && len <= in->size - at &&
-           !osos_file_seek(in->file, at, 0) && !osos_file_read(in->file, out, len, &got) &&
+    if (at > in->size || len > in->size - at)
+        return 0;
+    if (!len)
+        return 1;
+    if (at >= in->buf_start && at + len <= in->buf_start + in->buf_len) {
+        memcpy(out, in->buf + (at - in->buf_start), len);
+        return 1;
+    }
+    if (len <= TRACK_READ_BUF) {
+        uint32_t want = in->size - at;
+        if (want > TRACK_READ_BUF)
+            want = TRACK_READ_BUF;
+        uint32_t got = 0;
+        if (osos_file_seek(in->file, at, 0) || osos_file_read(in->file, in->buf, want, &got) ||
+            got < len)
+            return 0;
+        in->buf_start = at;
+        in->buf_len = got;
+        memcpy(out, in->buf, len);
+        return 1;
+    }
+    uint32_t got = 0;
+    return !osos_file_seek(in->file, at, 0) && !osos_file_read(in->file, out, len, &got) &&
            got == len;
 }
 
@@ -85,7 +111,7 @@ static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data,
         save_tag(t, what + 1, data + i + 1, len - i - 1);
 }
 
-static int le_word(const struct input *in, struct span *block, uint32_t *word)
+static int le_word(struct input *in, struct span *block, uint32_t *word)
 {
     uint8_t raw[4];
     if (block->end - block->at < 4 || !read_at(in, block->at, raw, 4))
@@ -95,7 +121,7 @@ static int le_word(const struct input *in, struct span *block, uint32_t *word)
     return 1;
 }
 
-static void vorbis(const struct input *in, struct span block, struct shared_track *t)
+static void vorbis(struct input *in, struct span block, struct shared_track *t)
 {
     static const char *const keys[] = {
         "TITLE", "ALBUM", "ARTIST", "ALBUMARTIST", "GENRE", "TRACKNUMBER",
@@ -121,6 +147,10 @@ static void vorbis(const struct input *in, struct span block, struct shared_trac
             key++;
         if (key == n)
             continue;
+        if (is_text((const char *)raw, "ALBUM ARTIST", key)) {
+            save_tag(t, ALBUM_ARTIST, raw + key + 1, n - key - 1);
+            continue;
+        }
         for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
             if (is_text((const char *)raw, keys[i], key)) {
                 save_tag(t, i, raw + key + 1, n - key - 1);
@@ -129,7 +159,7 @@ static void vorbis(const struct input *in, struct span block, struct shared_trac
     }
 }
 
-static int id3_start(const struct input *in, uint8_t sig[10], uint32_t *audio)
+static int id3_start(struct input *in, uint8_t sig[10], uint32_t *audio)
 {
     if (!read_at(in, 0, sig, 10))
         return 0;
@@ -143,7 +173,7 @@ static int id3_start(const struct input *in, uint8_t sig[10], uint32_t *audio)
     return 1;
 }
 
-static int flac(const struct input *in, struct shared_track *t)
+static int flac(struct input *in, struct shared_track *t)
 {
     uint8_t tag[10], raw[34];
     uint32_t at;
@@ -227,7 +257,7 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
     save_tag(t, what, text, end);
 }
 
-static void id3_tags(const struct input *in, const uint8_t h[10], struct shared_track *t)
+static void id3_tags(struct input *in, const uint8_t h[10], struct shared_track *t)
 {
     static const char ids[][4] = {
         {'T','I','T','2'}, {'T','A','L','B'}, {'T','P','E','1'}, {'T','P','E','2'},
@@ -288,7 +318,7 @@ static int mpeg_frame(uint32_t bits, struct mpeg_frame *f)
     return f->length >= f->side;
 }
 
-static int mp3(const struct input *in, struct shared_track *t)
+static int mp3(struct input *in, struct shared_track *t)
 {
     uint8_t tag[10], raw[64];
     uint32_t at;
@@ -321,7 +351,7 @@ static int mp3(const struct input *in, struct shared_track *t)
 
 #define ATOM(a,b,c,d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (d))
 
-static int box(const struct input *in, struct span *parent, uint32_t *type, struct span *body)
+static int box(struct input *in, struct span *parent, uint32_t *type, struct span *body)
 {
     uint8_t raw[16];
     unsigned remaining = parent->end - parent->at, header = 8;
@@ -344,7 +374,7 @@ static int box(const struct input *in, struct span *parent, uint32_t *type, stru
     return 1;
 }
 
-static int find_box(const struct input *in, struct span parent, uint32_t wanted, struct span *body)
+static int find_box(struct input *in, struct span parent, uint32_t wanted, struct span *body)
 {
     uint32_t type;
     while (box(in, &parent, &type, body))
@@ -353,7 +383,7 @@ static int find_box(const struct input *in, struct span parent, uint32_t wanted,
     return 0;
 }
 
-static int m4a_track(const struct input *in, struct span track, struct shared_track *t)
+static int m4a_track(struct input *in, struct span track, struct shared_track *t)
 {
     struct span mdia, hdlr, mdhd, minf, stbl, stsd, sample;
     uint8_t raw[32];
@@ -391,7 +421,7 @@ static int m4a_track(const struct input *in, struct span track, struct shared_tr
     return t->sample_rate && t->duration_ms;
 }
 
-static int m4a(const struct input *in, struct shared_track *t)
+static int m4a(struct input *in, struct shared_track *t)
 {
     static const uint32_t tags[] = {
         ATOM(0xa9,'n','a','m'), ATOM(0xa9,'a','l','b'), ATOM(0xa9,'A','R','T'), ATOM('a','A','R','T'),
@@ -442,12 +472,13 @@ int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int 
 {
     const char *ext = path->text + extension;
     unsigned len = strlen(ext);
-    int (*parse)(const struct input *, struct shared_track *) =
+    int (*parse)(struct input *, struct shared_track *) =
         is_text(ext, "mp3", len) ? mp3 : allow_flac && is_text(ext, "flac", len) ? flac :
         is_text(ext, "m4a", len) ? m4a : NULL;
     struct input in;
     if (!parse || osos_file_open(path, 1, &in.file))
         return 0;
+    in.buf_start = in.buf_len = 0;
     memset(track, 0, sizeof *track);
     int ok = !osos_file_size(in.file, &in.size) && parse(&in, track);
     osos_file_close(in.file);

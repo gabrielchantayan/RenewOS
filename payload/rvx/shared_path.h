@@ -5,6 +5,30 @@
 
 #define SHARED_PATH_MAX 257u /* volume-0 legacy path, not counting NUL */
 
+static inline unsigned shared_ascii_lower(unsigned c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+static inline int shared_reserved_root(const uint8_t *p, unsigned bytes)
+{
+    static const char *const reserved[] = {
+        ".rockbox", ".trashes", ".spotlight-v100", ".fseventsd", "ipod_control",
+        "reprise", "revola", "system volume information",
+    };
+    for (unsigned i = 0; i < sizeof reserved / sizeof *reserved; i++) {
+        unsigned n = 1;
+        const char *name = reserved[i];
+        while (*name && n < bytes && shared_ascii_lower(p[n]) == (unsigned)*name) {
+            n++;
+            name++;
+        }
+        if (!*name && (n == bytes || p[n] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
 static inline int shared_utf8(const uint8_t *p, unsigned bytes)
 {
     for (unsigned i = 0; i < bytes;) {
@@ -46,13 +70,9 @@ static inline int shared_utf8(const uint8_t *p, unsigned bytes)
 
 static inline int shared_path_valid(const uint8_t *p, unsigned bytes)
 {
-    const char prefix[] = "/Music/";
-    const unsigned first = sizeof prefix - 1;
-    if (bytes <= first || bytes > SHARED_PATH_MAX)
+    if (bytes <= 1 || bytes > SHARED_PATH_MAX || p[0] != '/' || shared_reserved_root(p, bytes))
         return 0;
-    for (unsigned i = 0; i < first; i++)
-        if (p[i] != (uint8_t)prefix[i])
-            return 0;
+    const unsigned first = 1;
     unsigned start = first;
     for (unsigned i = first; i <= bytes; i++) {
         if (i != bytes && p[i] != '/') {

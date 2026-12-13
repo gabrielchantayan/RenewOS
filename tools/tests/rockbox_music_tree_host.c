@@ -3,12 +3,14 @@
  * MediaItem types that contain device-sized pointer fields. */
 #define _Static_assert(condition, message) _Static_assert(sizeof(void *) != 4 || (condition), message)
 #include "payload/osos.h"
+#include "payload/rvx/internal.h"
 #undef _Static_assert
 #include "payload/rvx/directory.h"
 #include "rvx-sdk/rv_libc.h"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -24,16 +26,15 @@ static struct listing tree[] = {
     {"/Music/Both", {"hidden.flac", "database.ignore", "DATABASE.UNIGNORE", "Visible"}, 12},
     {"/Music/Both/DATABASE.UNIGNORE", {NULL}, 0},
     {"/Music/Both/Visible", {"雪.Été.MP3", "database.unignore"}, 0},
-    {"/Music/Open", {"mix.m4a", "DATABASE.UNIGNORE", "Closed", "README",
+    {"/Music/Open", {"mix.m4a", ".DATABASE.UNIGNORE", "Closed", "README",
                     "../escape.mp3", "bad\\path.mp3", "bad:volume.mp3", "\xc0\xaf.mp3"}, 6},
-    {"/Music/Open/DATABASE.UNIGNORE", {NULL}, 0},
-    {"/Music/Open/Closed", {"song.flac", "database.ignore"}, 0},
+    {"/Music/Open/Closed", {"song.flac", ".database.ignore"}, 0},
     {"/Music/Persist", {"after.FLAC"}, 0},
     {NULL, {NULL}, 0},
 };
 
 static struct listing bounds[20];
-static struct listing *fixture = tree;
+static const struct listing *fixture = tree;
 static unsigned next_calls, open_handles, path_objects;
 static const char *entry_name, *fail_stat;
 
@@ -45,7 +46,7 @@ static int mock_stat(void *location, void *stat, uint16_t *unused)
         return -35;
     const char *slash = strrchr(path->text, '/');
     assert(slash);
-    for (struct listing *dir = fixture; dir->path; dir++) {
+    for (const struct listing *dir = fixture; dir->path; dir++) {
         if (strlen(dir->path) != (size_t)(slash - path->text) ||
             memcmp(dir->path, path->text, slash - path->text))
             continue;
@@ -62,8 +63,10 @@ static int mock_stat(void *location, void *stat, uint16_t *unused)
 static void mock_directory_init(struct osos_directory_iterator *iterator,
                                 const char *path, int recursive)
 {
-    assert(!recursive && !strncmp(path, "/Music", 6));
-    struct listing *dir = fixture;
+    assert(!recursive);
+    if (!strcmp(path, "/"))
+        path = "";
+    const struct listing *dir = fixture;
     while (dir->path && strcmp(path, dir->path))
         dir++;
     assert(dir->path);
@@ -73,7 +76,8 @@ static void mock_directory_init(struct osos_directory_iterator *iterator,
 }
 
 static int mock_directory_next(struct osos_directory_iterator *iterator,
-                               struct osos_native_path_string *entry, uint8_t *directory)
+                               struct osos_native_path_string *entry, uint8_t *directory,
+                               uint8_t *hidden, uint32_t *a, uint32_t *b, uint32_t *c)
 {
     (void)entry;
     assert(path_objects == 1 && open_handles);
@@ -82,6 +86,10 @@ static int mock_directory_next(struct osos_directory_iterator *iterator,
     unsigned index = iterator->state[1]++;
     entry_name = dir->names[index];
     *directory = (dir->directories >> index) & 1;
+    *hidden = 0;
+    *a = 100;
+    *b = 200;
+    *c = 300;
     return entry_name != NULL;
 }
 
@@ -111,10 +119,50 @@ static void mock_path_destroy(struct osos_native_path_string *entry)
     path_objects--;
 }
 
+static const char *config;
+static unsigned config_offset;
+static int mock_file_open(const struct osos_path *path, uint32_t mode, void **handle)
+{
+    assert(!path->volume && mode == 1 && !strcmp(path->text, "/.rockbox/config.cfg"));
+    if (!config)
+        return -43;
+    config_offset = 0;
+    *handle = &config_offset;
+    return 0;
+}
+
+static int mock_file_size(void *handle, uint32_t *size)
+{
+    assert(handle == &config_offset);
+    *size = strlen(config);
+    return 0;
+}
+
+static int mock_file_read(void *handle, void *data, uint32_t bytes, uint32_t *got)
+{
+    assert(handle == &config_offset && config_offset + bytes <= strlen(config));
+    memcpy(data, config + config_offset, bytes);
+    config_offset += bytes;
+    *got = bytes;
+    return 0;
+}
+
+static void mock_file_close(void *handle)
+{
+    assert(handle == &config_offset);
+}
+#define osos_file_open mock_file_open
+#define osos_file_size mock_file_size
+#define osos_file_read mock_file_read
+#define osos_file_close mock_file_close
+
 #undef ADDR_File_GetStat
 #define ADDR_File_GetStat mock_stat
 #define osos_directory_init mock_directory_init
-#define osos_directory_next mock_directory_next
+#define MUSIC_TREE_NEXT mock_directory_next
+#define fat_time(dir, name, length, metadata) 1
+#define osos_import_alloc malloc
+#define osos_import_free free
 #define osos_directory_destroy mock_directory_destroy
 #define osos_path_string_init mock_path_init
 #define osos_path_string_text mock_path_text
@@ -127,9 +175,10 @@ struct expectation {
 };
 
 static int visit_file(void *context, const struct osos_path *path, unsigned length,
-                      unsigned name_offset, unsigned extension_offset)
+                      unsigned name_offset, unsigned extension_offset, const uint32_t metadata[3])
 {
     struct expectation *expected = context;
+    assert(metadata[0] == 100 && metadata[1] == 200 && metadata[2] == 300);
     const char *text = expected->paths[expected->count++];
     assert(text && !path->volume && !strcmp(path->text, text) && strlen(text) == length);
     const char *name = strrchr(text, '/') + 1;
@@ -156,6 +205,14 @@ int main(int argc, char **argv)
     rvx_music_tree_cancel_fn cancel = NULL;
     char long_names[2][244], long_dirs[2][258], deepest[18][41], allowed[266];
     const char *bounded[] = {allowed, NULL};
+    static const struct listing custom[] = {
+        {"", {"Archive", "Music", "iPod_Control"}, 7},
+        {"/Archive", {"Live"}, 1},
+        {"/Archive/Live", {"original.flac"}, 0},
+        {"/Music", {"first.mp3"}, 0},
+        {NULL, {NULL}, 0},
+    };
+    const char *const configured[] = {"/Archive/Live/original.flac", "/Music/first.mp3", NULL};
     if (!strcmp(argv[1], "visitor-cancellation")) {
         expected.stop_after = found = 1;
         want = RVX_MUSIC_TREE_CANCELLED;
@@ -165,8 +222,9 @@ int main(int argc, char **argv)
         found = 0;
         want = RVX_MUSIC_TREE_CANCELLED;
     } else if (!strcmp(argv[1], "unavailable")) {
+        config = "database scan paths: /Music/Open/Closed";
         fail_stat = "/Music/Open/database.ignore";
-        found = 1;
+        found = 0;
         want = RVX_MUSIC_TREE_UNAVAILABLE;
     } else if (!strcmp(argv[1], "path-bounds")) {
         for (unsigned i = 0; i < 2; i++) {
@@ -183,6 +241,7 @@ int main(int argc, char **argv)
         expected.paths = bounded;
         found = 1;
     } else if (!strcmp(argv[1], "depth-bounds")) {
+        config = "database scan paths: /Music";
         bounds[0] = (struct listing){"", {"Music"}, 1};
         strcpy(deepest[0], "/Music");
         for (unsigned i = 1; i <= 17; i++) {
@@ -196,6 +255,15 @@ int main(int argc, char **argv)
         fixture = bounds;
         expected.paths = bounded;
         found = 1;
+    } else if (!strcmp(argv[1], "configured-roots") || !strcmp(argv[1], "volume-root") ||
+               !strcmp(argv[1], "default-volume-root")) {
+        fixture = custom;
+        if (!strcmp(argv[1], "configured-roots"))
+            config = "# Rockbox settings\r\ndatabase scan paths: /Archive/Live:/Archive:/Music/:/mUSIC:/iPod_Control";
+        else if (!strcmp(argv[1], "volume-root"))
+            config = "database scan paths: /\n";
+        expected.paths = configured;
+        found = 2;
     } else {
         assert(!strcmp(argv[1], "marker-inheritance"));
     }
