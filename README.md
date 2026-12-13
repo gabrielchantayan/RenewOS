@@ -13,8 +13,8 @@
 
 <p align="center">
   <a href="#getting-started">Getting started</a> ·
-  <a href="showcase/renewos">Screenshots</a> ·
-  <a href="showcase/themes">Theme gallery</a> ·
+  <a href="showcase/renewos/README.md">Screenshots</a> ·
+  <a href="showcase/themes/README.md">Theme gallery</a> ·
   <a href="https://github.com/gabrielchantayan/RenewOS/releases">Releases</a>
 </p>
 
