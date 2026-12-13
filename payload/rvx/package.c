@@ -785,7 +785,7 @@ static void load_extensions(void)
      * Never bind its native layout hooks alongside the owned canvas. */
     Pkg *shell = NULL, *appearance = NULL;
     for (Pkg *p = rvx_packages; p; p = p->next) {
-        if (cfw_string_equal(p->id, "renewos-v2"))
+        if (cfw_string_equal(p->id, "renewos"))
             shell = p;
         else if (cfw_string_equal(p->id, "appearance"))
             appearance = p;

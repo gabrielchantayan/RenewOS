@@ -118,16 +118,13 @@ impl Manifest {
         if self.components.is_empty() || self.assets.is_empty() {
             return Err(invalid("Invalid bundle component/asset count"));
         }
-        let renew_v2 = self
-            .components
-            .get("renewos_assets")
-            .is_some_and(|assets| assets.format == "renewos-assets-v2");
+        let renewos = self.components.contains_key("renewos_assets");
         let mut referenced = BTreeSet::new();
         for (name, component) in &self.components {
             let (format, required): (&str, &[&str]) = match name.as_str() {
                 "extensions" => (
-                    if renew_v2 {
-                        "renewos-core-extensions-v2"
+                    if renewos {
+                        "renewos-core-extensions"
                     } else {
                         "reprise-core-extensions-v1"
                     },
@@ -143,21 +140,17 @@ impl Manifest {
                         "eu_volume_limit",
                     ],
                 ),
-                "renewos_assets" if renew_v2 => (
-                    "renewos-assets-v2",
+                "renewos_assets" => (
+                    "renewos-assets",
                     &[
                         "library_sorting",
                         "playback_log",
                         "theme",
-                        "renewos_v2",
+                        "renewos",
                         "usb_debug",
                         "codec",
                         "flac",
                     ],
-                ),
-                "renewos_assets" => (
-                    "renewos-assets-v1",
-                    &["library_sorting", "playback_log", "theme"],
                 ),
                 "usb_helper" => ("reprise-upload-v3", &["image", "descriptor"]),
                 "osos" => ("reprise-osos-recipe-v2", &["recipe", "data"]),
@@ -166,8 +159,8 @@ impl Manifest {
                 _ => return Err(invalid("Unknown bundle component")),
             };
             if name == "extensions"
-                && (component.files.len() != required.len() + usize::from(!renew_v2)
-                    || component.files.contains_key("appearance") == renew_v2
+                && (component.files.len() != required.len() + usize::from(!renewos)
+                    || component.files.contains_key("appearance") == renewos
                     || minimum < Version::new(0, 3, 3))
             {
                 return Err(invalid(
@@ -176,11 +169,11 @@ impl Manifest {
             }
             if name == "renewos_assets"
                 && (component.files.len() != required.len()
-                    || minimum < Version::new(0, 3, if renew_v2 { 6 } else { 5 })
+                    || minimum < Version::new(0, 3, 6)
                     || !self.components.contains_key("extensions"))
             {
                 return Err(invalid(
-                    "RenewOS requires matching core extensions, complete assets and installer 0.3.5 (v1) or 0.3.6 (v2)",
+                    "RenewOS requires matching core extensions, complete assets and installer 0.3.6 or newer",
                 ));
             }
             if component.format != format

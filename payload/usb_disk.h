@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
-#include "../renewos-v2/usb/usb_msc.h"
+#include "../renewos/usb/usb_msc.h"
 
 /* 2.0.5's MSC interface (0x08a125f8) opens OUT 2 and IN 3 at 0x081564c8.
  * Never advertise the standalone transport's default IN 1 to this controller. */

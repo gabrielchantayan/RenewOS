@@ -1,5 +1,5 @@
-#ifndef RENEWOS_V2_UI_FONT_H
-#define RENEWOS_V2_UI_FONT_H
+#ifndef RENEWOS_UI_FONT_H
+#define RENEWOS_UI_FONT_H
 
 #include <stdint.h>
 #include "ui_draw.h"
@@ -40,4 +40,4 @@ int ui_font_wrap_lines(ui_font_id_t id, int max_w, const char *utf8);
 int ui_font_draw_wrapped(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w, int line_gap,
                          uint16_t color, const char *utf8);
 
-#endif /* RENEWOS_V2_UI_FONT_H */
+#endif /* RENEWOS_UI_FONT_H */

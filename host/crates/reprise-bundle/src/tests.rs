@@ -113,50 +113,31 @@ fn renewos_assets_validate_exact_set_and_installer_floor() {
     manifest.minimum_installer_version = "0.3.4".into();
     assert!(manifest.validate("0.3.4").is_ok());
 
+    let required = [
+        "library_sorting", "playback_log", "theme", "renewos", "usb_debug", "codec", "flac",
+    ];
     manifest.components.insert(
         "renewos_assets".into(),
-        component(
-            "renewos-assets-v1",
-            &["library_sorting", "playback_log", "theme"],
-        ),
+        component("renewos-assets", &required),
     );
-    assert!(manifest.validate("0.3.5").is_err());
-    manifest.minimum_installer_version = "0.3.5".into();
-    assert!(manifest.validate("0.3.4").is_err());
-    assert!(manifest.validate("0.3.5").is_ok());
-
-    let mut bad = manifest.clone();
-    bad.components.remove("extensions");
-    assert!(bad.validate("0.3.5").is_err());
-    for (key, value) in [
-        ("theme", None),
-        ("font", Some(hash.clone())),
-        ("theme", Some("0".repeat(64))),
-    ] {
-        let mut bad = manifest.clone();
-        let files = &mut bad.components.get_mut("renewos_assets").unwrap().files;
-        if let Some(value) = value {
-            files.insert(key.into(), value);
-        } else {
-            files.remove(key);
-        }
-        assert!(bad.validate("0.3.5").is_err(), "{key}");
-    }
-
-    let assets = manifest.components.get_mut("renewos_assets").unwrap();
-    assets.format = "renewos-assets-v2".into();
-    let added = ["renewos_v2", "usb_debug", "codec", "flac"];
-    for key in added {
-        assets.files.insert(key.into(), hash.clone());
-    }
     let core = manifest.components.get_mut("extensions").unwrap();
-    core.format = "renewos-core-extensions-v2".into();
+    core.format = "renewos-core-extensions".into();
     core.files.remove("appearance");
+    manifest.minimum_installer_version = "0.3.5".into();
     assert!(manifest.validate("0.3.6").is_err());
     manifest.minimum_installer_version = "0.3.6".into();
     assert!(manifest.validate("0.3.5").is_err());
     assert!(manifest.validate("0.3.6").is_ok());
-    for key in added {
+    for (key, value) in [("font", hash.clone()), ("theme", "0".repeat(64))] {
+        let mut bad = manifest.clone();
+        let files = &mut bad.components.get_mut("renewos_assets").unwrap().files;
+        files.insert(key.into(), value);
+        assert!(bad.validate("0.3.6").is_err(), "{key}");
+    }
+    let mut bad = manifest.clone();
+    bad.components.remove("extensions");
+    assert!(bad.validate("0.3.6").is_err());
+    for key in required {
         let mut bad = manifest.clone();
         bad.components
             .get_mut("renewos_assets")

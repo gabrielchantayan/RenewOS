@@ -1,5 +1,5 @@
-#ifndef RENEWOS_V2_UI_FIGMA_SPEC_H
-#define RENEWOS_V2_UI_FIGMA_SPEC_H
+#ifndef RENEWOS_UI_FIGMA_SPEC_H
+#define RENEWOS_UI_FIGMA_SPEC_H
 
 #include <stdint.h>
 
@@ -100,4 +100,4 @@
 #define UI_CF_TITLE_Y         192
 #define UI_CF_ARTIST_Y        211
 
-#endif /* RENEWOS_V2_UI_FIGMA_SPEC_H */
+#endif /* RENEWOS_UI_FIGMA_SPEC_H */

@@ -601,6 +601,6 @@ int main(void)
     assert(renew_boot_ring_deserialize(sector, &ring2) && ring2.count == 4);
 
     host_free(NULL, blob);
-    printf("PASS: test_v2_integration (boot_diag + renew_db + art_worker + ui_shell + usb_msc)\n");
+    printf("PASS: test_integration (boot_diag + renew_db + art_worker + ui_shell + usb_msc)\n");
     return 0;
 }

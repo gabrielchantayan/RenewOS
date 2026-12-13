@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 
 /*
- * RenewOS RepriseOS HAL Extension (id = "renewos-v2", api = "2.16")
+ * RenewOS RepriseOS HAL Extension (id = "renewos", api = "2.16")
  *
  * Launches the owned 320x240 RGB565 UI shell after the main layout is published with
  * zero hooks into Apple's View/MenuList/RowBank/Scroller classes. Large runtime

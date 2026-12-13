@@ -78,7 +78,7 @@ def export(
         )
         if renew_ui_dir is not None:
             spec["components"]["renewos_assets"] = {
-                "format": "renewos-assets-v2",
+                "format": "renewos-assets",
                 "files": {
                     **{
                         name.replace("-", "_"): str(core_extensions.local_rvx(renew_ui_dir, name))

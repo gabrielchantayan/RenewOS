@@ -1,6 +1,6 @@
 /* Private to ui_font.c. Unicode Arabic presentation forms, in logical order. */
-#ifndef RENEWOS_V2_UI_ARABIC_H
-#define RENEWOS_V2_UI_ARABIC_H
+#ifndef RENEWOS_UI_ARABIC_H
+#define RENEWOS_UI_ARABIC_H
 
 static int arabic_mark(uint32_t cp) {
     return (cp >= 0x064b && cp <= 0x065f) || cp == 0x0670 ||
@@ -94,4 +94,4 @@ static uint32_t terminal_form(uint32_t cp) {
     return cp - 2;
 }
 
-#endif /* RENEWOS_V2_UI_ARABIC_H */
+#endif /* RENEWOS_UI_ARABIC_H */

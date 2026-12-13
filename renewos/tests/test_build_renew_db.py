@@ -16,8 +16,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools"
-RENEW_DB_C = REPO_ROOT / "renewos-v2" / "lib" / "renew_db.c"
-RENEW_DB_DIR = REPO_ROOT / "renewos-v2" / "lib"
+RENEW_DB_C = REPO_ROOT / "renewos" / "lib" / "renew_db.c"
+RENEW_DB_DIR = REPO_ROOT / "renewos" / "lib"
 BUILD_SCRIPT = TOOLS_DIR / "build_renew_db.py"
 
 if str(TOOLS_DIR) not in sys.path:

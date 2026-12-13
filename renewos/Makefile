@@ -54,7 +54,7 @@ $(OUT)/host/test_renew_db: lib/renew_db.c lib/tests/test_renew_db.c generated/pa
 $(OUT)/host/test_art_worker: lib/art_worker.c lib/tests/test_art_worker.c | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Ilib $^ -o $@
 
-$(OUT)/host/test_usb_v2: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb_v2.c \
+$(OUT)/host/test_usb: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb.c \
 	../payload/usb_mode_policy.h ../payload/usb_disk.h | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iusb $(filter %.c,$^) -o $@
 
@@ -63,27 +63,27 @@ FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h
 $(OUT)/host/test_ui_font: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
-$(OUT)/host/test_v2_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h
+$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h
 
-$(OUT)/host/test_v2_integration: generated/path_pairs.inc $(FONT_INPUTS) \
+$(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) \
 	boot/boot_diag.c \
 	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c \
 	lib/renew_db.c lib/art_worker.c \
 	usb/usb_msc.c usb/usb_debug_proto.c \
-	hal/renewos_v2_rvx/browse.c tests/test_v2_integration.c | $(OUT)/host
-	$(CC) $(HOST_CFLAGS) -Iboot -Iui -Ilib -Iusb -Ihal/renewos_v2_rvx $(filter %.c,$^) -o $@
+	hal/renewos/browse.c tests/test_integration.c | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iboot -Iui -Ilib -Iusb -Ihal/renewos $(filter %.c,$^) -o $@
 
 $(OUT)/host/sim_main: ui/ui_draw.c ui/ui_font.c ui/ui_shell.c sim/sim_main.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
 test: $(OUT)/host/test_boot_diag $(OUT)/host/test_renew_db $(OUT)/host/test_art_worker \
-      $(OUT)/host/test_usb_v2 $(OUT)/host/test_v2_integration $(OUT)/host/test_ui_font
+      $(OUT)/host/test_usb $(OUT)/host/test_integration $(OUT)/host/test_ui_font
 	./$(OUT)/host/test_ui_font
 	./$(OUT)/host/test_boot_diag
 	./$(OUT)/host/test_renew_db
 	./$(OUT)/host/test_art_worker
-	./$(OUT)/host/test_usb_v2
-	./$(OUT)/host/test_v2_integration
+	./$(OUT)/host/test_usb
+	./$(OUT)/host/test_integration
 
 sim: $(OUT)/host/sim_main
 	@mkdir -p sim/renders
@@ -120,15 +120,15 @@ db-scanner:
 	$(PYTHON) tests/test_build_renew_db.py
 
 rvx: abi | $(OUT)/arm
-	$(MAKE) -C hal/renewos_v2_rvx CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
+	$(MAKE) -C hal/renewos CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
 	$(MAKE) -C hal/usb-debug CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
-	$(ARM_SIZE) hal/renewos_v2_rvx/build/main.elf hal/usb-debug/build/main.elf
-	$(ARM_PREFIX)objdump -r hal/renewos_v2_rvx/build/main.elf hal/usb-debug/build/main.elf > $(OUT)/native.relocs
+	$(ARM_SIZE) hal/renewos/build/main.elf hal/usb-debug/build/main.elf
+	$(ARM_PREFIX)objdump -r hal/renewos/build/main.elf hal/usb-debug/build/main.elf > $(OUT)/native.relocs
 	@awk '/^#define OSOS_NEEDS_ARM_VENEER_/ { sub(/^OSOS_NEEDS_ARM_VENEER_/, "", $$2); unsafe[$$2]=1 } \
 	      $$2 ~ /^R_ARM_/ && $$3 in unsafe { print "Use ARM veneer for " $$3; failed=1 } \
 	      END { exit failed }' generated/osos_veneers.h $(OUT)/native.relocs
 
 clean:
 	rm -rf $(OUT)
-	$(MAKE) -C hal/renewos_v2_rvx clean
+	$(MAKE) -C hal/renewos clean
 	$(MAKE) -C hal/usb-debug clean

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Sequence
 
-# --- RDB1 binary constants (must match renewos-v2/lib/renew_db.h) ---
+# --- RDB1 binary constants (must match renewos/lib/renew_db.h) ---
 
 RDB_MAGIC = 0x31424452  # "RDB1" little-endian
 RDB_VERSION = 1
@@ -1681,7 +1681,7 @@ def scan_library(
     return tracks
 
 
-# --- RDB1 binary builder (exact match to renewos-v2/lib/renew_db.c) ---
+# --- RDB1 binary builder (exact match to renewos/lib/renew_db.c) ---
 
 
 class _StringPool:

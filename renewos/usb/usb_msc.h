@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#ifndef RENEWOS_V2_USB_MSC_H
-#define RENEWOS_V2_USB_MSC_H
+#ifndef RENEWOS_USB_MSC_H
+#define RENEWOS_USB_MSC_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -334,4 +334,4 @@ void renew_msc_handle_cbw(struct renew_msc_state *st, const uint8_t *raw_cbw,
 void renew_msc_encode_csw(uint8_t out[RENEW_MSC_CSW_LEN], uint32_t tag,
                           uint32_t residue, uint8_t status);
 
-#endif /* RENEWOS_V2_USB_MSC_H */
+#endif /* RENEWOS_USB_MSC_H */

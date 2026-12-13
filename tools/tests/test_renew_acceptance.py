@@ -31,7 +31,8 @@ class RenewAcceptanceTests(unittest.TestCase):
             built, ui = root / "classic", root / "Reprise"
             paths = {
                 "osos_recipe": built / "osos.json", "osos_data": built / "osos.data",
-                "appearance": ui / "Extensions/appearance.rvx", "theme": ui / "Themes/renew-dark.rvt",
+                "appearance": ui / "Extensions.disabled/appearance.rvx",
+                "theme": ui / "Themes/renew-dark.rvt",
             }
             record = {"schema": 1, "artifacts": {}, "results": {}}
             for name, path in paths.items():
@@ -50,10 +51,12 @@ class RenewAcceptanceTests(unittest.TestCase):
             record_path = root / "device.json"
 
             hashes = record["artifacts"]
+            hashes["renewos"] = "a" * 64
             components = {
                 "osos": {"files": {"recipe": hashes["osos_recipe"], "data": hashes["osos_data"]}},
-                "extensions": {"files": {"appearance": hashes["appearance"]}},
-                "renewos_assets": {"format": "renewos-assets-v1", "files": {"theme": hashes["theme"]}},
+                "extensions": {"files": {}},
+                "renewos_assets": {"format": "renewos-assets", "files": {
+                    "theme": hashes["theme"], "renewos": hashes["renewos"]}},
             }
 
             def verify():
@@ -90,7 +93,7 @@ class RenewAcceptanceTests(unittest.TestCase):
                         verify()
                     path.write_text(name)
 
-    def test_v2_requires_new_and_legacy_checks_and_the_actual_packaged_extensions(self):
+    def test_requires_all_device_checks_and_the_actual_packaged_extensions(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             built, ui = root / "classic", root / "Reprise"
@@ -109,12 +112,12 @@ class RenewAcceptanceTests(unittest.TestCase):
             manifest = {"components": {
                 "osos": {"files": {"recipe": hashes["osos_recipe"], "data": hashes["osos_data"]}},
                 "extensions": {"files": core},
-                "renewos_assets": {"format": "renewos-assets-v2", "files": {**extras, "theme": hashes["theme"]}},
+                "renewos_assets": {"format": "renewos-assets", "files": {**extras, "theme": hashes["theme"]}},
             }}
             results = {}
-            for i, name in enumerate((*acceptance.V2_SCREENS, *acceptance.V2_CHECKS)):
+            for i, name in enumerate((*acceptance.SCREENS, *acceptance.CHECKS)):
                 path = root / name
-                path.write_bytes(capture(i) if name in acceptance.V2_SCREENS else name.encode())
+                path.write_bytes(capture(i) if name in acceptance.SCREENS else name.encode())
                 results[name] = {
                     "status": "pass", "observed": name, "file": path.name,
                     "sha256": acceptance.sha256(path),
@@ -129,6 +132,11 @@ class RenewAcceptanceTests(unittest.TestCase):
                 verify()
             hashes.update(core | extras)
             verify()
+            files = manifest["components"]["renewos_assets"]["files"]
+            shell = files.pop("renewos")
+            with self.assertRaisesRegex(ValueError, "Unknown RenewOS evidence target"):
+                verify()
+            files["renewos"] = shell
             for key in core | extras | {"appearance": ""}:
                 previous = hashes.pop(key)
                 with self.assertRaisesRegex(ValueError, f"different bytes: {key}"):

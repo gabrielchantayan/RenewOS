@@ -1,5 +1,5 @@
-#ifndef RENEWOS_V2_UI_SHELL_H
-#define RENEWOS_V2_UI_SHELL_H
+#ifndef RENEWOS_UI_SHELL_H
+#define RENEWOS_UI_SHELL_H
 
 #include <stdint.h>
 #include "ui_draw.h"
@@ -209,4 +209,4 @@ int ui_shell_is_classic(const ui_shell_t *sh);
 /* Push or reset to a specific screen (clears stack to root->screen if needed). */
 void ui_shell_goto(ui_shell_t *sh, ui_screen_t screen, int context_idx);
 
-#endif /* RENEWOS_V2_UI_SHELL_H */
+#endif /* RENEWOS_UI_SHELL_H */

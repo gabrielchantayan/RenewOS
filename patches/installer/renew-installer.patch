@@ -171,7 +171,7 @@ index 6152466..26d57b1 100644
 +const LEGACY: &str = "/Revola/Extensions/";
 +const MANAGED: &[&str] = &[
 +    "appearance",
-+    "renewos-v2",
++    "renewos",
 +    "usb-debug",
 +    "codec",
 +    "flac",
@@ -479,7 +479,7 @@ index 0000000..ffa7a1d
 +        (
 +            "extensions".into(),
 +            component(
-+                "renewos-core-extensions-v2",
++                "renewos-core-extensions",
 +                CORE.iter()
 +                    .map(|&key| {
 +                        (
@@ -497,9 +497,9 @@ index 0000000..ffa7a1d
 +        (
 +            "renewos_assets".into(),
 +            component(
-+                "renewos-assets-v2",
++                "renewos-assets",
 +                vec![
-+                    ("renewos_v2", rvx("renewos-v2", FIRMWARE, None)),
++                    ("renewos", rvx("renewos", FIRMWARE, None)),
 +                    ("usb_debug", rvx("usb-debug", FIRMWARE, None)),
 +                    ("codec", rvx("codec", FIRMWARE, None)),
 +                    ("flac", rvx("flac", FIRMWARE, Some("codec"))),
@@ -574,7 +574,7 @@ index 0000000..ffa7a1d
 +            existing("/Revola/Extensions/Renamed Queue.RVX", "playback-queue"),
 +            existing("/Reprise/Extensions/Library-Sorting.RVX", "unrelated"),
 +            existing("/Reprise/Extensions/other.rvx", "homebrew"),
-+            existing("/Reprise/Extensions/Renamed Shell.rvx", "renewos-v2"),
++            existing("/Reprise/Extensions/Renamed Shell.rvx", "renewos"),
 +            existing("/Reprise/Extensions/USB-DEBUG.rvx", "usb-debug"),
 +        ],
 +    };
@@ -628,7 +628,7 @@ index 0000000..ffa7a1d
 +    let fresh: BTreeMap<_, _> = CORE
 +        .iter()
 +        .copied()
-+        .chain(["library_sorting", "playback_log", "renewos_v2", "usb_debug", "codec", "flac"])
++        .chain(["library_sorting", "playback_log", "renewos", "usb_debug", "codec", "flac"])
 +        .map(|key| {
 +            (
 +                format!("/Reprise/Extensions/{}.rvx", key.replace('_', "-")),
@@ -678,15 +678,15 @@ index 0000000..ffa7a1d
 +        .to_string()
 +        .contains("extension inventory"));
 +    assert!(inventory_error(vec![
-+        existing("/Reprise/Extensions/renewos-v2.rvx", "renewos-v2"),
-+        existing("/Revola/Extensions/renamed.rvx", "renewos-v2"),
++        existing("/Reprise/Extensions/renewos.rvx", "renewos"),
++        existing("/Revola/Extensions/renamed.rvx", "renewos"),
 +    ])
 +    .contains("Multiple installed files"));
 +    for path in [
 +        "/Revola/Extensions/Custom?.rvx",
 +        "/Revola/Extensions/Subfolder/Custom.rvx",
 +    ] {
-+        assert!(inventory_error(vec![existing(path, "renewos-v2")]).contains("Cannot replace"));
++        assert!(inventory_error(vec![existing(path, "renewos")]).contains("Cannot replace"));
 +    }
 +}
 +

@@ -14,7 +14,7 @@ import rvx
 ROOT = Path(__file__).resolve().parents[1]
 PINS = ROOT / "firmware/core-extensions.json"
 MAX_RVX_BYTES = 16 * 1024 * 1024
-RENEW_EXTRAS = ("library-sorting", "playback-log", "renewos-v2", "usb-debug", "codec", "flac")
+RENEW_EXTRAS = ("library-sorting", "playback-log", "renewos", "usb-debug", "codec", "flac")
 
 
 def public_asset(directory, relative):
@@ -75,7 +75,7 @@ def resolve(directory, local=None, *, renew_ui_dir=None):
         if (renew_ui_dir / "Extensions/appearance.rvx").exists():
             raise ValueError("Remove active Appearance and rebuild the RenewOS UI")
         return {
-            "format": "renewos-core-extensions-v2",
+            "format": "renewos-core-extensions",
             "files": {
                 package_id.replace("-", "_"): str(local_rvx(renew_ui_dir, package_id))
                 for package_id in json.loads(PINS.read_text())

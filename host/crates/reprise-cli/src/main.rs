@@ -151,8 +151,8 @@ get reads back to a new local file. put stages the upload, keeps the previous fi
 as PATH.rvbak, then verifies every destination byte. Keep power connected:
 replacement is not power-loss atomic. install requires readback, and --reset waits
 for a reboot only after verification. Examples:
-  reprise debug install renewos-v2.rvx /Reprise/Extensions/renewos-v2.rvx
-  reprise debug install library.db /Reprise/Data/Extensions/renewos-v2/library.db
+  reprise debug install renewos.rvx /Reprise/Extensions/renewos.rvx
+  reprise debug install library.db /Reprise/Data/Extensions/renewos/library.db
   reprise debug install reprise.bin /Reprise/Firmware/reprise.bin --reset
 Legacy write-only devices allow unverified put to /Reprise/NAME or the USB Debug
 bootstrap only. Leave the original extension in place, run these in order:

@@ -18,8 +18,8 @@ from renew_sources import ROOT, publish, stage, stage_native_flac
 SDK = ROOT / "rvx-sdk"
 THEME = ROOT / "themes/renew-dark"
 PRIVATE = ROOT / "build/renew-ui-private"
-HAL = ROOT / "renewos-v2/hal"
-IN_TREE = {"renewos-v2": HAL / "renewos_v2_rvx", "usb-debug": HAL / "usb-debug"}
+HAL = ROOT / "renewos/hal"
+IN_TREE = {name: HAL / name for name in ("renewos", "usb-debug")}
 CODECS = ("codec", "flac")
 
 

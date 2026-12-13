@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bounded EP0 transactions. See renewos-v2/hal/usb-debug/files.h.
+//! Bounded EP0 transactions. See renewos/hal/usb-debug/files.h.
 use super::{invalid, sleep, Debugger, Duration, Instant, Result, FILE_CMD, FILE_DATA, FILE_STATUS,
             VENDOR_IN, VENDOR_OUT};
 

@@ -703,7 +703,7 @@ static void test_debug_proto(void)
     size_t open_len = renew_dbg_encode_open(open_buf, sizeof(open_buf),
                                             (uint32_t)sizeof(payload), good_crc,
                                             RENEW_DBG_OPEN_OVERWRITE,
-                                            "renewos/v2.bin");
+                                            "renewos/file.bin");
     assert(open_len > RENEW_DBG_OPEN_HEADER_LEN);
 
     struct renew_dbg_setup s_open = {
@@ -716,8 +716,8 @@ static void test_debug_proto(void)
     uint16_t sid = (uint16_t)(st.session_id & 0xFFFFu);
 
     /* Destination MUST NOT exist before COMMIT; staging .tmp MUST exist */
-    assert(mock_find(&fs, "renewos/v2.bin") == NULL);
-    assert(mock_find(&fs, "renewos/v2.bin.tmp") != NULL);
+    assert(mock_find(&fs, "renewos/file.bin") == NULL);
+    assert(mock_find(&fs, "renewos/file.bin.tmp") != NULL);
 
     /* Send chunks of varying sizes; verify bad seq and bad session rejections */
     struct renew_dbg_setup s_bad_seq = {
@@ -765,8 +765,8 @@ static void test_debug_proto(void)
     assert(st.running_crc32 == good_crc);
 
     /* Atomic rename completed: destination matches payload, staging .tmp gone */
-    assert(mock_find(&fs, "renewos/v2.bin.tmp") == NULL);
-    struct mock_file *dst = mock_find(&fs, "renewos/v2.bin");
+    assert(mock_find(&fs, "renewos/file.bin.tmp") == NULL);
+    struct mock_file *dst = mock_find(&fs, "renewos/file.bin");
     assert(dst != NULL && !dst->open && dst->len == sizeof(payload));
     assert(memcmp(dst->data, payload, sizeof(payload)) == 0);
 
@@ -777,7 +777,7 @@ static void test_debug_proto(void)
 
     open_len = renew_dbg_encode_open(open_buf, sizeof(open_buf),
                                      (uint32_t)sizeof(new_payload), expected_new_crc,
-                                     RENEW_DBG_OPEN_OVERWRITE, "renewos/v2.bin");
+                                     RENEW_DBG_OPEN_OVERWRITE, "renewos/file.bin");
     s_open.w_length = (uint16_t)open_len;
     assert(renew_dbg_handle_ep0(&ctx, &s_open, open_buf, open_len, NULL, 0, NULL) ==
            RENEW_DBG_OK);
@@ -803,15 +803,15 @@ static void test_debug_proto(void)
     assert(st.state == RENEW_DBG_STATE_ERROR);
     assert(st.last_error == RENEW_DBG_ERR_CRC_MISMATCH);
     /* Staging file MUST be cleaned up, and original destination MUST be intact! */
-    assert(mock_find(&fs, "renewos/v2.bin.tmp") == NULL);
-    dst = mock_find(&fs, "renewos/v2.bin");
+    assert(mock_find(&fs, "renewos/file.bin.tmp") == NULL);
+    dst = mock_find(&fs, "renewos/file.bin");
     assert(dst != NULL && dst->len == sizeof(payload));
     assert(memcmp(dst->data, payload, sizeof(payload)) == 0);
 
     /* 3) On-disk storage readback CRC32 corruption rejection */
     open_len = renew_dbg_encode_open(open_buf, sizeof(open_buf),
                                      (uint32_t)sizeof(new_payload), expected_new_crc,
-                                     RENEW_DBG_OPEN_OVERWRITE, "renewos/v2.bin");
+                                     RENEW_DBG_OPEN_OVERWRITE, "renewos/file.bin");
     s_open.w_length = (uint16_t)open_len;
     assert(renew_dbg_handle_ep0(&ctx, &s_open, open_buf, open_len, NULL, 0, NULL) ==
            RENEW_DBG_OK);
@@ -825,8 +825,8 @@ static void test_debug_proto(void)
     s_commit0.w_index = sid;
     assert(renew_dbg_handle_ep0(&ctx, &s_commit0, NULL, 0u, NULL, 0, NULL) ==
            RENEW_DBG_ERR_CRC_MISMATCH);
-    assert(mock_find(&fs, "renewos/v2.bin.tmp") == NULL);
-    dst = mock_find(&fs, "renewos/v2.bin");
+    assert(mock_find(&fs, "renewos/file.bin.tmp") == NULL);
+    dst = mock_find(&fs, "renewos/file.bin");
     assert(dst != NULL && dst->len == sizeof(payload));
     assert(memcmp(dst->data, payload, sizeof(payload)) == 0);
 
@@ -839,7 +839,7 @@ static void test_debug_proto(void)
     assert(mock_find(&fs, "renewos/temp.bin.tmp") != NULL);
 
     /* DELETE refused while transfer open */
-    const char *del_path = "renewos/v2.bin";
+    const char *del_path = "renewos/file.bin";
     struct renew_dbg_setup s_del = {
         RENEW_DBG_BMREQ_OUT, RENEW_DBG_REQ_FILE_DELETE, 0u, 0u, (uint16_t)strlen(del_path)};
     assert(renew_dbg_handle_ep0(&ctx, &s_del, (const uint8_t *)del_path, strlen(del_path),
@@ -853,7 +853,7 @@ static void test_debug_proto(void)
     /* DELETE succeeds now */
     assert(renew_dbg_handle_ep0(&ctx, &s_del, (const uint8_t *)del_path, strlen(del_path),
                                 NULL, 0, NULL) == RENEW_DBG_OK);
-    assert(mock_find(&fs, "renewos/v2.bin") == NULL);
+    assert(mock_find(&fs, "renewos/file.bin") == NULL);
 
     /* 5) Zero-byte file transfer */
     open_len = renew_dbg_encode_open(open_buf, sizeof(open_buf), 0u, 0x00000000u,
@@ -939,6 +939,6 @@ int main(void)
     test_usb_trial_watchdog();
     test_osos_disk_mode();
     test_debug_proto();
-    printf("test_usb_v2: all tests passed!\n");
+    printf("test_usb: all tests passed!\n");
     return 0;
 }

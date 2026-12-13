@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Host file adapters for the production v2 art worker callback. */
+/* Host file adapters for the production art worker callback. */
 #include "catalog.h"
 #include "osos-2.0.5.h"
 #include "rv_libc.h"

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#ifndef RENEWOS_V2_USB_DEBUG_PROTO_H
-#define RENEWOS_V2_USB_DEBUG_PROTO_H
+#ifndef RENEWOS_USB_DEBUG_PROTO_H
+#define RENEWOS_USB_DEBUG_PROTO_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -175,4 +175,4 @@ size_t renew_dbg_encode_open(uint8_t *out, size_t cap, uint32_t expected_size,
 bool renew_dbg_decode_status(const uint8_t *buf, size_t len,
                              struct renew_dbg_status *out);
 
-#endif /* RENEWOS_V2_USB_DEBUG_PROTO_H */
+#endif /* RENEWOS_USB_DEBUG_PROTO_H */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "catalog.h"
-#include "../hal/renewos_v2_rvx/player.h"
+#include "../hal/renewos/player.h"
 #include "osos-2.0.5.h"
 #include "rv_libc.h"
 

@@ -1,5 +1,5 @@
-#ifndef RENEWOS_V2_UI_DRAW_H
-#define RENEWOS_V2_UI_DRAW_H
+#ifndef RENEWOS_UI_DRAW_H
+#define RENEWOS_UI_DRAW_H
 
 #include <stdint.h>
 
@@ -62,4 +62,4 @@ void ui_blit_cover_perspective_refl(ui_fb_t *fb, int x0, int x1, int cy,
                                     int refl_h, int max_y, int clip_left, int clip_right,
                                     const uint16_t *src, int src_w, int src_h);
 
-#endif /* RENEWOS_V2_UI_DRAW_H */
+#endif /* RENEWOS_UI_DRAW_H */
