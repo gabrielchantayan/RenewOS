@@ -1,218 +1,87 @@
-# RepriseOS
+<h1 align="center">RenewOS</h1>
 
-RepriseOS adds features to Apple's original iPod firmware while retaining its
-familiar interface and playback system. This repository contains the patches,
-reverse engineering, and tools used to build and package it.
+<p align="center">
+  <strong>A new interface for the iPod classic, built on Apple’s original music player.</strong><br>
+  Play FLAC, share music with Rockbox, and choose what plays next without stopping the song.
+</p>
 
-Builds use Apple **2.0.5** for all supported Classic hardware, with each device's
-own identity in its companion.
+<p align="center">
+  <img src="showcase/renewos/home.png" width="32%" alt="RenewOS Home with shortcuts to Playlists, Cover Flow, and Queue">
+  <img src="showcase/renewos/now-playing.png" width="32%" alt="Now Playing with album artwork against a blurred red background">
+  <img src="showcase/renewos/dusk-cover-flow.png" width="32%" alt="Cover Flow in Dusk with A Love Supreme selected">
+</p>
 
-## Compatibility
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="showcase/renewos">Screenshots</a> ·
+  <a href="showcase/themes">Theme gallery</a> ·
+  <a href="https://github.com/gabrielchantayan/RenewOS/releases">Releases</a>
+</p>
 
-- iPod Classic 6G, 6.5G and 7G.
-- FAT32 or clean, case-insensitive HFS+ on a supported iPod disk layout.
+RenewOS is a fork of [RepriseOS](https://github.com/RepriseOS/repriseos) for the **iPod classic 6G, 6.5G, and 7G**. It keeps Apple’s playback system and familiar click-wheel controls. You can switch back to the Classic interface or boot the original Apple firmware.
 
-<a id="revola-extensions"></a>
+## What’s new compared with stock iPod OS?
 
-## RVX extensions
+### One library for iTunes and Rockbox
 
-RepriseOS 0.4.0 supports RVX extensions. Connect the iPod, let it mount, then choose
-**Manage extensions** in RepriseOS Installer 0.3.0 to install from the
-[extension catalog](https://repriseos.com/extensions/). Choose **Restart iPod** to load your changes.
+Stock iPod OS expects music in Apple’s sync database. RenewOS also finds music in your folders automatically, even if you’ve never synced with iTunes. It follows Rockbox’s configured scan paths and `database.ignore` / `database.unignore` markers.
 
-For a manual install, copy the trusted `.rvx` and its dependencies to `/Reprise/Extensions/`,
-eject and restart. RepriseOS also reads `/Revola/Extensions/`. The Reprise copy takes
-priority when both folders contain the same extension ID.
+- **Play the original files.** FLAC joins MP3, AAC, and Apple Lossless. No copying or conversion is needed, and RenewOS leaves your music, Rockbox files, and Apple library index untouched.
+- **Browse by Album Artist.** Find a whole album under its main artist, even when individual songs feature guests. RenewOS looks for embedded artwork first, then files like `cover.jpg` in the album folder.
+- **Bring your playlists.** Open M3U and M3U8 files, or browse the automatic **Lossless** and **Compilations** lists when your library has matching tracks.
+- **Pick at random without turning on Shuffle.** Open an artist and choose **Random Album** to pick from just their records. Press Menu to go back and roll again.
 
-Developers can build extensions for Apple 2.0.5 with the [RepriseOS RVX SDK](rvx-sdk/README.md).
+### Choose what plays next
 
-## Repository layout
+Hold **Center** on a song, album, artist, genre, playlist, or Cover Flow card. Choose **Queue** to play it once, or **Add to Playlist** to keep it in the current playing list. Neither changes your saved playlist files.
 
-- `payload/`: OSOS features, C patch declarations, and UI definitions.
-- [`rvx-sdk/`](rvx-sdk/README.md): headers, build tools, and an example for RVX extensions.
-- [`eapp-sdk/`](eapp-sdk/README.md): SDK for games and apps on Apple's eApp host; packages go to `/Reprise/Games/<id>/` and `/Reprise/Apps/<id>/` for the Homebrew extension.
-- [`nes/`](nes/README.md): InfoNES port on that SDK.
-- `patching/`: Python recipe builder, native UI generation, and framework tests.
-- `firmware/`: pinned Apple inputs, hardware eligibility and native UI metadata.
-- `loader/` and `patches/`: Apple companion loader and Rockbox bootloader patches.
-- `usb-helper/`: FAT32 and HFS+ transfer, readback verification, and DFU return.
-- `host/`: Rust device library, IPSW/AUPD preparation, bundle assembly, and CLI.
-- `tools/`: firmware builds, release bundle export, and Ghidra import/export.
-- `ghidra/`: tracked firmware analysis.
+| If you want to… | On the iPod |
+| --- | --- |
+| Hear a selection next, last, or somewhere in between | Choose **Next**, **Last**, or **Shuffled** in the insertion menu. **Replace** swaps out the upcoming tracks. |
+| See what’s coming up | Open **Queue** from Home or hold **Center** in Now Playing. Tap a track to jump to it or hold **Center** to remove a track that isn’t playing. |
+| Keep listening after an album ends | Set **Settings → Play Mode** to **Continue** for the next album in the list, or **Album Only** to stop. |
 
-Boot selection: **no buttons → RepriseOS**, **Menu → Apple OS**,
-**Play/Pause → Rockbox**. RepriseOS loads `/Reprise/Firmware/reprise.bin` and
-`/Reprise/Firmware/loader.bin`. See [firmware references](docs/README.md),
-[boot sequence](docs/boot.md) and [host tools](host/README.md).
+### Change the look and feel
 
-## Install
+<p align="center">
+  <img src="showcase/themes/paper-appearance.png" width="32%" alt="Paper’s light Appearance menu with an amber accent">
+  <img src="showcase/themes/grove-music.png" width="32%" alt="Music menu in Grove with lime icons and Album Artists">
+  <img src="showcase/renewos/glacier-now-playing.png" width="32%" alt="Glacier Now Playing showing a Lossless badge below the artist">
+</p>
 
-Download RepriseOS Installer from [the website](https://repriseos.com/download/)
-or [GitHub releases](https://github.com/RepriseOS/installer/releases).
-Use **`iPod_38.2.0.5.ipsw`** for every supported Classic. The installed Apple
-firmware can be older. Follow the app's DFU instructions; it downloads the
-RepriseOS package and builds a companion using that iPod's identity.
+**Settings → Appearance** offers seven presets: **Original**, **Ocean**, **Paper**, **Dusk**, **Blossom**, **Grove**, and **Glacier**. Mix light or dark mode with your own accent colour, turn on high contrast, and choose a solid background or blurred album art behind Now Playing.
 
-`/Reprise/Firmware/reprise.bin` and `loader.bin` can also be replaced in disk
-mode. An iPod installed while they lived at the disk root needs one run of the
-installer first, which replaces the bootloader.
+- **Click Wheel:** Adjust sensitivity, acceleration, and when it kicks in. Scroll by page or wrap from the end of a list to the beginning. Send clicks to the speaker, headphones, both, or neither.
+- **Button Shortcuts:** By default, hold **Menu** for Home, **Play/Pause** for Now Playing, or **Center** for actions. Reassign long presses on all five buttons, including Previous and Next.
 
-## Features
+### Listening history, USB, and extensions
 
-**Settings → USB Mode** selects **Mass Storage** (the default) or **Charge Only**.
-Hold any click-wheel button while plugging into a computer to use the opposite
-mode for that connection without changing the saved setting.
-Charge Only leaves playback and browsing available. In Mass Storage, the iPod
-shows **USB Connected**; safely eject it on the computer before unplugging.
-USB Debug, when enabled, uses its own Disk Mode setting.
+<p align="center">
+  <img src="showcase/renewos/click-wheel.png" width="32%" alt="Click Wheel settings for sensitivity, acceleration, wraparound, and paging">
+  <img src="showcase/renewos/playback-log.png" width="32%" alt="Playback Log in Scrobbler format with separate podcast and audiobook options">
+  <img src="showcase/renewos/extensions.png" width="32%" alt="Extensions menu with USB Mode, Sorting, Playback Log, and USB Debug">
+</p>
 
-Appearance (Dark Mode, accent colours and themes from `/Reprise/Themes`),
-Night Shift, Album Artists, File Info, Playback Queue (Play Next, Play Last
-and Up Next), Equalizer (the five-band custom EQ), Clicker Modes, iAP Auth
-Bypass, EU Volume Limit and Homebrew (apps and games from `/Reprise/Apps` and
-`/Reprise/Games`) are extensions in the
-[extension catalog](https://repriseos.com/extensions/). Themes are built with
-the compiler in the
-[extensions repository](https://github.com/RepriseOS/extensions/tree/main/themes).
+- **Last.fm scrobbling:** Turn on **Settings → Last.fm Scrobbling** to log plays and skips. Import `/.scrobbler.log` with a desktop scrobbler. The iPod doesn’t sign in or upload automatically.
+- **Charge Only:** Keep listening and browsing while connected to a computer. Choose **Mass Storage** for file transfers under **Settings → Extensions → USB Mode**. Hold any wheel button while plugging in to switch modes for just that connection.
+- **Classic extras:** The bundled extensions add a five-band custom EQ, sorting by year or date added, file details, an editable **Up Next** list, and homebrew apps and games. There are also controls for the EU volume limit and support for accessories without Apple’s authentication chip.
+- **Large libraries:** RenewOS [shares duplicate artwork and adjusts memory use](docs/memory.md) for hard drives and flash storage. The RenewOS interface supports up to 65,535 tracks; actual capacity depends on available memory.
 
-The runtime also sizes Apple's block cache and read-ahead by disk type, shares
-identical artwork thumbnails and counts tracks in a word, so libraries past
-35,000 tracks with artwork, and past 65,535 at all, play ([memory](docs/memory.md)).
+## Getting started
 
-## Build
+1. **Check your iPod.** You’ll need a supported Classic with a standard iPod disk layout and either FAT32 or clean, case-insensitive HFS+. Back up your music before installing firmware.
+2. **Use the RenewOS Installer.** Check [Releases](https://github.com/gabrielchantayan/RenewOS/releases) for a macOS build. Supply Apple’s `iPod_38.2.0.5.ipsw` for all three generations and follow the installer’s prompts. Never copy firmware built for another iPod.
+3. **Start normally** to open RenewOS. To change just the interface, choose **Settings → UI Mode → Classic**. Select **Use RenewOS** to switch back.
 
-Requires Python 3.11+, Git, Make, Perl, a host C compiler, and Rockbox's
-`arm-elf-eabi-` GCC 9.5.0 toolchain. Rust tools require Cargo, libusb, and
-pkg-config. Use Xcode Command Line Tools on macOS or libusb development headers
-on Linux.
+To start a different system, hold **Menu** at boot for the original Apple firmware or **Play/Pause** for Rockbox if installed. See [startup and recovery](docs/boot.md) for more options.
 
-```sh
-python3.11 tools/setup.py
-cargo build --manifest-path host/Cargo.toml --release -j 8
-python3.11 tools/import_inputs.py --ipsw /path/to/iPod_38.2.0.5.ipsw \
-  --osos /path/to/osos.bin --aupd /path/to/aupd-body.bin \
-  --out /path/to/new-inputs
-python3.11 tools/build.py --inputs /path/to/new-inputs --nor /path/to/device-nor.bin \
-  --cross-prefix /path/to/bin/arm-elf-eabi-
-```
+## For developers
 
-Firmware builds use the inputs in [the firmware manifest](firmware/apple.json).
-Outputs go to `build/`, intermediates to `.build/`. Individual targets:
-`osos`, `osos-recipe`, `loader`, `loader-recipe`, `bootloader`. `tools/setup.py`
-prepares pinned dependencies under `vendor/`; all project tooling lives in this repository.
-
-`osos-recipe` and `loader-recipe` produce JSON recipes and compiled data without
-Apple inputs. `osos` and `loader` also assemble images with local inputs through
-the shared Rust assembler and require Cargo.
-
-## Distribution
-
-```sh
-python3.11 tools/release.py --cross-prefix /path/to/bin/arm-elf-eabi- --jobs 8
-```
-
-This builds `build/releases/classic/repriseos.zip` without Apple firmware inputs.
-Bundles contain compiled patches, assembly recipes, the NOR installer, and the
-USB helper. Assembly combines them with the 2.0.5 IPSW-derived inputs and the
-device's NOR identity. Installer 0.2.0 introduced schema 2. The 0.4.0 firmware
-bundle requires Installer 0.2.8 or later. Use Installer 0.3.0 or later to manage extensions.
-Local ZIPs use compatibility and hash checks. Downloaded releases use signed manifests. Never copy a
-personalized companion between devices. Resources currently come from the
-installed Apple resource partition; dedicated resources are deferred.
-
-### RenewOS installer
-
-With Node.js, pnpm and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-installed, build the installer from this checkout:
-
-```sh
-python3.11 tools/build_renew_installer.py --cross-prefix /path/to/bin/arm-elf-eabi-
-```
-
-The macOS output is `build/renew-installer/RenewOS Installer.app`. The installer
-includes the RenewOS package and still needs an Apple 2.0.5 IPSW. RenewOS
-replaces Appearance. The installer includes Album Artists, USB Debug, Codec
-and FLAC. It preserves a previously installed Appearance file for rollback
-rather than installing another copy. Use Settings → UI Mode to return to Classic.
-
-Tap Center to open a list or play a song. The first row of a library list
-picks at random **within that list**. For example, **Random Artist** opens
-an artist, **Random Album** opens one of their albums, and **Random Song**
-plays a track from that album without changing Shuffle. Press Menu to go
-back and pick again.
-
-Hold Center on a song, album, artist, genre, playlist or Cover Flow card
-to **Add to Playlist** (keep it
-in the current playback list) or **Queue** (play once). Insert follows the
-last insertion; Next goes immediately after the playing song. Last appends,
-Shuffled picks a random position, and Replace replaces the upcoming songs.
-An empty queue starts playing the selection. This does not edit M3U files.
-
-Open **Queue** on Home or hold Center in Now Playing. Tap a row to play
-it, or hold Center to remove a nonplaying row. The dot marks the current
-song. In USB Debug, `reprise debug long-press select` sends the same hold.
-
-**Settings → Last.fm Scrobbling** controls the same log as Classic’s
-Playback Log. Turning it off keeps existing entries. Plays and skips are
-recorded when the song ends or changes. For songs longer than 30 seconds,
-listening to half the song or four minutes, whichever comes first, earns
-an `L` (listened); shorter listens are `S` (skipped).
-
-Import the hidden `/.scrobbler.log` at the disk root into an Audioscrobbler
-1.1-compatible desktop uploader. With USB Debug on and Disk Mode off, you
-can instead export it to a new local file:
-
-```sh
-reprise debug get /.scrobbler.log scrobbler.log
-```
-
-The iPod doesn’t sign in or upload automatically.
-
-To build just the UI, run `tools/build_renew_ui.py` with the same cross-prefix.
-The active extensions are in `build/renew-ui/Reprise/Extensions/`; leave
-`Extensions.disabled/appearance.rvx` disabled. Keep this build for release
-review. A local installer is a candidate, not proof of device acceptance.
-
-For a tagged RenewOS release, pass `--renew-ui-dir build/renew-ui/Reprise`
-to `tools/release.py` and `--renew-device-evidence /path/to/device.json` to
-both `tools/release.py` and `tools/release_assets.py`. The schema 1 record
-must include every `V2_SCREENS` and `V2_CHECKS` result in `tools/renew_acceptance.py`.
-Use the SHA-256 values from the package manifest for `osos_recipe`, `osos_data`
-and every file key under `extensions` and `renewos_assets`. Include the
-disabled file’s SHA-256 under `appearance` as well.
-
-Ordinary builds do not include Apple font or symbol files. A separate local
-macOS build accepts `--private-apple-assets` with absolute
-`RENEWOS_SF_ROUNDED_FONT` and `RENEWOS_SF_SYMBOLS_DIR` paths to inputs separately
-licensed for iPod embedding. It requires Pillow and fonttools, and publishes
-to `build/renew-installer-private/`. Use a TrueType font, or set
-`RENEWOS_ALLOW_FONT_CONVERSION=1` and install FontForge only if the license
-permits converting the supplied face. Do not distribute the private build.
-
-## Ghidra
-
-Ghidra tooling requires 12.1.4 and JDK 21+;
-set `GHIDRA_INSTALL_DIR` and `JAVA_HOME`, then build `reprise-cli` as above.
-
-```sh
-python3.11 tools/ghidra.py import --target firmware-2.0.5 \
-  --inputs /path/to/decrypted-inputs --project /path/to/new-project
-python3.11 tools/ghidra.py export --project /path/to/new-project
-```
-
-Import and export default to the 41 programs for 2.0.5, the only tracked analysis.
-Import restores saved annotations by default; `--fresh` creates new analysis.
-Alternatively supply `--ipsw FILE --osos DECRYPTED_FILE --aupd DECRYPTED_BODY`
-for 2.0.5. Historical 2.0.1/2.0.4 programs require an explicit `--target`;
-restore their analysis from Git history or use `--fresh` with preserved plaintext
-inputs. Local historical exports are ignored by Git.
-Preparation is offline and requires supported plaintext firmware. Import verifies
-a temporary project before publishing it and requires a new destination directory.
-Save and close Ghidra before exporting. Use `--analysis DIR` for a separate
-annotation directory. Logs are in `.build/ghidra-*.log`; all tools expose `--help`.
+[Build the installer](tools/build_renew_installer.py) · [USB Debug and host tools](host/README.md) · [Write an extension](rvx-sdk/README.md) · [Build an app or game](eapp-sdk/README.md) · [Firmware notes](docs/README.md)
 
 ## Credits
 
+- [The RepriseOS team](https://github.com/RepriseOS): for getting a lot of the hard part out of the way and providing a solid base for this fork
 - [Rockbox](https://github.com/Rockbox/rockbox) contributors: the bootloader,
   dual-boot installer and uninstaller, and hardware drivers used by the USB
   helper.
@@ -222,4 +91,4 @@ annotation directory. Logs are in `.build/ghidra-*.log`; all tools expose `--hel
 
 ## Support
 
-♥ [Support on Ko-fi](https://ko-fi.com/lgreitis). Help fund my questionable iPod purchases.
+I have a stable-enough job; development is funded by my own personal cash. However, please do [support the upstream authors on Ko-fi](https://ko-fi.com/lgreitis). Help fund their questionable iPod purchases.
