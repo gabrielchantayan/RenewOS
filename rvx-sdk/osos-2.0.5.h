@@ -1662,6 +1662,8 @@ int ContextMenuController_DispatchAction(void *controller, const char *action,
                                          uint32_t argument);
 void ScreenController_SwitchLayoutDefault(void *controller);
 void *UI_GetLayoutManager(void);
+/* The published instance, NULL until the native UI has initialized it. */
+extern void *volatile UI_LayoutManager_Instance;
 int MenuList_QueryProperty(void *menu_list, uint32_t type, uint32_t property,
                            uint32_t *out);
 void *ControllerRegistry_InvokeControllerFactory(void *registry, const char *class_name,
@@ -3666,6 +3668,7 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define ADDR_ContextMenuController_ForwardAction 0x081dea30
 #define ADDR_ScreenController_SwitchLayoutDefault 0x08129994
 #define ADDR_UI_GetLayoutManager 0x081747ec
+#define ADDR_UI_LayoutManager_Instance 0x089d4ca0
 #define ADDR_MenuList_QueryProperty 0x08194c2c
 #define ADDR_ControllerRegistry_InvokeControllerFactory 0x081d58dc
 #define ADDR_ControllerRegistry_InvokeScreenFactory 0x081d5a40
@@ -4525,6 +4528,8 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define SITE_TextView_DrawTextWithColor_call 0x08288514
 #define SITE_TextView_DrawTextLayout_call 0x082884a8
 #define SITE_TextView_DrawString_entry 0x082883f8
+#define SITE_MarqueeTextView_DrawString_slot 0x0899361c
+#define SITE_MediaMenuList_DrawBackground_slot 0x089ae7b8
 #define SITE_BitmapView_DrawColor_call 0x0810020c
 #define SITE_BitmapView_TileBlit_call 0x08100278
 #define SITE_BitmapView_Blit_call 0x081002e4

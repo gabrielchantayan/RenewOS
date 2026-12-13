@@ -56,7 +56,8 @@ static void collect(Pkg **list, const char *folder, const char *name)
             return;
         len++;
     }
-    if (len <= 4 || name[len - 4] != '.' || (name[len - 3] | 32) != 'r' ||
+    if (len <= 4 || (name[0] == '.' && name[1] == '_') ||
+        name[len - 4] != '.' || (name[len - 3] | 32) != 'r' ||
         (name[len - 2] | 32) != 'v' || (name[len - 1] | 32) != 'x')
         return;
     Pkg *file = osos_import_alloc(sizeof *file + prefix + len + 2);
@@ -286,7 +287,9 @@ static Pkg *extension_at(u32 index)
 uint32_t reprise_extension_count(void)
 {
     u32 count = 0;
-    while (extension_at(count))
+    for (Pkg *p = rvx_packages; p; p = p->next)
+        count++;
+    for (Pkg *p = rvx_rejected; p; p = p->next)
         count++;
     return count;
 }
@@ -664,6 +667,7 @@ static int start(Pkg *p)
     p->state = 1;
     p->failure = RVX_RUNNING;
     p->holder = NULL;
+    rvx_boot_log_str("EXT START:", p->id);
     /* The pool stays when the start fails: Extension Info names the package
      * from it. */
     if (!rvx_text_load(p))
@@ -699,7 +703,9 @@ static int start(Pkg *p)
         while (*s++) {
         }
     }
+    rvx_boot_log_str("EXT ASSETS:", p->id);
     rvx_preload_assets(p);
+    rvx_boot_log_str("EXT MOD0:", p->id);
     if (rvx_load_module(p, 0) != OK)
         goto failed;
     for (u32 i = 1; i < p->manifest->modules; i++)
@@ -707,10 +713,12 @@ static int start(Pkg *p)
             goto failed;
     p->state = 2;
     if (p->modules[0].desc && p->modules[0].desc->changed) {
+        rvx_boot_log_str("EXT CHANGED:", p->id);
         u32 outer = rvx_enter(p);
         p->modules[0].desc->changed(0xffff);
         rvx_leave(outer);
     }
+    rvx_boot_log_str("EXT OK:", p->id);
     return 1;
 failed:
     if (p->failure == RVX_RUNNING)
@@ -726,6 +734,7 @@ failed:
 /* Finds, checks and starts the extensions. */
 static void load_extensions(void)
 {
+    rvx_boot_log("EXT: SCAN /REPRISE/EXTENSIONS");
     scan(&rvx_packages, "/Reprise/Extensions");
     scan(&rvx_packages, "/Revola/Extensions");
     Pkg **rejected = &rvx_rejected;
@@ -770,7 +779,22 @@ static void load_extensions(void)
         *rejected = p;
         rejected = &p->next;
     }
+    rvx_boot_log("EXT: QUARANTINE CHECK");
     rvx_quarantine();
+    /* An in-place upgrade can leave the old Appearance package on disk.
+     * Never bind its native layout hooks alongside the owned canvas. */
+    Pkg *shell = NULL, *appearance = NULL;
+    for (Pkg *p = rvx_packages; p; p = p->next) {
+        if (cfw_string_equal(p->id, "renewos-v2"))
+            shell = p;
+        else if (cfw_string_equal(p->id, "appearance"))
+            appearance = p;
+    }
+    if (shell && appearance && !appearance->state) {
+        appearance->state = 3;
+        appearance->failure = RVX_FAIL_CONFLICT;
+        appearance->holder = shell;
+    }
     for (Pkg *p = rvx_packages; p; p = p->next)
         start(p);
 }
@@ -781,20 +805,33 @@ void cfw_rvx_boot(const void *preferences)
     if (scanned)
         return;
     scanned = 1;
+    rvx_boot_log("01 RVX_BOOT: START");
     rvx_text_boot(preferences);
+    rvx_boot_log("02 RVX_BOOT: TEXT_BOOT OK");
     rvx_memory_bind();
     rvx_artwork_bind();
     rvx_disk_bind();
+    rvx_boot_log("03 RVX_BOOT: MEM+ART+DISK OK");
     /* The wheel interrupt keeps the pressed buttons in WheelState; Previous
      * held at start boots without extensions. */
     if (!(*(volatile u32 *)(ADDR_WheelState + WheelState_buttons) & WheelButton_Previous)) {
-        if (rvx_shared_paths_bind())
+        rvx_boot_log("04 RVX_BOOT: SHARED_PATHS BIND");
+        if (rvx_shared_paths_bind()) {
+            rvx_boot_log("05 RVX_BOOT: SHARED_LIB BIND");
             rvx_shared_library_bind();
+        }
         load_extensions();
+    } else {
+        rvx_boot_log("04 SAFE MODE (PREV HELD)");
     }
+    rvx_boot_log("06 RVX_BOOT: USB_MODE_BIND");
     rvx_usb_mode_bind();
+    rvx_boot_log("07 RVX_BOOT: INSTALL_MENUS");
     rvx_install_menus();
+    rvx_boot_log("08 RVX_BOOT: INDICATORS_BIND");
     rvx_indicators_bind();
+    rvx_boot_log("09 RVX_BOOT: DONE -> OSOS");
+    rvx_boot_log_flush();
 }
 
 void rvx_release_screen(Pkg *p, u32 index)

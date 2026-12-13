@@ -749,10 +749,10 @@ static PATCH_ARM void draw(void *view, void *arg, const int32_t *clip)
     rvx_begin_draw(context, bounds);
     struct frame *outer = rvx_drawing;
     rvx_drawing = f;
+    int full_canvas = !f->screen->title && !f->screen->title_text;
     rvx_paint_background(strip ? 0 : RVX_TITLE_BAR);
-    if (!strip && (!leaving || waiting))
+    if ((!strip || full_canvas) && (!leaving || waiting))
         f->screen->canvas.draw(&f->ctx, bounds[3] - bounds[1], bounds[2] - bounds[0]);
-    rvx_end_draw();
     rvx_drawing = outer;
     if (waiting && !strip)
         canvas_closed(); /* the last call of the draw callback */

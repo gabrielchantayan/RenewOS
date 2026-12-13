@@ -316,3 +316,5 @@ static inline void rvx_trace(u32 kind, u32 argument)
 
 void rvx_setting_updated(Pkg *, uint16_t);
 void rvx_menus_settings_reset(void);
+
+#include "boot_console.h"

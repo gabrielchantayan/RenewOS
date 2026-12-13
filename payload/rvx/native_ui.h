@@ -273,6 +273,7 @@ int core_clone_dialog(struct core_screen *s);
 int core_clone_progress(struct core_screen *s);
 int core_clone_stock(struct core_screen *s);
 int core_clone_layout(const struct layout_clone *, uint32_t *, uint8_t *, uint32_t);
+int core_strip_status_bar(uint32_t layout, uint32_t list, uint8_t *scratch);
 
 /* A layout cloned from a stock one, for a screen's layout list. */
 struct core_layout_entry {

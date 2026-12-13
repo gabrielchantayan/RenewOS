@@ -159,6 +159,8 @@
 /* Upstream ID, unsupported on RepriseOS 2.0.5. */
 #define RV_SITE_IRQ_Dispatch_entry 0x3b916f07
 #define RV_SITE_TextView_DrawString_entry 0x52587f80
+#define RV_SITE_MarqueeTextView_DrawString_slot 0xdd10c17e
+#define RV_SITE_MediaMenuList_DrawBackground_slot 0x04c13650
 #define RV_SITE_MarqueeTextView_DrawColor_call 0xa08204f0
 #define RV_SITE_TextView_DrawColor_call 0x9aa6f322
 #define RV_SITE_GraphicsContext_FillRect_call 0xc9847d18
@@ -249,3 +251,7 @@
 #define RV_SITE_ATA_Open_WaitNotBusy_call 0xdf6c36b1
 #define RV_SITE_ScsiDiskMedia_HandlePowerEvent_InitAndOpen_branch 0x837335d3
 #define RV_SITE_App_ShowDiskModeScreen_entry 0x57da2245
+#define RV_SITE_FontCache_Resolve_entry 0x6f81c2e3
+#define RV_SITE_BitmapView_Draw_slot 0x7c93d4a1
+#define RV_SITE_USB_GetControlWriteBuffer_call 0x8d41a2b5
+#define RV_SITE_USB_ContinueControlWrite_call 0x9e52b3c6

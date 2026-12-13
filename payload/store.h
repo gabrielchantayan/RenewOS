@@ -12,7 +12,7 @@ enum {
     CFW_STORE_MENU_VISIBILITY = 0x5349564d, /* "MVIS" */
     CFW_STORE_NIGHT_SHIFT = 0x5448474e,     /* "NGHT" */
     CFW_STORE_CRASHED = 0x48535243,         /* "CRSH" */
-    CFW_STORE_SHARED_MUSIC = 0x4353554d,   /* "MUSC" */
+    /* 0x4353554d was the retired library opt-in key. Do not reuse. */
     CFW_STORE_USB_MODE = 0x4d425355,       /* "USBM" */
 };
 

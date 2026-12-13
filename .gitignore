@@ -5,6 +5,7 @@
 /build/
 /rvx-sdk/examples/*/build/
 /.build/
+/.worktrees/
 /toolchains/
 __pycache__/
 .ruff_cache/

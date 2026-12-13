@@ -106,11 +106,6 @@ const struct menu_entry rvx_core_entries[] = {
      .pane = &pane},
     {.menus = RV_MENU_BIT(RV_MENU_SETTINGS),
      .after = RES_SettingsMenu_Legal_Item,
-     .row = {.label = CORE_TEXT(shared_music, title), .kind = RV_ROW_KIND_ACTION,
-             .action = rvx_shared_music_settings},
-     .available = rvx_shared_music_available},
-    {.menus = RV_MENU_BIT(RV_MENU_SETTINGS),
-     .after = RES_SettingsMenu_Legal_Item,
      .row = {.label = CORE_TEXT(usb_mode, title), .kind = RV_ROW_KIND_PUSH,
              .screen = "core.usb-mode"}},
 };

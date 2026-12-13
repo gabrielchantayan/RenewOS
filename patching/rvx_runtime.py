@@ -86,7 +86,6 @@ def build_trailer(source, directory, resident, prefix, jobs, defines=()):
         "__aeabi_uidiv",
         "__aeabi_uidivmod",
         "cfw_store_get",
-        "cfw_store_set",
         "cfw_usb_mode_set",
         "cfw_usb_mode_set_debug_override",
         "cfw_recovery_release",

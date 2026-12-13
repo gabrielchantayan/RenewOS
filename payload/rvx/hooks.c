@@ -29,7 +29,7 @@ struct binding {
     const struct rvx_hook *hook;
     u32 fn;
     int16_t priority;
-    uint8_t mode, retired;
+    uint8_t mode, retired, traced;
 };
 
 /* A far entry's two patched words are `ldr pc, [pc, #-4]` and the vector;
@@ -306,7 +306,7 @@ retry:;
         result = CONFLICT;
         goto done;
     }
-    *b = (struct binding){*insert, p, h, h->value, h->priority, h->mode, 0};
+    *b = (struct binding){*insert, p, h, h->value, h->priority, h->mode, 0, 0};
     *insert = b;
     if (first && c->far)
         write_far(s.address, 0xe51ff004, c->patched);
@@ -427,16 +427,35 @@ invoke(const struct continuation *ctx, u32 args[8])
         b = b->next;
     u32 fn = ctx->original;
     struct continuation next;
+    int log_hook = 0;
+    const char *pkg_id = NULL;
+    u32 site_id = 0;
     if (b) {
         next = (struct continuation){b->next, ctx->added, ctx->original, ctx->argc};
         fn = b->fn;
         for (unsigned i = 7; i > ctx->argc; i--)
             args[i] = args[i - 1];
         args[ctx->argc] = (u32)&next;
+        if (b->pkg && !b->traced && rvx_boot_log_active()) {
+            u32 cpsr;
+            __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
+            /* Never draw from IRQ/FIQ or while IRQs are masked. */
+            if ((cpsr & 0xc0u) == 0u && ((cpsr & 0x1fu) == 0x13u || (cpsr & 0x1fu) == 0x1fu)) {
+                b->traced = 1;
+                log_hook = 1;
+                pkg_id = b->pkg->id;
+                site_id = b->hook ? b->hook->site : 0u;
+            }
+        }
     }
-    return fn ? ((Fn)fn)(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
-                         args[7])
-              : 0;
+    if (log_hook)
+        rvx_boot_log_hook(pkg_id, site_id, 1);
+    u32 res = fn ? ((Fn)fn)(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                            args[7])
+                 : 0;
+    if (log_hook)
+        rvx_boot_log_hook(pkg_id, site_id, 0);
+    return res;
 }
 
 u32 rvx_next(const void *ctx, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)

@@ -1537,6 +1537,7 @@ ContextMenuController_DispatchAction = 0x081de6f8;
 ContextMenuController_ForwardAction = 0x081dea30;
 ScreenController_SwitchLayoutDefault = 0x08129994;
 UI_GetLayoutManager = 0x081747ec;
+UI_LayoutManager_Instance = 0x089d4ca0;
 MenuList_QueryProperty = 0x08194c2c;
 ControllerRegistry_InvokeControllerFactory = 0x081d58dc;
 ControllerRegistry_InvokeScreenFactory = 0x081d5a40;

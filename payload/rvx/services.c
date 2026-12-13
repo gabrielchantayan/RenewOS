@@ -335,11 +335,17 @@ uint32_t rv_ui_redraw_count(void)
  * firmware clips the draw to what it repaints. NULL redraws all of it. */
 void rv_ui_invalidate(rv_extension_handle self, const struct rv_rect *r)
 {
+    struct frame *f = rvx_shown();
     const int32_t *view = canvas_view((Pkg *)self);
     if (!view)
         return;
     if (!r) {
-        osos_ui_invalidate_rect(view);
+        if (f && !f->screen->title && !f->screen->title_text) {
+            static const int32_t full[] = {0, 0, RVX_SCREEN_HEIGHT, 320};
+            osos_ui_invalidate_rect(full);
+        } else {
+            osos_ui_invalidate_rect(view);
+        }
         return;
     }
     if (r->width <= 0 || r->height <= 0)

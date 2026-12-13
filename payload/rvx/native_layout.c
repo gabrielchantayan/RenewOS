@@ -500,6 +500,39 @@ static int clone_bare(uint32_t from, uint32_t to, uint32_t list, uint8_t *scratc
     return 1;
 }
 
+/* A new list isolates a cloned layout; disk mode already owns distinct
+ * instance lists for Connected and Synchronizing, so it can reuse theirs. */
+int core_strip_status_bar(uint32_t layout, uint32_t list, uint8_t *scratch)
+{
+    uint32_t bytes, ssin_bytes, kept = 0;
+    struct core_block block, instance;
+    const void *slyt = stock(Resource_SLyt, layout, &bytes);
+    if (!slyt || core_blocks_count(slyt) != 1 || !core_block_at(slyt, 0, &block))
+        return 0;
+    const void *ssin = stock(Resource_SSin, core_word_at(block.data, 0), &ssin_bytes);
+    if (!ssin || ssin_bytes > CORE_CLONE_SCRATCH_BYTES)
+        return 0;
+    struct core_writer w = {scratch, 4};
+    for (uint32_t n = 0; core_block_at(ssin, n, &instance); n++) {
+        if (core_word_at(instance.data, SsinInstance_template) == RES_StatusBar_Template)
+            continue;
+        uint32_t begin = core_write_block_begin(&w, instance.kind);
+        core_write_bytes(&w, instance.data, instance.bytes);
+        core_write_block_end(&w, begin);
+        kept++;
+    }
+    core_write_word_at(&w, 0, kept);
+    int reuse = list == core_word_at(block.data, 0);
+    set(Resource_SSin, list, scratch, w.at);
+    if (reuse)
+        return 1;
+    uint32_t words[2] = {12, list};
+    w.at = 0;
+    core_write_copy(&w, slyt, bytes, words, 1);
+    set(Resource_SLyt, layout, scratch, w.at);
+    return 1;
+}
+
 /* The menus a screen opens over pick how they leave by its layout's kind:
  * sets layout `layout` of screen `screen` to `kind`. The bank's SLst copy is
  * changed in place: a controller created afterwards reads it there. */
@@ -541,11 +574,13 @@ static int clone_brightness(struct core_screen *s, uint32_t template,
     uint8_t *scratch = osos_import_alloc(CORE_CLONE_SCRATCH_BYTES);
     if (!scratch)
         return 0;
+    int full_canvas = s->declaration->kind == RV_SCREEN_KIND_CANVAS &&
+                      !s->declaration->title && !s->declaration->title_text;
     core_set_source(s->id + 2, s->id + 2, 1);
     struct layout_clone c = {RES_Settings_Brightness_Screen_Default,
                              s->id + 1,
                              RES_StatusBar_Title_Text,
-                             s->id + 2,
+                             full_canvas ? 0 : s->id + 2,
                              0,
                              RES_Settings_Brightness_Template,
                              template,
@@ -553,6 +588,8 @@ static int clone_brightness(struct core_screen *s, uint32_t template,
                              0};
     int built = core_clone_layout(&c, &next, scratch, CORE_CLONE_SCRATCH_BYTES) &&
                 next <= CORE_SCREEN_ROWS(s);
+    if (built && full_canvas && next < CORE_SCREEN_ROWS(s))
+        built = core_strip_status_bar(s->id + 1, next++, scratch);
     int reveals = s->declaration->transition == RV_TRANSITION_REVEAL;
     struct core_layout_entry bare = {RES_Settings_Brightness_Screen_Default,
                                      s->id + CORE_REVEAL_LAYOUT};

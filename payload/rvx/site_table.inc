@@ -154,6 +154,8 @@
     {0xc8e9acee, 0x08129bc4, 0xeb057ed7, CALL, 1, 3, 0x0}, /* NavigatorAction_PopToScreen_call */
     {0x3b916f07, 0x22008150, 0xe92d4010, ENTRY, 1, 1, 0x0}, /* IRQ_Dispatch_entry */
     {0x52587f80, 0x082883f8, 0xe92d40f0, ENTRY, 1, 3, 0x0}, /* TextView_DrawString_entry */
+    {0xdd10c17e, 0x0899361c, 0x081a8dc8, VTABLE, 1, 3, 0x0}, /* MarqueeTextView_DrawString_slot */
+    {0x04c13650, 0x089ae7b8, 0x0826576c, VTABLE, 1, 3, 0x0}, /* MediaMenuList_DrawBackground_slot */
     {0xa08204f0, 0x081a8f0c, 0xeb02c305, CALL, 1, 3, 0x400}, /* MarqueeTextView_DrawColor_call */
     {0x9aa6f322, 0x082872a8, 0xebff4a1e, CALL, 1, 3, 0x600}, /* TextView_DrawColor_call */
     {0xc9847d18, 0x0825ae9c, 0xebf83aee, CALL, 1, 20, 0x0}, /* GraphicsContext_FillRect_call */
@@ -245,3 +247,7 @@
     {0xdf6c36b1, 0x08362e00, 0xebf5a7d0, CALL, 0, 2, 0x0}, /* ATA_Open_WaitNotBusy_call */
     {0x837335d3, 0x08130c0c, 0xea060aa7, BRANCH, 0, 2, 0x0}, /* ScsiDiskMedia_HandlePowerEvent_InitAndOpen_branch */
     {0x57da2245, 0x08109684, 0xe92d4010, ENTRY, 1, 1, 0x0}, /* App_ShowDiskModeScreen_entry */
+    {0x6f81c2e3, 0x0826ba3c, 0xe92d41ff, ENTRY, 1, 4, 0x0}, /* FontCache_Resolve_entry */
+    {0x7c93d4a1, 0x08988974, 0x0810012c, VTABLE, 1, 3, 0x0}, /* BitmapView_Draw_slot */
+    {0x8d41a2b5, 0x0828a434, 0xeb00012f, CALL, 1, 2, 0x0}, /* USB_GetControlWriteBuffer_call */
+    {0x9e52b3c6, 0x0828b1e0, 0xebfffebb, CALL, 1, 2, 0x0}, /* USB_ContinueControlWrite_call */
