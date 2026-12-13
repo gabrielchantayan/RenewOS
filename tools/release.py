@@ -15,11 +15,11 @@ from pathlib import Path
 import bundle
 import export_bundle
 import setup
-from version import identity, valid_version
+from renew_acceptance import verify_device_evidence
+from version import bundle_version, identity, valid_version
 
 import build
 import firmware
-from renew_acceptance import verify_device_evidence
 
 ROOT = build.ROOT
 
@@ -90,7 +90,7 @@ def build_package(
     export_bundle.export(
         output,
         output / "helper",
-        info["version"],
+        bundle_version(info["version"]),
         minimum,
         output / "package",
         extension_dir=extension_dir,
@@ -147,7 +147,7 @@ def main():
     parser.add_argument(
         "--extension-dir", type=Path, help="Local copies of the pinned RVX packages"
     )
-    parser.add_argument("--tag", help="Require a clean vSemVer tag at HEAD")
+    parser.add_argument("--tag", help="Require a clean release tag at HEAD")
     parser.add_argument(
         "--cross-prefix", default=os.environ.get("CROSS_COMPILE", "arm-elf-eabi-")
     )

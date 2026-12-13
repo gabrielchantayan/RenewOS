@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from version import identity
+from version import bundle_version, identity
 
 
 class VersionTests(unittest.TestCase):
@@ -22,6 +22,15 @@ class VersionTests(unittest.TestCase):
         dirty = self.resolve("v0.1.0", " M payload/eq.c")
         self.assertEqual(dirty["version"], "0.0.0-dev+1234abcd-dirty")
         self.assertEqual(dirty["revision"], "1234abcd-dirty")
+
+    def test_two_part_tags_keep_the_device_and_bundle_versions_distinct(self):
+        self.assertEqual(self.resolve("v2.10", tag="v2.10")["version"], "2.10")
+        self.assertEqual(self.resolve("v2.10")["version"], "2.10")
+        self.assertEqual(bundle_version("2.10"), "2.10.0")
+        self.assertEqual(bundle_version("0.5.3"), "0.5.3")
+        for tag in ("v01.2", "v1.00", "v1", "1.0", "v1.1-beta"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.resolve(tag, tag=tag)
 
     def test_release_requires_an_unambiguous_clean_matching_tag(self):
         for tags, dirty, tag in [

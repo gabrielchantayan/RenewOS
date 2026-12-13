@@ -4,6 +4,19 @@
 import re
 import subprocess
 
+RENEW_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def bundle_version(version):
+    """The installer wire format requires SemVer even for two-part releases."""
+    return version + ".0" if RENEW_VERSION.fullmatch(version) else version
+
+
+def release_tag(tag):
+    return tag.startswith("v") and (
+        RENEW_VERSION.fullmatch(tag[1:]) is not None or valid_version(tag[1:])
+    )
+
 
 def valid_version(value):
     number = r"(?:0|[1-9][0-9]*)"
@@ -30,12 +43,12 @@ def identity(root, tag=None):
     dirty = bool(git("status", "--porcelain", "--untracked-files=normal"))
     tags = git("tag", "--points-at", "HEAD").splitlines()
     if tag is not None:
-        if not tag.startswith("v") or not valid_version(tag[1:]):
-            raise ValueError("Release tags must be v followed by SemVer")
+        if not release_tag(tag):
+            raise ValueError("Expected vVERSION.HOTFIX or a legacy vSemVer tag")
         if dirty or tag not in tags:
             raise ValueError("A release requires a clean checkout at the requested tag")
     elif not dirty:
-        releases = [t for t in tags if t.startswith("v") and valid_version(t[1:])]
+        releases = [t for t in tags if release_tag(t)]
         if len(releases) > 1:
             raise ValueError("Multiple release tags at HEAD; select one with --tag")
         tag = next(iter(releases), None)

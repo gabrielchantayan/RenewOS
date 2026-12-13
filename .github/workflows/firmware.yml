@@ -5,7 +5,8 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
+    # Two-part RenewOS tags are built and published by /release, not Classic.
+    tags: ['v*.*.*']
   workflow_dispatch:
 
 permissions:
