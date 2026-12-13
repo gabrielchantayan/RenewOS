@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#pragma once
+
+#include "ui_shell.h"
+#include <stdint.h>
+
+struct rdb;
+
+/* UI task. The catalog can use these before the RDB is mounted. TrackData
+ * owns the records; paths are absolute UTF-8 on the built-in volume. */
+void *player_track_data(void);
+int player_path(const void *record, char out[258]);
+
+/* Borrow the mounted DB until close. Closing leaves OSOS playback running. */
+void player_open(const struct rdb *db);
+void player_close(void);
+void player_modes(unsigned shuffle, unsigned repeat);
+
+/* order[first..first+count) contains UI (album-order) track indices. NULL
+ * means consecutive indices. selected is relative. No order storage escapes.
+ * Returns 1 when OSOS accepted the selected track, not a decoder result. */
+int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected);
+
+enum player_insert { PLAYER_INSERT, PLAYER_NEXT, PLAYER_LAST, PLAYER_SHUFFLED, PLAYER_REPLACE };
+
+/* Same input order as player_start. Inserting into an empty queue starts it.
+ * A queued occurrence disappears on leaving it; an added one stays. */
+int player_insert(const uint16_t *order, unsigned first, unsigned count,
+                  enum player_insert where, int queue_only);
+
+/* Playback order, including history. NULL, 0 queries size. Returns the total
+ * (not the number copied), or -1 on failure. No current row = UINT32_MAX.
+ * Actions use zero-based playback rows and return 1 on success. */
+int player_queue_read(uint16_t *out, unsigned capacity, unsigned *current);
+int player_queue_play(unsigned index);
+int player_queue_remove(unsigned index); /* never the current song */
+
+int player_sync(ui_playback_t *playback, ui_status_t *status);
+void player_step(int delta);
+void player_toggle(void);
+int player_seek(int seconds_delta); /* 1 when sent to a ready track; asynchronous */
+void player_volume(int steps);

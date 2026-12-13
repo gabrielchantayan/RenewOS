@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+VPATH := ../../boot ../../ui ../../lib ../../usb
+
+main_SOURCES := \
+	main.c \
+	browse.c \
+	player.c \
+	catalog.c \
+	catalog_art.c \
+	boot_diag.c \
+	ui_draw.c \
+	ui_font.c \
+	ui_shell.c \
+	renew_db.c \
+	art_worker.c
+
+EXTRA_CFLAGS := \
+	-I. \
+	-I../../boot \
+	-I../../ui \
+	-I../../lib \
+	-I../../usb \
+	-I../../generated \
+	-ffunction-sections \
+	-fdata-sections
+
+SDK := $(abspath ../../../rvx-sdk)
+include $(SDK)/rv.mk

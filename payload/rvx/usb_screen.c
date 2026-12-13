@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "native_ui.h"
+#include "cfw.h"
 #include "patch.h"
 #include "../../rvx-sdk/rv_sites.h"
 
@@ -15,6 +16,8 @@ struct bitmap_header {
 };
 
 _Static_assert(sizeof(struct bitmap_header) == BMap_payload, "BMap header");
+
+#include "usb_symbols.h"
 
 static struct {
     struct bitmap_header header;
@@ -96,9 +99,9 @@ static uint32_t show(uint32_t app, const void *next)
         RV_FIELD((void *)ADDR_StorageArbiter, StorageArbiter_owner, void *) ==
             (void *)ADDR_DiskClient) {
         const char *text = rvx_text(NULL, CORE_TEXT(usb_mode, connected));
-        if (!*text)
-            text = "USB Connected";
-        if (text != caption_text)
+        if (!*text || cfw_string_equal(text, "USB Connected"))
+            caption_text = NULL;
+        else if (text != caption_text)
             prepare_caption(text);
     }
     return rvx_next(next, app, 0, 0, 0, 0, 0);
@@ -116,21 +119,17 @@ static PATCH_ARM void draw(void *view, void *arg, const int32_t *clip)
     rvx_begin_draw(gc, bounds);
 
     int width = bounds[3] - bounds[1], height = bounds[2] - bounds[0];
-    rv_color background = rv_gfx_color(RV_COLOR_BACKGROUND);
-    rv_color accent = rv_gfx_color(RV_COLOR_ACCENT_TEXT);
-    rv_gfx_fill(&(struct rv_rect){0, 0, width, height}, background);
-    /* USB-A plug: two contacts, outlined shell, body and cable. */
-    int x = (width - 44) / 2, y = (height - 104) / 2;
-    rv_gfx_fill(&(struct rv_rect){x + 10, y, 24, 23}, accent);
-    rv_gfx_fill(&(struct rv_rect){x + 14, y + 4, 16, 19}, background);
-    rv_gfx_fill(&(struct rv_rect){x + 17, y + 8, 3, 6}, accent);
-    rv_gfx_fill(&(struct rv_rect){x + 24, y + 8, 3, 6}, accent);
-    rv_gfx_fill(&(struct rv_rect){x, y + 22, 44, 26}, accent);
-    rv_gfx_fill(&(struct rv_rect){x + 4, y + 26, 36, 18}, background);
-    rv_gfx_fill(&(struct rv_rect){x + 20, y + 48, 4, 14}, accent);
-    if (caption_text)
-        rv_gfx_bmap_rows((width - caption.header.bounds[3]) / 2, y + 78,
-                         &caption, CAPTION_H, rv_gfx_color(RV_COLOR_TEXT));
+    /* All masks are resident: drawing is safe while the computer owns FAT. */
+    int center = height / 2;
+    rv_gfx_fill(&(struct rv_rect){0, 0, width, height}, 0xff000000);
+    rv_gfx_bmap_rows((width - usb_cable.header.bounds[3]) / 2, center - 63,
+                     &usb_cable, usb_cable.header.bounds[2], 0xffffffff);
+    const struct bitmap_header *title = caption_text ? &caption.header : &usb_title.header;
+    rv_gfx_bmap_rows((width - title->bounds[3]) / 2, center + 4,
+                     title, title->bounds[2], 0xffffffff);
+    if (!caption_text)
+        rv_gfx_bmap_rows((width - usb_hint.header.bounds[3]) / 2, center + 38,
+                         &usb_hint, usb_hint.header.bounds[2], 0xff999999);
     rvx_end_draw();
 }
 
@@ -149,7 +148,7 @@ static void write_views(struct core_writer *w, const void *views,
                         const struct core_block *canvas)
 {
     struct core_block view;
-    const uint32_t fields[] = {ViewDescriptor_top_offset, RVX_TITLE_BAR,
+    const uint32_t fields[] = {ViewDescriptor_top_offset, 0,
                                ViewDescriptor_id, RES_DiskMode_ConnectedIcon_Image,
                                ViewDescriptor_type, USB_VIEW};
     core_write_word(w, core_blocks_count(views));
@@ -207,7 +206,7 @@ void rvx_usb_screen_bind(void)
         return;
     struct core_writer w = {NULL, 0};
     write_views(&w, views, &canvas);
-    w.out = osos_import_alloc(w.at);
+    w.out = osos_import_alloc(w.at < CORE_CLONE_SCRATCH_BYTES ? CORE_CLONE_SCRATCH_BYTES : w.at);
     if (!w.out)
         return;
     if (rvx_bind_core(&show_hook) == OK) {
@@ -218,6 +217,10 @@ void rvx_usb_screen_bind(void)
         write_views(&w, views, &canvas);
         native_set(Resource_View, RES_DiskMode_View, w.out, w.at);
         connected_layouts();
+        core_strip_status_bar(RES_DiskMode_ScreenLayout_Connected,
+                              RES_DiskMode_ScreenLayout_Connected_Instances, w.out);
+        core_strip_status_bar(RES_DiskMode_ScreenLayout_Synchronizing,
+                              RES_DiskMode_ScreenLayout_Synchronizing_Instances, w.out);
     }
     osos_import_free(w.out);
 }

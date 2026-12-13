@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Unified build, strict-UBSan test, Figma simulator, ABI gate, and ARM926EJ-S
+# freestanding cross-compilation entry point for RenewOS.
+
+ROOT := $(abspath ..)
+CC ?= cc
+PYTHON ?= python3.11
+ARM_PREFIX ?= $(ROOT)/.build/renew-arm-toolchain/bin/arm-elf-eabi-
+ARM_CC := $(ARM_PREFIX)gcc
+ARM_SIZE := $(ARM_PREFIX)size
+ARM_NM := $(ARM_PREFIX)nm
+
+HOST_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all
+ARM_CFLAGS := -mcpu=arm926ej-s -mthumb -mthumb-interwork -Os -std=c11 -ffreestanding \
+              -fno-builtin -fno-common -Wall -Wextra -Werror
+
+OUT := build
+ARM_OBJS := \
+	$(OUT)/arm/boot_diag.o \
+	$(OUT)/arm/ui_draw.o \
+	$(OUT)/arm/ui_font.o \
+	$(OUT)/arm/ui_shell.o \
+	$(OUT)/arm/renew_db.o \
+	$(OUT)/arm/art_worker.o \
+	$(OUT)/arm/usb_msc.o \
+	$(OUT)/arm/usb_debug_proto.o
+.PHONY: all check abi test db-scanner sim arm rvx font symbols clean
+
+all: check
+
+font: sim/gen_font_coretext.m | $(OUT)/host
+	$(CC) -O2 -framework CoreText -framework CoreGraphics -framework Foundation $< -o $(OUT)/host/gen_font_coretext
+	./$(OUT)/host/gen_font_coretext
+
+symbols: sim/gen_symbols.m | $(OUT)/host
+	$(CC) -O2 -framework AppKit $< -o $(OUT)/host/gen_symbols
+	./$(OUT)/host/gen_symbols
+
+check: abi test db-scanner sim arm rvx
+	@echo "=== RenewOS: ALL CHECKS PASSED ==="
+
+abi:
+	$(PYTHON) $(ROOT)/tools/audit_osos_abi.py --generate generated/osos_veneers.h
+
+$(OUT)/host $(OUT)/arm:
+	@mkdir -p $@
+
+$(OUT)/host/test_boot_diag: boot/boot_diag.c boot/tests/test_boot_diag.c | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iboot $^ -o $@
+
+$(OUT)/host/test_renew_db: lib/renew_db.c lib/tests/test_renew_db.c generated/path_pairs.inc | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Ilib $(filter %.c,$^) -o $@
+
+$(OUT)/host/test_art_worker: lib/art_worker.c lib/tests/test_art_worker.c | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Ilib $^ -o $@
+
+$(OUT)/host/test_usb_v2: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb_v2.c \
+	../payload/usb_mode_policy.h ../payload/usb_disk.h | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iusb $(filter %.c,$^) -o $@
+
+FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h
+
+$(OUT)/host/test_ui_font: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
+
+$(OUT)/host/test_v2_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h
+
+$(OUT)/host/test_v2_integration: generated/path_pairs.inc $(FONT_INPUTS) \
+	boot/boot_diag.c \
+	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c \
+	lib/renew_db.c lib/art_worker.c \
+	usb/usb_msc.c usb/usb_debug_proto.c \
+	hal/renewos_v2_rvx/browse.c tests/test_v2_integration.c | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iboot -Iui -Ilib -Iusb -Ihal/renewos_v2_rvx $(filter %.c,$^) -o $@
+
+$(OUT)/host/sim_main: ui/ui_draw.c ui/ui_font.c ui/ui_shell.c sim/sim_main.c $(FONT_INPUTS) | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
+
+test: $(OUT)/host/test_boot_diag $(OUT)/host/test_renew_db $(OUT)/host/test_art_worker \
+      $(OUT)/host/test_usb_v2 $(OUT)/host/test_v2_integration $(OUT)/host/test_ui_font
+	./$(OUT)/host/test_ui_font
+	./$(OUT)/host/test_boot_diag
+	./$(OUT)/host/test_renew_db
+	./$(OUT)/host/test_art_worker
+	./$(OUT)/host/test_usb_v2
+	./$(OUT)/host/test_v2_integration
+
+sim: $(OUT)/host/sim_main
+	@mkdir -p sim/renders
+	./$(OUT)/host/sim_main sim/renders
+
+$(OUT)/arm/boot_diag.o: boot/boot_diag.c boot/boot_diag.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iboot -c $< -o $@
+
+$(OUT)/arm/ui_draw.o: ui/ui_draw.c ui/ui_draw.h ui/ui_figma_spec.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/arm/ui_font.o: ui/ui_font.c ui/ui_font.h $(FONT_INPUTS) ui/ui_draw.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/arm/ui_shell.o: ui/ui_shell.c ui/ui_shell.h ui/ui_draw.h ui/ui_font.h ui/ui_figma_spec.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/arm/renew_db.o: lib/renew_db.c lib/renew_db.h generated/path_pairs.inc | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Ilib -c $< -o $@
+
+$(OUT)/arm/art_worker.o: lib/art_worker.c lib/art_worker.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Ilib -c $< -o $@
+
+$(OUT)/arm/usb_msc.o: usb/usb_msc.c usb/usb_msc.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iusb -c $< -o $@
+
+$(OUT)/arm/usb_debug_proto.o: usb/usb_debug_proto.c usb/usb_debug_proto.h | $(OUT)/arm
+	$(ARM_CC) $(ARM_CFLAGS) -Iusb -c $< -o $@
+
+arm: $(ARM_OBJS)
+	$(ARM_SIZE) $(ARM_OBJS)
+
+db-scanner:
+	$(PYTHON) tests/test_build_renew_db.py
+
+rvx: abi | $(OUT)/arm
+	$(MAKE) -C hal/renewos_v2_rvx CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
+	$(MAKE) -C hal/usb-debug CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
+	$(ARM_SIZE) hal/renewos_v2_rvx/build/main.elf hal/usb-debug/build/main.elf
+	$(ARM_PREFIX)objdump -r hal/renewos_v2_rvx/build/main.elf hal/usb-debug/build/main.elf > $(OUT)/native.relocs
+	@awk '/^#define OSOS_NEEDS_ARM_VENEER_/ { sub(/^OSOS_NEEDS_ARM_VENEER_/, "", $$2); unsafe[$$2]=1 } \
+	      $$2 ~ /^R_ARM_/ && $$3 in unsafe { print "Use ARM veneer for " $$3; failed=1 } \
+	      END { exit failed }' generated/osos_veneers.h $(OUT)/native.relocs
+
+clean:
+	rm -rf $(OUT)
+	$(MAKE) -C hal/renewos_v2_rvx clean
+	$(MAKE) -C hal/usb-debug clean
