@@ -130,9 +130,56 @@ python3.11 tools/build_renew_installer.py --cross-prefix /path/to/bin/arm-elf-ea
 ```
 
 The macOS output is `build/renew-installer/RenewOS Installer.app`. The installer
-includes the RenewOS package and still needs an Apple 2.0.5 IPSW. New settings
-default Albums to Album Artist; a saved sort order is kept. Choose RenewOS in
-Appearance to use its dark theme. Blur Album Art and Playback Log start Off.
+includes the RenewOS package and still needs an Apple 2.0.5 IPSW. RenewOS
+replaces Appearance. The installer includes Album Artists, USB Debug, Codec
+and FLAC. It preserves a previously installed Appearance file for rollback
+rather than installing another copy. Use Settings → UI Mode to return to Classic.
+
+Tap Center to open a list or play a song. The first row of a library list
+picks at random **within that list**. For example, **Random Artist** opens
+an artist, **Random Album** opens one of their albums, and **Random Song**
+plays a track from that album without changing Shuffle. Press Menu to go
+back and pick again.
+
+Hold Center on a song, album, artist, genre, playlist or Cover Flow card
+to **Add to Playlist** (keep it
+in the current playback list) or **Queue** (play once). Insert follows the
+last insertion; Next goes immediately after the playing song. Last appends,
+Shuffled picks a random position, and Replace replaces the upcoming songs.
+An empty queue starts playing the selection. This does not edit M3U files.
+
+Open **Queue** on Home or hold Center in Now Playing. Tap a row to play
+it, or hold Center to remove a nonplaying row. The dot marks the current
+song. In USB Debug, `reprise debug long-press select` sends the same hold.
+
+**Settings → Last.fm Scrobbling** controls the same log as Classic’s
+Playback Log. Turning it off keeps existing entries. Plays and skips are
+recorded when the song ends or changes. For songs longer than 30 seconds,
+listening to half the song or four minutes, whichever comes first, earns
+an `L` (listened); shorter listens are `S` (skipped).
+
+Import the hidden `/.scrobbler.log` at the disk root into an Audioscrobbler
+1.1-compatible desktop uploader. With USB Debug on and Disk Mode off, you
+can instead export it to a new local file:
+
+```sh
+reprise debug get /.scrobbler.log scrobbler.log
+```
+
+The iPod doesn’t sign in or upload automatically.
+
+To build just the UI, run `tools/build_renew_ui.py` with the same cross-prefix.
+The active extensions are in `build/renew-ui/Reprise/Extensions/`; leave
+`Extensions.disabled/appearance.rvx` disabled. Keep this build for release
+review. A local installer is a candidate, not proof of device acceptance.
+
+For a tagged RenewOS release, pass `--renew-ui-dir build/renew-ui/Reprise`
+to `tools/release.py` and `--renew-device-evidence /path/to/device.json` to
+both `tools/release.py` and `tools/release_assets.py`. The schema 1 record
+must include every `V2_SCREENS` and `V2_CHECKS` result in `tools/renew_acceptance.py`.
+Use the SHA-256 values from the package manifest for `osos_recipe`, `osos_data`
+and every file key under `extensions` and `renewos_assets`. Include the
+disabled file’s SHA-256 under `appearance` as well.
 
 Ordinary builds do not include Apple font or symbol files. A separate local
 macOS build accepts `--private-apple-assets` with absolute
