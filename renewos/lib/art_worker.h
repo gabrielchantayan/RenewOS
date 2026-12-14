@@ -61,6 +61,13 @@ typedef void (*art_ready_fn)(void *ctx,
                              const uint16_t *pixels,
                              bool has_art);
 
+/* Optional, caller-owned, direct-indexed thumbnails. Unlike the LRU these
+ * survive a long scroll. Unpublished pixels must never reach a frame. */
+struct art_preview {
+    uint16_t pixels[ART_THUMB_PIXELS];
+    bool ready;
+};
+
 struct art_thumb_slot {
     uint64_t last_used;
     uint32_t album_id;
@@ -109,6 +116,8 @@ struct art_worker_stats {
 
 struct art_worker {
     struct art_thumb_slot thumbs[ART_THUMB_SLOTS];
+    struct art_preview *previews;
+    uint32_t preview_count;
     struct art_np_slot np[ART_NP_SLOTS];
     struct art_neg_slot neg[ART_NEG_SLOTS];
     struct art_queue_entry queue[ART_QUEUE_CAP];
@@ -147,6 +156,12 @@ struct art_worker {
 void art_worker_init(struct art_worker *w,
                      art_ready_fn on_ready,
                      void *on_ready_ctx);
+
+/* Attach once after init. Fill only unpublished slots and commit after
+ * source and pixel validation. Invalidation makes the slot writable again. */
+void art_worker_set_previews(struct art_worker *w, struct art_preview *previews, uint32_t count);
+uint16_t *art_worker_thumb_buffer(struct art_worker *w, uint32_t album_id);
+void art_worker_thumb_ready(struct art_worker *w, uint32_t album_id);
 
 /* Update or clear the optional completion callback. */
 void art_worker_set_on_ready(struct art_worker *w,

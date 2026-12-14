@@ -9,9 +9,16 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static unsigned allocations, active, open_media, media_reads;
-static int fail_alloc, fail_media, fail_cache, fail_open, fail_stat;
+static unsigned allocations, active, open_media, media_reads, source_stats;
+static uint32_t micros, clock_step;
+uint32_t Clock_GetMicroseconds(void)
+{
+    micros += clock_step;
+    return micros;
+}
+static int fail_alloc, fail_media, fail_cache, fail_open, fail_stat, short_media;
 static char last_live[40];
+static struct art_worker *clear_during_thumb;
 void *rv_alloc(rv_extension_handle self, uint32_t bytes)
 {
     (void)self;
@@ -42,7 +49,7 @@ static void music_path(void *path, char out[270])
     assert(!*(uint16_t *)path && *text == '/' && !strstr(text, ".."));
     snprintf(out, 270, "music%s", text);
 }
-static unsigned probes, reads, writes, read_bytes, deletes, space_checks;
+static unsigned probes, reads, writes, read_bytes, deletes, space_checks, open_cache;
 static uint64_t available;
 static int fail_write;
 uint64_t disk_free_bytes(void)
@@ -64,6 +71,7 @@ int File_OpenLegacyPath(void *path, uint32_t fork, int mode, void **handle)
 int File_GetStat(void *path, void *data, uint16_t *extra)
 {
     assert(!extra);
+    source_stats++;
     char name[270];
     music_path(path, name);
     struct stat s;
@@ -91,14 +99,23 @@ int File_ReadLegacyHandle(void *f, void *out, uint32_t n, uint32_t flags, uint32
     media_reads++;
     if (fail_media)
         return -1;
-    *got = fread(out, 1, n, f);
+    *got = fread(out, 1, short_media ? 1 : n, f);
     return ferror(f);
+}
+static bool writable_cache(const char *name)
+{
+    if (!strncmp(name, "art/live_", 9))
+        return true;
+    if (strncmp(name, "previews_", 9))
+        return false;
+    size_t digits = strspn(name + 9, "0123456789");
+    return digits && !strcmp(name + 9 + digits, ".bin");
 }
 int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode mode,
                  struct rv_file **out)
 {
     (void)self;
-    assert(mode == RV_FILE_READ || !strncmp(name, "art/live_", 9));
+    assert(mode == RV_FILE_READ || writable_cache(name));
     if (!strncmp(name, "art/live_", 9)) {
         assert(strlen(name) < sizeof last_live);
         strcpy(last_live, name);
@@ -106,11 +123,15 @@ int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode m
     if (mode == RV_FILE_READ) reads++;
     else writes++;
     *out = (struct rv_file *)fopen(name, mode == RV_FILE_READ ? "rb" : "wb");
+    if (*out)
+        open_cache++;
     return *out ? RV_OK : RV_NOT_FOUND;
 }
 void rv_file_close(rv_extension_handle self, struct rv_file *file)
 {
     (void)self;
+    assert(open_cache);
+    open_cache--;
     fclose((FILE *)file);
 }
 int rv_file_read(rv_extension_handle self, struct rv_file *f, void *out, uint32_t n, uint32_t *got)
@@ -120,6 +141,10 @@ int rv_file_read(rv_extension_handle self, struct rv_file *f, void *out, uint32_
     if (fail_cache)
         return RV_NOT_FOUND;
     *got = fread(out, 1, n > 1024 ? 1024 : n, (FILE *)f);
+    if (clear_during_thumb && n == ART_THUMB_PIXELS * 2) {
+        art_worker_clear_caches(clear_during_thumb);
+        clear_during_thumb = NULL;
+    }
     read_bytes += *got;
     return ferror((FILE *)f);
 }
@@ -138,7 +163,7 @@ int rv_file_write(rv_extension_handle self, struct rv_file *f, const void *data,
 int rv_file_delete(rv_extension_handle self, const char *name)
 {
     (void)self;
-    assert(!strncmp(name, "art/live_", 9));
+    assert(writable_cache(name));
     deletes++;
     return remove(name);
 }
@@ -155,19 +180,24 @@ _Static_assert(sizeof worker + sizeof cache <= (237u + 450u) * 1024u, "art RAM b
 static void reopen(void)
 {
     renew_catalog_art_reset(&cache);
-    assert(!active && !open_media);
+    assert(!active && !open_media && !open_cache);
     art_worker_init(&worker, NULL, NULL);
     probes = reads = writes = read_bytes = deletes = space_checks = allocations = 0;
-    media_reads = 0;
+    source_stats = media_reads = micros = clock_step = 0;
     available = 1ull << 32;
     fail_write = fail_alloc = fail_media = fail_cache = fail_open = fail_stat = 0;
 }
 
-static void bounded(unsigned p, unsigned r, unsigned w)
+static unsigned decoders(void)
+{
+    return active - (cache.session != NULL) - (cache.page != NULL);
+}
+
+static void bounded(unsigned p, unsigned r, unsigned max_writes)
 {
     assert(probes - p <= 1 && reads - r <= 2);
-    assert((reads == r || probes == p) && writes == w);
-    assert(!open_media && active <= 1 && media_reads <= 32);
+    assert((reads == r || probes == p) && writes <= max_writes);
+    assert(!open_media && !open_cache && decoders() <= 1 && media_reads <= 32);
     media_reads = 0;
 }
 
@@ -226,7 +256,7 @@ static void flush(void)
     assert(renew_catalog_art_pending(&cache));
     unsigned p = probes, r = reads, w = writes;
     renew_catalog_art_flush(NULL, &worker, &cache);
-    assert(probes == p && reads == r && writes - w <= 1);
+    assert(probes == p && reads == r && writes - w <= 1 && !open_cache);
 }
 
 static void test_reuse(struct rdb *db)
@@ -277,11 +307,23 @@ static void test_reuse(struct rdb *db)
     art_worker_bump_generation(&worker);
     flush();
     assert(cache.stats.writes == 2 && !art_worker_lookup_np(&worker, 3));
+    unsigned stats = source_stats;
+    expect(db, 3, ART_KIND_NP, 0x001f);
+    assert(source_stats == stats);
     reopen();
     assert(warm(db, 3) == ART_DECODE_OK && cache.stats.disk_hits == 1);
     assert(!probes && !space_checks && !renew_catalog_art_pending(&cache));
     assert(read_bytes == sizeof(struct catalog_art_header));
     assert(warm(db, 4) == ART_DECODE_OK && read_bytes == sizeof(struct catalog_art_header));
+    assert(warm(db, 1) == ART_DECODE_OK);
+    assert(read_bytes == 2 * sizeof(struct catalog_art_header));
+    stats = source_stats;
+    expect(db, 1, ART_KIND_THUMB, 0x001f);
+    expect(db, 1, ART_KIND_NP, 0x001f);
+    assert(source_stats == stats);
+    art_worker_invalidate_album(&worker, 1);
+    expect(db, 1, ART_KIND_NP, 0x001f);
+    assert(source_stats > stats);
 
     /* A thumb-only host export still wins when a full scan was canceled. */
     art_worker_request_np(&worker, 15, NULL);
@@ -289,6 +331,15 @@ static void test_reuse(struct rdb *db)
     art_worker_bump_generation(&worker);
     expect(db, 15, ART_KIND_THUMB, 0xf800);
     assert(!probes);
+
+    /* Session storage is optional. Still verify ownership and freshness
+     * when it cannot be allocated. */
+    reopen();
+    fail_alloc = 1;
+    assert(warm(db, 1) == ART_DECODE_OK && !active);
+    stats = source_stats;
+    expect(db, 1, ART_KIND_NP, 0x001f);
+    assert(source_stats > stats);
 }
 
 static void test_save_failures(struct rdb *db)
@@ -329,6 +380,168 @@ static void corrupt(const char *name, long at)
     assert(fputc(byte ^ 1, f) != EOF && !fclose(f));
 }
 
+enum { SCAN_ALBUMS = 17 }; /* One full page and a one-record tail. */
+
+static void start_scan(void)
+{
+    static struct art_preview previews[SCAN_ALBUMS];
+    reopen();
+    art_worker_set_previews(&worker, previews, SCAN_ALBUMS);
+    cache.scanning = true;
+}
+
+static void scan_turn(struct rdb *db)
+{
+    assert(cache.scanning && !worker.queue_count);
+    if (renew_catalog_art_pending(&cache)) {
+        flush();
+        return;
+    }
+    unsigned p = probes, r = reads, w = writes;
+    renew_catalog_art_scan(NULL, db, &worker, &cache);
+    bounded(p, r, w + 1);
+}
+
+static void finish_scan(struct rdb *db, const uint16_t *expected)
+{
+    for (unsigned n = 0; cache.scanning; n++) {
+        assert(n < 256 * SCAN_ALBUMS);
+        scan_turn(db);
+    }
+    assert(cache.next_album == SCAN_ALBUMS && !renew_catalog_art_pending(&cache));
+    assert(!cache.page && !decoders() && !worker.queue_count);
+    for (unsigned id = 0; id < SCAN_ALBUMS; id++) {
+        const uint16_t *pixels = art_worker_lookup_thumb(&worker, id);
+        assert(pixels);
+        for (unsigned i = 0; i < ART_THUMB_PIXELS; i++)
+            assert(pixels[i] == expected[id]);
+    }
+}
+
+static void test_scan_pages(const struct rdb_allocator *allocator)
+{
+    /* Private album keys keep the cold pass independent of other slide tests. */
+    struct rdb_track_input tracks[SCAN_ALBUMS] = {0};
+    char titles[SCAN_ALBUMS][12];
+    uint16_t expected[SCAN_ALBUMS];
+    for (unsigned i = 0; i < SCAN_ALBUMS; i++) {
+        snprintf(titles[i], sizeof titles[i], "Page %02u", i);
+        tracks[i].album = titles[i];
+        tracks[i].path = i % 2 ? "/cover.m4a" : "/RedAlbum/01.flac";
+        expected[i] = i % 2 ? 0x001f : 0xf800;
+    }
+    tracks[16].path = "/v22.mp3";
+    expected[16] = 0x001f;
+    struct rdb db;
+    uint8_t *blob;
+    size_t bytes;
+    assert(!renew_db_build(tracks, SCAN_ALBUMS, allocator, &blob, &bytes));
+    assert(!renew_db_mount(&db, blob, bytes) && db.album_count == SCAN_ALBUMS);
+
+    /* Foreground navigation takes the first held cover before writeback,
+     * without advancing the background cursor or losing the page. */
+    start_scan();
+    for (unsigned n = 0; !renew_catalog_art_pending(&cache); n++) {
+        assert(n < 256);
+        scan_turn(&db);
+    }
+    assert(cache.next_album == 1 && cache.page);
+    art_worker_bump_generation(&worker);
+    expect(&db, 0, ART_KIND_NP, expected[0]);
+    assert(cache.next_album == 1);
+    finish_scan(&db, expected);
+    assert(!cache.stats.page_hits && cache.stats.writes == SCAN_ALBUMS);
+
+    /* Close with a page still resident. The next open must release all
+     * allocations and read both pages without opening individual slides. */
+    start_scan();
+    for (unsigned n = 0; !cache.next_album; n++) {
+        assert(n < 256);
+        scan_turn(&db);
+    }
+    assert(cache.page && cache.stats.page_hits);
+    start_scan();
+    finish_scan(&db, expected);
+    assert(cache.stats.page_hits == SCAN_ALBUMS && reads <= 2 && !probes && !writes);
+
+    /* Early jumps can use both pages before the sequential pass reaches
+     * them, including a nonzero row within the first page. */
+    start_scan();
+    expect(&db, 13, ART_KIND_THUMB, expected[13]);
+    expect(&db, 16, ART_KIND_THUMB, expected[16]);
+    assert(!cache.next_album && cache.stats.page_hits == 2 && !probes && !writes);
+
+    /* Even with neither a session index nor a page buffer, live slides
+     * still supply all pictures without touching the original songs. */
+    start_scan();
+    fail_alloc = 1;
+    finish_scan(&db, expected);
+    assert(!active && !cache.stats.page_hits && !probes && !writes);
+
+    /* Put a valid red record in the blue tail's slot. Missing and misfiled
+     * pages both rebuild from slides, never from unverified page pixels. */
+    assert(!rename("previews_0.bin", "previews_1.bin"));
+    start_scan();
+    finish_scan(&db, expected);
+    assert(!cache.stats.page_hits && !probes);
+
+    /* One torn thumbnail and one replaced source leave all other rows
+     * usable. Only the stale slide needs a fresh media decode. */
+    corrupt("previews_0.bin", sizeof(struct catalog_art_header) + 1);
+    start_scan();
+    expect(&db, 0, ART_KIND_THUMB, expected[0]);
+    assert(!cache.stats.page_hits && !probes && !writes);
+    assert(!rename("music/v22.mp3", "music/saved-v22.mp3"));
+    assert(!rename("music/apic.mp3", "music/v22.mp3"));
+    expected[16] = 0xf800;
+    start_scan();
+    finish_scan(&db, expected);
+    assert(cache.stats.page_hits == SCAN_ALBUMS - 2 && reads <= 4 && probes);
+    assert(!rename("music/v22.mp3", "music/apic.mp3"));
+    assert(!rename("music/saved-v22.mp3", "music/v22.mp3"));
+    reopen();
+    free(blob);
+}
+
+static void test_previews(struct rdb *db)
+{
+    static struct art_preview previews[16];
+    reopen();
+    art_worker_set_previews(&worker, previews, 16);
+    assert(warm(db, 1) == ART_DECODE_OK);
+    assert(read_bytes == sizeof(struct catalog_art_header) + ART_THUMB_PIXELS * 2);
+    assert(!renew_catalog_art_pending(&cache) && !art_worker_lookup_np(&worker, 1));
+    assert(art_worker_lookup_thumb(&worker, 1)[0] == 0x001f);
+
+    /* A corrupt preview is not visible until rebuilt from checked pixels. */
+    corrupt(last_live, sizeof(struct catalog_art_header) + 1);
+    reopen();
+    cache.preparing = true;
+    art_worker_set_previews(&worker, previews, 16);
+    assert(warm(db, 1) == ART_DECODE_OK && !art_worker_lookup_thumb(&worker, 1));
+    flush();
+    assert(!probes && writes == 1 && art_worker_lookup_thumb(&worker, 1)[0] == 0x001f);
+
+    /* Newly decoded art, host thumbnails, and fallback from a truncated
+     * host thumbnail all become available without a foreground request. */
+    assert(warm(db, 8) == ART_DECODE_OK);
+    flush();
+    assert(art_worker_lookup_thumb(&worker, 8)[0] == 0x001f);
+    assert(writes == 2 && space_checks == 1);
+    unsigned before = read_bytes;
+    assert(warm(db, 4) == ART_DECODE_OK && read_bytes - before == ART_THUMB_PIXELS * 2);
+    assert(art_worker_lookup_thumb(&worker, 4)[0] == 0x001f);
+    assert(warm(db, 14) == ART_DECODE_OK && art_worker_lookup_thumb(&worker, 14)[0] == 0x001f);
+    assert(warm(db, 15) == ART_DECODE_OK && art_worker_lookup_thumb(&worker, 15)[0] == 0xf800);
+
+    /* Invalidation during I/O must not publish stale bytes. */
+    art_worker_invalidate_album(&worker, 1);
+    clear_during_thumb = &worker;
+    for (unsigned i = 0; clear_during_thumb; i++)
+        assert(i < 10 && renew_catalog_art_warm(NULL, db, &worker, &cache, 1) == ART_DECODE_MORE);
+    assert(!art_worker_lookup_thumb(&worker, 1));
+}
+
 static void test_validity(struct rdb *db)
 {
     reopen();
@@ -348,7 +561,7 @@ static void test_validity(struct rdb *db)
         corrupt(red, offsets[i]);
         reopen();
         if (i) {
-            assert(warm(db, 0) == ART_DECODE_OK && !probes && !active);
+            assert(warm(db, 0) == ART_DECODE_OK && !probes && !decoders());
             assert(read_bytes == sizeof(struct catalog_art_header));
             assert(!art_worker_lookup_np(&worker, 0));
         }
@@ -362,6 +575,9 @@ static void test_validity(struct rdb *db)
     }
     /* A filename collision cannot authorize use or replacement, even
      * when the other header is internally consistent. */
+    reopen();
+    assert(warm(db, 0) == ART_DECODE_OK);
+    unsigned hits = cache.stats.disk_hits;
     FILE *slide = fopen(red, "r+b");
     struct catalog_art_header h;
     assert(slide && fread(&h, sizeof h, 1, slide) == 1);
@@ -369,9 +585,8 @@ static void test_validity(struct rdb *db)
     h.header_crc = rdb_crc32(&h, offsetof(struct catalog_art_header, header_crc));
     rewind(slide);
     assert(fwrite(&h, sizeof h, 1, slide) == 1 && !fclose(slide));
-    reopen();
     expect(db, 0, ART_KIND_NP, 0xf800);
-    assert(probes && !cache.stats.disk_hits && !renew_catalog_art_pending(&cache));
+    assert(probes && cache.stats.disk_hits == hits && !renew_catalog_art_pending(&cache));
 
     /* A valid checksum for a different album must not suffice. */
     assert(!rename(red, blue));
@@ -408,12 +623,12 @@ static void test_retry_and_cancel(struct rdb *db)
     reopen();
     assert(warm(db, 5) == ART_DECODE_NO_ART && art_worker_is_negative(&worker, 5));
     assert(art_worker_request_thumb(&worker, id, NULL) == ART_REQ_QUEUED);
-    for (unsigned i = 0; !active; i++)
+    for (unsigned i = 0; !decoders(); i++)
         assert(i < 20 && !step(db));
-    assert(!step(db) && !step(db) && active == 1);
+    assert(!step(db) && !step(db) && decoders() == 1);
     assert(!art_worker_lookup_np(&worker, id) && !art_worker_lookup_thumb(&worker, id));
     art_worker_bump_thumb_gen(&worker);
-    assert(!active && !worker.queue_count && !renew_catalog_art_pending(&cache));
+    assert(!decoders() && !worker.queue_count && !renew_catalog_art_pending(&cache));
 
     /* A fresh attempt may fail anywhere between open and publication.
      * Stop retrying until requested, but never remember a negative. */
@@ -423,13 +638,19 @@ static void test_retry_and_cancel(struct rdb *db)
         assert(art_worker_request_np(&worker, id, NULL) == ART_REQ_QUEUED);
         for (unsigned n = 0; worker.queue_count; n++)
             assert(n < 20 && !step(db));
-        assert(!active && !art_worker_is_negative(&worker, id));
+        assert(!decoders() && !art_worker_is_negative(&worker, id));
         assert(!art_worker_lookup_np(&worker, id) && !renew_catalog_art_pending(&cache));
         assert(worker.stats.decoded_io_err == i + 1);
         *faults[i] = 0;
     }
-    for (unsigned n = 0; !active; n++)
+    fail_media = 1;
+    assert(warm(db, id) == ART_DECODE_IO_ERROR && !art_worker_is_negative(&worker, id));
+    fail_media = 0;
+    clock_step = 10000;
+    for (unsigned n = 0; !decoders(); n++)
         assert(n < 20 && renew_catalog_art_warm(NULL, db, &worker, &cache, id) == ART_DECODE_MORE);
+    assert(renew_catalog_art_warm(NULL, db, &worker, &cache, id) == ART_DECODE_MORE);
+    assert(decoders() && !open_media);
     reopen(); /* an idle decode can be interrupted by closing the library */
     art_worker_request_thumb(&worker, id, NULL);
     for (unsigned n = 0; !active; n++)
@@ -452,6 +673,15 @@ static void test_retry_and_cancel(struct rdb *db)
     fail_cache = 0;
     expect(db, id, ART_KIND_NP, 0xf800);
     assert(!probes && !allocations);
+
+    /* A BMP header cannot fit in one bounded turn of one-byte reads.
+     * A later request must still be allowed to decode the same source. */
+    reopen();
+    short_media = 1;
+    assert(warm(db, 11) == ART_DECODE_IO_ERROR && !art_worker_is_negative(&worker, 11));
+    short_media = 0;
+    assert(warm(db, 11) == ART_DECODE_OK);
+    expect(db, 11, ART_KIND_NP, 0x07e0);
 }
 
 static void be32(FILE *f, unsigned n)
@@ -506,7 +736,48 @@ static void test_sparse_jpeg(const struct rdb_allocator *allocator)
     assert(!active && !renew_catalog_art_pending(&cache));
     expect(&db, 0, ART_KIND_NP, 0x8410);
     assert(!active && probes > 30);
+
+    /* A slow CPU yields between blocks, but buffered entropy does not
+     * require 32 more reopens or seeks of the original song. */
+    reopen();
+    clock_step = 10000;
+    assert(warm(&db, 0) == ART_DECODE_OK && probes <= 10);
+    assert(!decoders() && renew_catalog_art_pending(&cache));
+    expect(&db, 0, ART_KIND_NP, 0x8410);
+    reopen();
     assert(!remove("music/padded.flac"));
+    free(blob);
+}
+
+static void test_session_misses(const struct rdb_allocator *allocator, struct rdb *original)
+{
+    enum { count = ART_NEG_SLOTS + 1 };
+    struct rdb_track_input tracks[count] = {0};
+    char titles[count][12];
+    for (unsigned i = 0; i < count; i++) {
+        snprintf(titles[i], sizeof titles[i], "Miss %u", i);
+        tracks[i].album = titles[i];
+        tracks[i].path = "/missing.flac";
+    }
+    struct rdb db;
+    uint8_t *blob;
+    size_t bytes;
+    assert(!renew_db_build(tracks, count, allocator, &blob, &bytes));
+    assert(!renew_db_mount(&db, blob, bytes));
+    reopen();
+    for (unsigned i = 0; i < count; i++)
+        assert(warm(&db, i) == ART_DECODE_NO_ART);
+    assert(!art_worker_is_negative(&worker, 0));
+    unsigned p = probes, r = reads, stats = source_stats;
+    expect(&db, 0, ART_KIND_NP, -1);
+    assert(probes == p && reads == r && source_stats == stats);
+    art_worker_invalidate_album(&worker, 0);
+    assert(warm(&db, 0) == ART_DECODE_NO_ART && probes > p);
+
+    /* A new library reusing the same album index must not inherit a miss. */
+    art_worker_init(&worker, NULL, NULL);
+    expect(original, 0, ART_KIND_NP, 0xf800);
+    assert(!active);
     free(blob);
 }
 
@@ -568,10 +839,13 @@ int main(void)
     assert(!renew_db_build(tracks, sizeof tracks / sizeof *tracks, &allocator, &blob, &bytes));
     assert(!renew_db_mount(&db, blob, bytes));
     assert(db.album_count == sizeof expected / sizeof *expected);
+    test_scan_pages(&allocator);
     test_reuse(&db);
+    test_previews(&db);
     test_save_failures(&db);
     test_retry_and_cancel(&db);
     test_sparse_jpeg(&allocator);
+    test_session_misses(&allocator, &db);
     test_reorder(&allocator);
     for (unsigned pass = 0; pass < 2; pass++) {
         reopen();
@@ -585,6 +859,7 @@ int main(void)
             assert(!writes && !space_checks);
     }
     test_validity(&db);
+    reopen();
     free(blob);
     return 0;
 }

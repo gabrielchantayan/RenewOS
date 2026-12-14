@@ -27,6 +27,7 @@ static int read_all(rv_extension_handle self, struct rv_file *f, void *dest, uin
 #define THUMB_BYTES (ART_THUMB_PIXELS * sizeof(uint16_t))
 #define FULL_BYTES  (ART_NP_PIXELS * sizeof(uint16_t))
 #define WARM_BIT    (1u << ART_NP_SLOTS)
+#define SESSION_MISSING UINT32_MAX
 
 _Static_assert(ART_NP_SLOTS < 32, "slide writeback mask");
 
@@ -87,11 +88,61 @@ static int exported(rv_extension_handle self, uint32_t id, enum art_slot_kind ki
     return ok;
 }
 
-static int write_live(rv_extension_handle self, struct catalog_art_header *h,
-                      const uint16_t *thumb, const uint16_t *full)
+static int reserve_write(struct catalog_art_cache *cache, uint32_t bytes)
 {
-    /* Don't delete even a stale slide when the volume is nearly full. */
-    if (disk_free_bytes() < 32u * 1024u * 1024u + sizeof *h + THUMB_BYTES + FULL_BYTES)
+    /* OSOS may walk the volume for free space. Budget 128 KiB per slide
+     * or page for cluster rounding and directory growth. Discard the
+     * estimate at disk handoff, and never spend the last 32 MiB. */
+    if (!cache->reserved_writes) {
+        const uint32_t reserve = 32u * 1024u * 1024u;
+        uint64_t available = disk_free_bytes();
+        if (available < reserve + bytes)
+            return 0;
+        if ((cache->scanning || cache->preparing) && available >= reserve + 2u * 1024u * 1024u) {
+            uint64_t count = (available - reserve - 1024u * 1024u) >> 17;
+            cache->reserved_writes = count > 512 ? 512 : (uint16_t)count;
+        }
+    }
+    if (cache->reserved_writes)
+        cache->reserved_writes--;
+    return 1;
+}
+
+/* Opening each of hundreds of individual slides repeatedly walks a long
+ * FAT directory. A page holds only their checked prefixes, never a second
+ * full-size image. Stale, missing and torn pages fall back per album. */
+enum { PAGE_ALBUMS = 16 };
+struct preview_record {
+    struct catalog_art_header header;
+    uint16_t pixels[ART_THUMB_PIXELS];
+};
+struct catalog_art_page {
+    uint32_t first, count;
+    bool dirty, tried;
+    struct preview_record rows[PAGE_ALBUMS];
+};
+
+static void page_path(char name[40], uint32_t first)
+{
+    rv_format(name, 40, "previews_%lu.bin", (unsigned long)(first / PAGE_ALBUMS));
+}
+
+static void remember_preview(struct catalog_art_cache *cache, uint32_t id,
+                             const struct catalog_art_header *h, const uint16_t *pixels)
+{
+    struct catalog_art_page *page = cache->page;
+    if (!page || id - page->first >= page->count || h->preceding)
+        return;
+    struct preview_record *r = &page->rows[id - page->first];
+    r->header = *h;
+    memcpy(r->pixels, pixels, THUMB_BYTES);
+    page->dirty = true;
+}
+
+static int write_live(rv_extension_handle self, struct catalog_art_cache *cache,
+                      struct catalog_art_header *h, const uint16_t *thumb, const uint16_t *full)
+{
+    if (!reserve_write(cache, sizeof *h + THUMB_BYTES + FULL_BYTES))
         return 0;
     char name[40];
     live_path(name, &h->key);
@@ -117,7 +168,8 @@ struct art_turn {
     struct art_worker *worker;
     struct catalog_art_cache *cache;
     uint32_t album;
-    bool idle, save;
+    uint16_t *preview;
+    bool idle, save, preview_ready;
 };
 
 static void discard_decoder(void *ctx)
@@ -127,6 +179,8 @@ static void discard_decoder(void *ctx)
         rv_free(s->self, s->codec);
     s->codec = NULL;
     s->format = FORMAT_NONE;
+    s->ahead = NULL;
+    s->source = NULL;
 }
 
 /* A slice owns no file across a tick. Resume the saved stream only after
@@ -139,8 +193,12 @@ static enum art_decode_result decode(struct art_turn *turn, struct catalog_art_h
     enum art_decode_result result = ART_DECODE_IO_ERROR;
     if (s->format && (s->time != h->time || s->bytes != h->bytes))
         goto done;
-    if (File_OpenLegacyPath(&h->source, 0x64617461, 1, &s->file))
+    uint32_t start = turn->idle ? Clock_GetMicroseconds() : 0;
+    s->source = &h->source;
+    if (!s->ahead && File_OpenLegacyPath(s->source, 0x64617461, 1, &s->file)) {
+        s->file = NULL;
         goto done;
+    }
     s->refills = 0;
     s->seek = true;
     if (!s->format) {
@@ -175,13 +233,24 @@ static enum art_decode_result decode(struct art_turn *turn, struct catalog_art_h
         result = ART_DECODE_NO_ART;
         goto close;
     }
+    if (!s->format && turn->idle)
+        s->ahead = (uint8_t *)turn->worker->decode_scratch;
+    /* Reuse the open file for more CPU work, not more I/O. Foreground
+     * always yields after one unit. Keep a hard bound even on a stuck clock. */
     int image = decode_stream(s, out);
+    for (unsigned units = 1; turn->idle && image == IMAGE_PARTIAL && !s->io_error &&
+                             units < 64 && s->refills < SLICE_REFILLS &&
+                             Clock_GetMicroseconds() - start < 10000u; units++)
+        image = decode_stream(s, out);
     if (!s->io_error)
         result = image == IMAGE_PARTIAL ? ART_DECODE_SLICE :
                  image == IMAGE_DONE ? ART_DECODE_OK : ART_DECODE_NO_ART;
 close:
-    File_CloseLegacyHandle(s->file);
+    if (s->file)
+        File_CloseLegacyHandle(s->file);
     s->file = NULL;
+    if (s->ahead && result == ART_DECODE_NO_ART && !source_current(h))
+        result = ART_DECODE_IO_ERROR;
 done:
     if (result == ART_DECODE_SLICE) {
         turn->worker->cancel_decode = discard_decoder;
@@ -326,8 +395,13 @@ static enum art_decode_result resolve(struct art_turn *turn, const struct rdb_al
         return ART_DECODE_NO_ART;
     if (kind != SKIPPED) {
         uint32_t stat[0x48 / 4];
-        bool exists = !File_GetStat(&h->source, stat, NULL);
+        struct art_stream *s = &turn->cache->stream;
+        bool exists = s->ahead || !File_GetStat(&h->source, stat, NULL);
         if (exists) {
+            if (s->ahead) {
+                stat[2] = s->time;
+                stat[6] = s->bytes;
+            }
             h->time = stat[2];
             h->bytes = stat[6];
             enum art_decode_result result = decode(turn, h, kind == EMBEDDED, out);
@@ -384,8 +458,36 @@ static enum art_decode_result verify_source(struct art_turn *turn, const struct 
     return ART_DECODE_MORE;
 }
 
-/* Idle fill checks identity, ownership and freshness only. Foreground
- * reads check the requested pixels even after a successful warm pass. */
+/* One zeroed word per album: unknown, a confirmed miss, or the checksum
+ * of the exact slide header verified this session. Reserved checksums
+ * take the ordinary verification path. Allocation failure costs only I/O. */
+static void start_session(rv_extension_handle self, struct catalog_art_cache *cache,
+                          const struct rdb *db)
+{
+    if (!cache->session_count && db->album_count) {
+        cache->session_count = db->album_count;
+        cache->session_owner = self;
+        cache->session = rv_alloc(self, db->album_count * sizeof *cache->session);
+    }
+}
+
+static void end_session(struct catalog_art_cache *cache)
+{
+    if (cache->session)
+        rv_free(cache->session_owner, cache->session);
+    cache->session = NULL;
+    cache->session_count = 0;
+}
+
+static void remember_slide(struct catalog_art_cache *cache, uint32_t album,
+                           const struct catalog_art_header *h)
+{
+    if (cache->session)
+        cache->session[album] = h->header_crc == SESSION_MISSING ? 0 : h->header_crc;
+}
+
+/* Only read pixels into a requested destination. A warm pass without
+ * preview space checks identity, ownership and freshness alone. */
 static enum art_decode_result read_live(struct art_turn *turn, const struct rdb_album *al,
                                         struct catalog_art_probe *p, enum art_slot_kind kind,
                                         uint16_t *out, uint16_t *full)
@@ -410,17 +512,29 @@ static enum art_decode_result read_live(struct art_turn *turn, const struct rdb_
         p->collision = key.high == h->key.high && key.low == h->key.low;
         goto close;
     }
-    result = verify_source(turn, al, &p->cursor, h);
-    if (result != ART_DECODE_OK || turn->idle)
+    if (turn->cache->session && h->header_crc &&
+        turn->cache->session[turn->album] == h->header_crc) {
+        result = ART_DECODE_OK;
+    } else {
+        result = verify_source(turn, al, &p->cursor, h);
+        if (result == ART_DECODE_OK)
+            remember_slide(turn->cache, turn->album, h);
+    }
+    if (result != ART_DECODE_OK || (turn->idle && !turn->preview))
         goto close;
-    if (kind == ART_KIND_THUMB) {
-        read = read_all(self, f, out, THUMB_BYTES);
+    if (kind == ART_KIND_THUMB || turn->preview) {
+        uint16_t *thumb = turn->preview ? turn->preview : out;
+        read = read_all(self, f, thumb, THUMB_BYTES);
         if (read < 0) {
             result = ART_DECODE_IO_ERROR;
             goto close;
         }
-        if (read && h->thumb_crc == rdb_crc32(out, THUMB_BYTES))
+        if (read && h->thumb_crc == rdb_crc32(thumb, THUMB_BYTES)) {
+            turn->preview_ready = turn->preview != NULL;
+            if (turn->preview_ready)
+                remember_preview(turn->cache, turn->album, h, thumb);
             goto close;
+        }
     }
     if (rv_file_seek(self, f, sizeof *h + THUMB_BYTES) != RV_OK) {
         result = ART_DECODE_IO_ERROR;
@@ -431,7 +545,7 @@ static enum art_decode_result read_live(struct art_turn *turn, const struct rdb_
         result = ART_DECODE_IO_ERROR;
     else if (!read || h->full_crc != rdb_crc32(full, FULL_BYTES))
         result = ART_DECODE_NO_ART;
-    else if (kind == ART_KIND_THUMB)
+    else if (kind == ART_KIND_THUMB || turn->preview)
         result = ART_DECODE_FULL; /* regenerate the damaged thumbnail */
 close:
     rv_file_close(self, f);
@@ -440,7 +554,10 @@ close:
 
 void renew_catalog_art_reset(struct catalog_art_cache *cache)
 {
+    if (cache->page)
+        rv_free(cache->session_owner, cache->page);
     discard_decoder(&cache->stream);
+    end_session(cache);
     memset(cache, 0, sizeof *cache);
 }
 
@@ -448,18 +565,67 @@ static void sync_probes(struct catalog_art_cache *cache, const struct art_worker
                         const struct rdb *db)
 {
     uint32_t database = ((const struct rdb_header *)db->blob)->crc32;
-    if (cache->database != database || cache->invalidation != worker->invalidation) {
+    bool changed = cache->database != database ||
+                   (cache->session_count && cache->session_count != db->album_count);
+    if (changed || cache->invalidation != worker->invalidation) {
         discard_decoder(&cache->stream);
+        if (cache->page) {
+            rv_free(cache->session_owner, cache->page);
+            cache->page = NULL;
+        }
+        end_session(cache);
+        if (changed) {
+            cache->next_album = 0;
+            cache->page_attempted = false;
+        }
         memset(cache->probes, 0, sizeof cache->probes);
         /* Regular jobs also have a worker slot serial to verify at flush. */
-        cache->dirty = cache->database == database ? cache->dirty & ~WARM_BIT : 0;
+        cache->dirty = changed ? 0 : cache->dirty & ~WARM_BIT;
         cache->database = database;
         cache->invalidation = worker->invalidation;
     }
 }
 
-/* At most two read-only exported file opens, one live slide, or one media
- * probe per turn. A valid cache hit never creates a pending write. */
+/* Only the first embedded candidate can be verified with a single stat.
+ * Longer priority chains stay on the ordinary resumable resolver. */
+static bool valid_preview(const struct rdb *db, const struct rdb_album *al,
+                          struct catalog_art_header *h, const uint16_t *pixels)
+{
+    if (al->art_kind == RDB_ART_CACHE || !al->track_count || h->magic != SLIDE_MAGIC ||
+        h->preceding || h->priority_crc || h->source.volume || h->source.text[0] != '/' ||
+        h->source.text[257] ||
+        h->header_crc != rdb_crc32(h, offsetof(struct catalog_art_header, header_crc)))
+        return false;
+    struct catalog_art_key key = album_key(db, al);
+    return !memcmp(&key, &h->key, sizeof key) &&
+           !strcmp(track_path(db, al, 0), h->source.text) &&
+           h->thumb_crc == rdb_crc32(pixels, THUMB_BYTES) && source_current(h);
+}
+
+/* The sort orders can be unrelated. Jump straight to a visible row without
+ * disturbing the sequential scan, and publish only through the worker. */
+static bool read_preview(struct art_turn *turn, const struct rdb_album *al, uint16_t *out)
+{
+    char name[40];
+    page_path(name, turn->album);
+    struct rv_file *f;
+    rv_extension_handle self = turn->self;
+    if (rv_file_open(self, name, RV_FILE_READ, &f) != RV_OK)
+        return false;
+    uint32_t offset = (turn->album % PAGE_ALBUMS) * sizeof(struct preview_record);
+    struct catalog_art_header *h = &turn->cache->staging;
+    bool read = (!offset || rv_file_seek(self, f, offset) == RV_OK) &&
+                read_all(self, f, h, sizeof *h) == 1 &&
+                read_all(self, f, out, THUMB_BYTES) == 1;
+    rv_file_close(self, f);
+    if (!read || !valid_preview(turn->db, al, h, out))
+        return false;
+    turn->cache->stats.page_hits++;
+    return true;
+}
+
+/* At most two cache opens or one media probe per turn. A valid cache hit
+ * never creates a pending write. */
 static enum art_decode_result load(struct art_turn *turn, uint32_t album,
                                    enum art_slot_kind kind, uint16_t *out, uint16_t *full)
 {
@@ -467,6 +633,8 @@ static enum art_decode_result load(struct art_turn *turn, uint32_t album,
     if (!al)
         return ART_DECODE_NO_ART;
     struct catalog_art_cache *cache = turn->cache;
+    if (cache->session && cache->session[album] == SESSION_MISSING)
+        return ART_DECODE_NO_ART;
     struct catalog_art_probe *p = probe_for(cache, album);
     uint32_t id = al->art_offset;
     enum art_decode_result result = ART_DECODE_OK;
@@ -487,10 +655,23 @@ static enum art_decode_result load(struct art_turn *turn, uint32_t album,
         }
         if (p->phase == EXPORTED) {
             p->phase = LIVE;
-            found = exported(turn->self, id, ART_KIND_NP, full, turn->idle);
+            /* A host thumbnail wins even if the full cover needs a
+             * separate search. Only read the full export to derive one. */
+            if (turn->preview) {
+                found = exported(turn->self, id, ART_KIND_THUMB, turn->preview, false);
+                if (found < 0)
+                    goto transient;
+                turn->preview_ready = found;
+            }
+            bool derive = turn->preview && !turn->preview_ready;
+            found = exported(turn->self, id, ART_KIND_NP, full, turn->idle && !derive);
             if (found < 0)
                 goto transient;
             if (found) {
+                if (derive) {
+                    art_make_thumb(turn->preview, full);
+                    turn->preview_ready = true;
+                }
                 if (kind == ART_KIND_THUMB)
                     result = ART_DECODE_FULL;
                 goto hit;
@@ -499,6 +680,8 @@ static enum art_decode_result load(struct art_turn *turn, uint32_t album,
         }
     } else if (p->phase == EXPORTED) {
         p->phase = LIVE;
+        if (kind == ART_KIND_THUMB && cache->scanning && read_preview(turn, al, out))
+            goto hit;
     }
     if (p->phase == LIVE) {
         result = read_live(turn, al, p, kind, out, full);
@@ -530,11 +713,13 @@ static enum art_decode_result load(struct art_turn *turn, uint32_t album,
             return ART_DECODE_MORE;
         }
     } else if (p->phase == THUMB_FALLBACK) {
-        found = exported(turn->self, id, ART_KIND_THUMB, out, turn->idle);
+        found = exported(turn->self, id, ART_KIND_THUMB, turn->preview ? turn->preview : out,
+                         turn->idle && !turn->preview);
         if (found < 0)
             goto transient;
         if (!found)
             goto missing;
+        turn->preview_ready = turn->preview != NULL;
         /* Only upscale a host thumbnail when no original survives. */
         if (!turn->idle && kind == ART_KIND_NP) {
             for (unsigned y = ART_NP_H; y--;)
@@ -603,8 +788,14 @@ bool renew_catalog_art_step(rv_extension_handle self, const struct rdb *db,
 {
     sync_probes(cache, worker, db);
     struct art_turn turn = {.self = self, .db = db, .worker = worker, .cache = cache};
-    uint32_t before = worker->stats.decoded_ok;
+    uint32_t before = worker->stats.decoded_ok, missing = worker->stats.decoded_no_art;
     art_worker_step(worker, decode_request, &turn);
+    if (db->album_count > ART_NEG_SLOTS && worker->stats.decoded_no_art != missing &&
+        turn.album < db->album_count && art_worker_is_negative(worker, turn.album)) {
+        start_session(self, cache, db);
+        if (cache->session)
+            cache->session[turn.album] = SESSION_MISSING;
+    }
     if (worker->stats.decoded_ok != before)
         cache->published_album = turn.album;
     if (turn.save && worker->stats.decoded_ok != before) {
@@ -640,6 +831,7 @@ void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker
     cache->dirty &= ~(1u << i);
     struct catalog_art_header *h = &cache->jobs[i];
     uint32_t album = cache->job_album[i];
+    uint32_t epoch = worker->invalidation;
     const uint16_t *full, *thumb = NULL;
     if (i == ART_NP_SLOTS) {
         if (worker->invalidation != cache->invalidation)
@@ -661,11 +853,23 @@ void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker
         art_worker_invalidate_album(worker, album);
         return;
     }
-    if (!thumb) {
+    if (epoch != worker->invalidation)
+        return;
+    uint16_t *preview = art_worker_thumb_buffer(worker, album);
+    if (preview) {
+        if (thumb)
+            memcpy(preview, thumb, THUMB_BYTES);
+        else
+            art_make_thumb(preview, full);
+        art_worker_thumb_ready(worker, album);
+        thumb = preview;
+    } else if (!thumb) {
         art_make_thumb(worker->thumb_scratch, full);
         thumb = worker->thumb_scratch;
     }
-    if (write_live(self, h, thumb, full)) {
+    if (write_live(self, cache, h, thumb, full)) {
+        remember_slide(cache, album, h);
+        remember_preview(cache, album, h, thumb);
         cache->stats.writes++;
     } else {
         /* A full or read-only volume is not a reason to keep waking up. */
@@ -684,14 +888,16 @@ enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const st
     sync_probes(cache, worker, db);
     if (cache->dirty & WARM_BIT)
         return cache->job_album[ART_NP_SLOTS] == album_id ? ART_DECODE_OK : ART_DECODE_MORE;
-    if (art_worker_is_negative(worker, album_id))
+    if (album_id >= db->album_count || art_worker_is_negative(worker, album_id))
         return ART_DECODE_NO_ART;
+    start_session(self, cache, db);
     for (unsigned i = 0; i < ART_NP_SLOTS; i++)
         if (worker->np[i].valid && worker->np[i].album_id == album_id)
             return ART_DECODE_OK;
     struct art_turn turn = {.self = self, .db = db, .worker = worker, .cache = cache, .idle = true};
     uint32_t epoch = worker->invalidation, np = worker->np_gen, thumb = worker->thumb_gen;
     begin_turn(&turn, album_id, ART_KIND_NP);
+    turn.preview = art_worker_thumb_buffer(worker, album_id);
     enum art_decode_result result = load(&turn, album_id, ART_KIND_NP,
                                          worker->warm_pixels, worker->warm_pixels);
     if (epoch != worker->invalidation || np != worker->np_gen || thumb != worker->thumb_gen) {
@@ -699,10 +905,17 @@ enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const st
         worker->cancel_decode = NULL;
         return ART_DECODE_MORE;
     }
+    if (turn.preview_ready && result != ART_DECODE_IO_ERROR)
+        art_worker_thumb_ready(worker, album_id);
+    if (result == ART_DECODE_FULL)
+        result = ART_DECODE_OK;
     if (result == ART_DECODE_SLICE)
         return ART_DECODE_MORE;
-    if (result == ART_DECODE_NO_ART)
+    if (result == ART_DECODE_NO_ART) {
         art_worker_remember_missing(worker, album_id);
+        if (cache->session && art_worker_is_negative(worker, album_id))
+            cache->session[album_id] = SESSION_MISSING;
+    }
     if (turn.save) {
         cache->job_album[ART_NP_SLOTS] = album_id;
         cache->jobs[ART_NP_SLOTS] = cache->staging;
@@ -710,4 +923,105 @@ enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const st
         cache->stats.warms++;
     }
     return result;
+}
+
+static void save_page(rv_extension_handle self, struct catalog_art_cache *cache)
+{
+    struct catalog_art_page *page = cache->page;
+    uint32_t bytes = page->count * sizeof *page->rows;
+    if (!page->dirty || cache->write_disabled || !reserve_write(cache, bytes))
+        return;
+    char name[40];
+    page_path(name, page->first);
+    struct rv_file *f;
+    rv_file_delete(self, name);
+    if (rv_file_open(self, name, RV_FILE_WRITE, &f) != RV_OK)
+        return;
+    int status = rv_file_write(self, f, page->rows, bytes);
+    rv_file_close(self, f);
+    if (status != RV_OK)
+        rv_file_delete(self, name);
+}
+
+static void load_page(rv_extension_handle self, struct catalog_art_page *page,
+                      uint32_t first, uint32_t remaining)
+{
+    page->first = first;
+    page->count = remaining < PAGE_ALBUMS ? remaining : PAGE_ALBUMS;
+    page->dirty = page->tried = false;
+    uint32_t bytes = page->count * sizeof *page->rows;
+    char name[40];
+    page_path(name, first);
+    struct rv_file *f;
+    if (rv_file_open(self, name, RV_FILE_READ, &f) == RV_OK) {
+        int read = read_all(self, f, page->rows, bytes);
+        rv_file_close(self, f);
+        if (read == 1)
+            return;
+    }
+    memset(page->rows, 0, bytes);
+}
+
+static bool use_preview(const struct rdb *db, struct art_worker *worker,
+                        struct catalog_art_cache *cache, unsigned id)
+{
+    struct preview_record *r = &cache->page->rows[id - cache->page->first];
+    struct catalog_art_header *h = &r->header;
+    uint32_t epoch = worker->invalidation;
+    if (!valid_preview(db, &db->albums[id], h, r->pixels) || epoch != worker->invalidation)
+        return false;
+    uint16_t *out = art_worker_thumb_buffer(worker, id);
+    if (out) {
+        memcpy(out, r->pixels, THUMB_BYTES);
+        art_worker_thumb_ready(worker, id);
+    }
+    remember_slide(cache, id, h);
+    cache->stats.page_hits++;
+    cache->stats.disk_hits++;
+    return true;
+}
+
+void renew_catalog_art_scan(rv_extension_handle self, const struct rdb *db,
+                            struct art_worker *worker, struct catalog_art_cache *cache)
+{
+    sync_probes(cache, worker, db);
+    unsigned id = cache->next_album;
+    struct catalog_art_page *page = cache->page;
+    if (page && page->count && id == page->first + page->count) {
+        bool save = page->dirty;
+        if (save)
+            save_page(self, cache);
+        page->count = 0;
+        if (save)
+            return;
+    }
+    if (id >= db->album_count || cache->write_disabled) {
+        if (page)
+            rv_free(self, page);
+        cache->page = NULL;
+        cache->scanning = false;
+        cache->reserved_writes = 0;
+        return;
+    }
+    if (!id && !cache->page_attempted && worker->preview_count == db->album_count) {
+        cache->page_attempted = true;
+        start_session(self, cache, db);
+        cache->page = page = rv_alloc(self, sizeof *page);
+    }
+    if (page && !page->count) {
+        load_page(self, page, id, db->album_count - id);
+        return;
+    }
+    if (page && !page->tried) {
+        if (use_preview(db, worker, cache, id)) {
+            cache->next_album++;
+            return;
+        }
+        page->tried = true;
+    }
+    if (renew_catalog_art_warm(self, db, worker, cache, id) != ART_DECODE_MORE) {
+        if (page)
+            page->tried = false;
+        cache->next_album++;
+    }
 }

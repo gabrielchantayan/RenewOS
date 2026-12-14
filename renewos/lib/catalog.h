@@ -64,6 +64,10 @@ struct art_stream {
         struct art_locator locator;
         uint8_t bmp[54];
     };
+    /* Warm image reads borrow the otherwise idle foreground scratch.
+     * Tag searches and interactive probes retain the small I/O window. */
+    uint8_t *ahead;
+    struct legacy_path *source;
     uint8_t buf[2048];
 };
 
@@ -74,14 +78,20 @@ struct catalog_art_cache {
     uint32_t serial[ART_NP_SLOTS];
     uint32_t dirty, invalidation, clock, database;
     struct catalog_art_probe probes[ART_QUEUE_CAP];
-    bool write_disabled;
+    rv_extension_handle session_owner;
+    uint32_t *session, session_count;
+    uint16_t reserved_writes;
+    bool write_disabled, preparing;
     struct {
-        uint32_t disk_hits, writes, warms;
+        uint32_t disk_hits, writes, warms, page_hits;
     } stats;
+    struct catalog_art_page *page;
+    uint32_t next_album;
+    bool scanning, page_attempted;
 };
 
-/* Zero-init with the worker. Reset on library release to discard any
- * suspended decoder. Navigation preserves completed jobs and probe cursors. */
+/* Zero-init with the worker. Reset on library release to free the session
+ * index and any suspended decoder. Navigation preserves both caches. */
 void renew_catalog_art_reset(struct catalog_art_cache *cache);
 
 /* True only for a new visible publication; cache->published_album names it. */
@@ -92,6 +102,11 @@ bool renew_catalog_art_step(rv_extension_handle self, const struct rdb *db,
 bool renew_catalog_art_pending(const struct catalog_art_cache *cache);
 void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker,
                              struct catalog_art_cache *cache);
+
+/* One sequential background turn, after foreground requests and pending
+ * writeback. Stops itself on completion or a read-only/full volume. */
+void renew_catalog_art_scan(rv_extension_handle self, const struct rdb *db,
+                            struct art_worker *worker, struct catalog_art_cache *cache);
 
 /* One idle turn; repeat the same album only on ART_DECODE_MORE. This
  * never enqueues foreground requests or evicts the displayed working set. */

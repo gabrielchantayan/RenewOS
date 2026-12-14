@@ -43,13 +43,18 @@ static int stream_read_at(struct art_stream *s, uint32_t at, void *out, uint32_t
     if (at > s->len || n > s->len - at)
         return 0;
     uint8_t *dst = (uint8_t *)out;
+    uint8_t *buffer = s->ahead ? s->ahead : s->buf;
     while (n) {
         if (at < s->buf_start || at >= s->buf_start + s->buf_len) {
             /* A normal image is seekable. For an unsynchronised ID3 image,
              * filter the physical bytes in place, retaining logical buffer
              * offsets even across an FF 00 pair split at a read boundary. */
-            if (s->refills >= MAX_REFILLS || s->io_error)
+            if (s->refills >= MAX_REFILLS || s->io_error) {
+                /* Short transfers can exhaust the hard cap mid-unit.
+                 * That is not evidence the source has no picture. */
+                s->io_error = true;
                 return 0;
+            }
             uint32_t pos = s->base + at;
             if (s->unsync) {
                 if (!s->buf_len || at < s->buf_start) {
@@ -63,27 +68,41 @@ static int stream_read_at(struct art_stream *s, uint32_t at, void *out, uint32_t
                 s->buf_start = at;
             }
             uint32_t chunk = s->len - (pos - s->base);
-            if (chunk > sizeof s->buf)
-                chunk = sizeof s->buf;
+            uint32_t window = s->ahead ? ART_NP_PIXELS * sizeof(uint16_t) : sizeof s->buf;
+            if (chunk > window)
+                chunk = window;
             s->buf_len = 0;
             if (!chunk)
                 return 0;
+            /* A CPU-only turn must not stat, reopen and seek a large song.
+             * Recheck the source stamp before mixing in any new bytes. */
+            if (!s->file) {
+                uint32_t stat[0x48 / 4];
+                if (File_GetStat(s->source, stat, NULL) || stat[2] != s->time ||
+                    stat[6] != s->bytes || File_OpenLegacyPath(s->source, 0x64617461, 1, &s->file)) {
+                    s->file = NULL;
+                    s->io_error = true;
+                    return 0;
+                }
+            }
             s->refills++;
             uint32_t got = 0;
             if (((s->seek || s->next != pos) && File_SeekLegacyHandle64(s->file, (int64_t)pos, 0)) ||
-                File_ReadLegacyHandle(s->file, s->buf, chunk, 0, &got) || !got) {
+                File_ReadLegacyHandle(s->file, buffer, chunk, 0, &got) || !got) {
                 s->io_error = true;
                 return 0;
             }
+            if (got > sizeof s->buf && s->refills < SLICE_REFILLS)
+                s->refills = SLICE_REFILLS;
             s->seek = false;
             s->next = pos + got;
             s->buf_len = got;
             if (s->unsync) {
                 unsigned nout = 0;
                 for (unsigned i = 0; i < got; i++) {
-                    uint8_t b = s->buf[i];
+                    uint8_t b = buffer[i];
                     if (!s->after_ff || b)
-                        s->buf[nout++] = b;
+                        buffer[nout++] = b;
                     s->after_ff = b == 0xff;
                 }
                 s->buf_len = nout;
@@ -96,7 +115,7 @@ static int stream_read_at(struct art_stream *s, uint32_t at, void *out, uint32_t
         uint32_t off = at - s->buf_start;
         uint32_t avail = s->buf_len - off;
         uint32_t take = n < avail ? n : avail;
-        memcpy(dst, s->buf + off, take);
+        memcpy(dst, buffer + off, take);
         dst += take;
         at += take;
         n -= take;
@@ -115,7 +134,7 @@ static int stream_get(struct art_stream *s)
         s->pos++;
         return b;
     }
-    return s->buf[s->pos++ - s->buf_start];
+    return (s->ahead ? s->ahead : s->buf)[s->pos++ - s->buf_start];
 }
 
 static int stream_read(struct art_stream *s, void *out, uint32_t n)
@@ -156,28 +175,6 @@ static void canvas_init(struct art_canvas *c, uint16_t *out, int edge, int w, in
     c->crop_x = (w - c->crop_edge) / 2;
     c->crop_y = (h - c->crop_edge) / 2;
     memset(out, 0, (size_t)edge * (size_t)edge * sizeof(uint16_t));
-}
-
-/* Image edges are bounded to 4096, destination edges to 128.
- * Map a source block [sx0..sx1) x [sy0..sy1) onto destination pixels it covers. */
-static void canvas_plot_rect(struct art_canvas *c, const uint8_t *map,
-                             int sx, int sy, int sw, int sh, uint16_t rgb)
-{
-    int rx0 = sx - c->crop_x, ry0 = sy - c->crop_y;
-    int rx1 = rx0 + sw, ry1 = ry0 + sh;
-    if (rx1 <= 0 || ry1 <= 0 || rx0 >= c->crop_edge || ry0 >= c->crop_edge)
-        return;
-    if (rx0 < 0) rx0 = 0;
-    if (ry0 < 0) ry0 = 0;
-    if (rx1 > c->crop_edge) rx1 = c->crop_edge;
-    if (ry1 > c->crop_edge) ry1 = c->crop_edge;
-    int dx0 = map[rx0], dx1 = map[rx1];
-    int dy0 = map[ry0], dy1 = map[ry1];
-    for (int y = dy0; y < dy1; y++) {
-        uint16_t *row = c->out + y * c->edge;
-        for (int x = dx0; x < dx1; x++)
-            row[x] = rgb;
-    }
 }
 
 /* =========================================================================
@@ -243,7 +240,10 @@ static int decode_bmp(struct art_stream *s, uint16_t *out, int edge)
  *    - One saved entropy state; stop at MCU boundaries.
  * ========================================================================= */
 
+enum { JPG_LOOK_BITS = 8, JPG_LOOK_SIZE = 1 << JPG_LOOK_BITS };
+
 struct jpg_huff {
+    uint16_t lookup[JPG_LOOK_SIZE]; /* symbol << 8 | length; zero for long/invalid codes */
     uint8_t bits[17];
     uint8_t vals[256];
     uint16_t mincode[17];
@@ -268,8 +268,6 @@ struct jpg_dec {
     struct jpg_comp comp[3];
     int max_h, max_v;
     uint16_t qt[4][64];
-    struct jpg_huff huff_dc[2];
-    struct jpg_huff huff_ac[2];
     uint16_t restart_interval;
     uint32_t bitbuf;
     int bitcnt;
@@ -277,6 +275,8 @@ struct jpg_dec {
     int scale_shift; /* 0 = 8x8, 1 = 4x4, 2 = 2x2, 3 = 1x1 (DC only) */
     int dc_only, sos_al, mx, my, mcu_count;
     struct art_canvas canvas;
+    struct jpg_huff huff_dc[2];
+    struct jpg_huff huff_ac[2];
     uint8_t projection[4097];
 };
 
@@ -289,9 +289,20 @@ static const uint8_t jpg_zigzag[64] = {
 
 static void jpg_build_huff(struct jpg_huff *h)
 {
-    int code = 0, p = 0;
+    int code = 0, p = 0, filled = 0;
     for (int l = 1; l <= 16; l++) {
         if (h->bits[l]) {
+            if (l <= JPG_LOOK_BITS) {
+                /* Canonical codes tile the prefix space in order. Bound each
+                 * run even if a corrupt DHT oversubscribes that space. */
+                int run = 1 << (JPG_LOOK_BITS - l);
+                for (int i = 0; i < h->bits[l] && filled + run <= JPG_LOOK_SIZE; i++) {
+                    uint16_t entry = (uint16_t)(h->vals[p + i] << 8 | l);
+                    int end = filled + run;
+                    while (filled < end)
+                        h->lookup[filled++] = entry;
+                }
+            }
             h->valptr[l] = (int16_t)p;
             h->mincode[l] = (uint16_t)code;
             p += h->bits[l];
@@ -302,6 +313,8 @@ static void jpg_build_huff(struct jpg_huff *h)
         }
         code <<= 1;
     }
+    /* DHT can redefine an existing table. */
+    memset(h->lookup + filled, 0, (JPG_LOOK_SIZE - filled) * sizeof h->lookup[0]);
     h->valid = 1;
 }
 
@@ -348,12 +361,15 @@ static int jpg_extend(int v, int n)
     return v < vt ? v - ((1 << n) - 1) : v;
 }
 
-static int jpg_huff_decode(struct jpg_dec *j, const struct jpg_huff *h)
+static int jpg_huff_more(struct jpg_dec *j, const struct jpg_huff *h, unsigned prefix)
 {
+    /* An undefined table has an all-zero lookup. */
     if (!h->valid)
         return -1;
-    int code = 0;
-    for (int l = 1; l <= 16; l++) {
+    int bits = j->bitcnt < JPG_LOOK_BITS ? j->bitcnt : JPG_LOOK_BITS;
+    int code = (int)(prefix >> (JPG_LOOK_BITS - bits));
+    j->bitcnt -= bits;
+    for (int l = bits + 1; l <= 16; l++) {
         if (j->bitcnt < 1) {
             jpg_refill(j);
             if (!j->bitcnt)
@@ -367,6 +383,21 @@ static int jpg_huff_decode(struct jpg_dec *j, const struct jpg_huff *h)
         }
     }
     return -1;
+}
+
+static inline int jpg_huff_decode(struct jpg_dec *j, const struct jpg_huff *h)
+{
+    /* A short code can end just before a marker or EOF. Pad only for
+     * indexing; consume real bits and refill only when the code needs it. */
+    int shift = j->bitcnt - JPG_LOOK_BITS;
+    unsigned prefix = (shift >= 0 ? j->bitbuf >> shift : j->bitbuf << -shift) & (JPG_LOOK_SIZE - 1);
+    unsigned entry = h->lookup[prefix];
+    int len = entry & 255;
+    if (len && len <= j->bitcnt) {
+        j->bitcnt -= len;
+        return (int)(entry >> 8);
+    }
+    return jpg_huff_more(j, h, prefix);
 }
 
 static int jpg_clamp8(int v)
@@ -490,9 +521,12 @@ static int jpg_decode_block(struct jpg_dec *j, struct jpg_comp *c, int16_t coef[
     coef[0] = (int16_t)dc;
     if (dc_only)
         return 1;
+    /* The 2x2 IDCT reads zigzag positions 1, 2 and 4; DC uses none. */
+    int last = j->scale_shift == 0 ? 63 : j->scale_shift == 2 ? 4 : 0;
+    const struct jpg_huff *ac_table = &j->huff_ac[c->ta];
     int k = 1;
     while (k < 64) {
-        int rs = jpg_huff_decode(j, &j->huff_ac[c->ta]);
+        int rs = jpg_huff_decode(j, ac_table);
         if (rs < 0)
             return 0;
         int r = rs >> 4, s = rs & 0xf;
@@ -506,15 +540,17 @@ static int jpg_decode_block(struct jpg_dec *j, struct jpg_comp *c, int16_t coef[
         k += r;
         if (k >= 64)
             break;
-        int val = jpg_extend(jpg_get_bits(j, s), s);
-        /* Only store needed low-frequency coefficients when downscaling! */
-        uint8_t zz = jpg_zigzag[k];
-        if (j->scale_shift == 0 || (j->scale_shift == 2 && (zz == 1 || zz == 8 || zz == 9))) {
-                int ac = val * (int)qt[k];
-                if (ac < -2048 || ac > 2047)
-                    return 0;
-                coef[zz] = (int16_t)ac;
-            }
+        if (k <= last && (last != 4 || k != 3)) {
+            int val = jpg_extend(jpg_get_bits(j, s), s);
+            int ac = val * (int)qt[k];
+            if (ac < -2048 || ac > 2047)
+                return 0;
+            coef[jpg_zigzag[k]] = (int16_t)ac;
+        } else if (j->bitcnt >= s) {
+            j->bitcnt -= s;
+        } else {
+            (void)jpg_get_bits(j, s); /* retain refill and truncation checks */
+        }
         k++;
     }
     return 1;
@@ -677,6 +713,26 @@ static int jpeg_header(struct art_stream *s, uint16_t *out, int edge, struct jpg
     return 1;
 }
 
+/* Project the boundaries of one MCU axis. Equal endpoints mean the entire
+ * interval disappears under the crop or nearest-neighbor downsampling. */
+static void jpg_project(const struct jpg_dec *j, uint8_t dst[17], int pos, int count)
+{
+    for (int i = 0; i <= count; i++, pos += 1 << j->scale_shift) {
+        int at = pos < 0 ? 0 : pos > j->canvas.crop_edge ? j->canvas.crop_edge : pos;
+        dst[i] = j->projection[at];
+    }
+}
+
+static void jpg_render_block(const struct jpg_dec *j, const int16_t coef[64], uint8_t dst[64])
+{
+    if (j->scale_shift == 3)
+        dst[0] = (uint8_t)jpg_clamp8(((coef[0] + 4) >> 3) + 128);
+    else if (j->scale_shift == 2)
+        jpg_idct_2x2(coef, dst);
+    else
+        jpg_idct_8x8(coef, dst);
+}
+
 static int decode_jpeg(struct art_stream *s, struct jpg_dec *j)
 {
     int mcu_w = j->max_h * 8, mcu_h = j->max_v * 8;
@@ -684,9 +740,14 @@ static int decode_jpeg(struct art_stream *s, struct jpg_dec *j)
     int mcus_y = (j->height + mcu_h - 1) / mcu_h;
     int16_t coef[64];
     uint8_t y_blk[4][64], cb_blk[64], cr_blk[64];
+    int block_shift = 3 - j->scale_shift;
+    int bdim = 1 << block_shift;
+    int cols = j->max_h * bdim, rows = j->max_v * bdim;
+    uint8_t xs[17], ys[17];
     unsigned units = 0;
 
     for (; j->my < mcus_y; j->my++, j->mx = 0) {
+        jpg_project(j, ys, j->my * mcu_h - j->canvas.crop_y, rows);
         for (; j->mx < mcus_x; j->mx++) {
             if (units == JPEG_SLICE_MCUS || s->refills >= SLICE_REFILLS)
                 return IMAGE_PARTIAL;
@@ -708,62 +769,54 @@ static int decode_jpeg(struct art_stream *s, struct jpg_dec *j)
             }
             j->mcu_count++;
 
-            /* Decode Y blocks */
-            int y_blocks = j->comp[0].hs * j->comp[0].vs;
-            for (int b = 0; b < y_blocks; b++) {
-                if (!jpg_decode_block(j, &j->comp[0], coef, j->dc_only, j->sos_al))
-                    return 0;
-                if (j->scale_shift == 3)
-                    y_blk[b][0] = (uint8_t)jpg_clamp8(((coef[0] + 4) >> 3) + 128);
-                else if (j->scale_shift == 2)
-                    jpg_idct_2x2(coef, y_blk[b]);
-                else
-                    jpg_idct_8x8(coef, y_blk[b]);
-            }
-            if (j->ncomp == 3) {
-                for (int ci = 1; ci <= 2; ci++) {
-                    uint8_t *dst = ci == 1 ? cb_blk : cr_blk;
-                    int nb = j->comp[ci].hs * j->comp[ci].vs;
-                    for (int b = 0; b < nb; b++) {
-                        if (!jpg_decode_block(j, &j->comp[ci], coef, j->dc_only, j->sos_al))
-                            return 0;
-                        if (b == 0) {
-                            if (j->scale_shift == 3)
-                                dst[0] = (uint8_t)jpg_clamp8(((coef[0] + 4) >> 3) + 128);
-                            else if (j->scale_shift == 2)
-                                jpg_idct_2x2(coef, dst);
-                            else
-                                jpg_idct_8x8(coef, dst);
-                        }
-                    }
+            jpg_project(j, xs, j->mx * mcu_w - j->canvas.crop_x, cols);
+            int visible = xs[0] != xs[cols] && ys[0] != ys[rows];
+
+            /* Always consume and validate coefficients, including predictors
+             * for off-canvas blocks. Only the transforms can be omitted. */
+            for (int bv = 0; bv < j->max_v; bv++) {
+                for (int bh = 0; bh < j->max_h; bh++) {
+                    if (!jpg_decode_block(j, &j->comp[0], coef, j->dc_only, j->sos_al))
+                        return 0;
+                    if (xs[bh * bdim] != xs[(bh + 1) * bdim] &&
+                        ys[bv * bdim] != ys[(bv + 1) * bdim])
+                        jpg_render_block(j, coef, y_blk[bv * j->max_h + bh]);
                 }
             }
+            /* The header requires one block per chroma component. */
+            for (int ci = 1; ci < j->ncomp; ci++) {
+                if (!jpg_decode_block(j, &j->comp[ci], coef, j->dc_only, j->sos_al))
+                    return 0;
+                if (visible)
+                    jpg_render_block(j, coef, ci == 1 ? cb_blk : cr_blk);
+            }
+            if (!visible)
+                continue;
 
-            int base_x = j->mx * mcu_w;
-            int base_y = j->my * mcu_h;
-            int bdim = 8 >> j->scale_shift; /* 1, 2, or 8 */
-            int pstep = 1 << j->scale_shift; /* 8, 4, or 1 */
-
-            for (int bv = 0; bv < j->comp[0].vs; bv++) {
-                for (int bh = 0; bh < j->comp[0].hs; bh++) {
-                    int bi = bv * j->comp[0].hs + bh;
-                    for (int py = 0; py < bdim; py++) {
-                        for (int px = 0; px < bdim; px++) {
-                            int yv = y_blk[bi][py * bdim + px];
-                            uint16_t rgb;
-                            if (j->ncomp == 1) {
-                                rgb = pack_rgb565(yv, yv, yv);
-                            } else {
-                                int cx = (bh * bdim + px) >> (j->max_h - 1);
-                                int cy = (bv * bdim + py) >> (j->max_v - 1);
-                                int ci = cy * bdim + cx;
-                                rgb = ycbcr_to_rgb565(yv, cb_blk[ci], cr_blk[ci]);
-                            }
-                            canvas_plot_rect(&j->canvas, j->projection,
-                                             base_x + (bh * 8) + px * pstep,
-                                             base_y + (bv * 8) + py * pstep,
-                                             pstep, pstep, rgb);
-                        }
+            for (int py = 0; py < rows; py++) {
+                int y0 = ys[py], y1 = ys[py + 1];
+                if (y0 == y1)
+                    continue;
+                for (int px = 0; px < cols; px++) {
+                    int x0 = xs[px], x1 = xs[px + 1];
+                    if (x0 == x1)
+                        continue;
+                    int bi = (py >> block_shift) * j->max_h + (px >> block_shift);
+                    int yi = (py & (bdim - 1)) * bdim + (px & (bdim - 1));
+                    int yv = y_blk[bi][yi];
+                    uint16_t rgb;
+                    if (j->ncomp == 1) {
+                        rgb = pack_rgb565(yv, yv, yv);
+                    } else {
+                        int cx = px >> (j->max_h - 1);
+                        int cy = py >> (j->max_v - 1);
+                        int ci = cy * bdim + cx;
+                        rgb = ycbcr_to_rgb565(yv, cb_blk[ci], cr_blk[ci]);
+                    }
+                    for (int y = y0; y < y1; y++) {
+                        uint16_t *row = j->canvas.out + y * j->canvas.edge;
+                        for (int x = x0; x < x1; x++)
+                            row[x] = rgb;
                     }
                 }
             }

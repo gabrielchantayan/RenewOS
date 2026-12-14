@@ -330,6 +330,9 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key);
 /* Advance Cover Flow by elapsed time. Returns 1 if the deck needs repainting. */
 int ui_shell_tick(ui_shell_t *sh, uint32_t elapsed_us);
 
+/* Opening viewport requests only. The library scan never covers Home. */
+void ui_draw_art_progress(const ui_shell_t *sh, ui_fb_t *fb, unsigned done, unsigned total);
+
 /* Render current scene into 320x240 RGB565 framebuffer. */
 void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb);
 

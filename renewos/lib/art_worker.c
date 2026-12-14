@@ -39,6 +39,30 @@ static uint8_t art_priority_for_kind(enum art_slot_kind kind)
 
 /* --- Cache helpers --- */
 
+static bool preview_ready(const struct art_worker *w, uint32_t id)
+{
+    return id < w->preview_count && w->previews[id].ready;
+}
+
+void art_worker_set_previews(struct art_worker *w, struct art_preview *previews, uint32_t count)
+{
+    w->previews = previews;
+    w->preview_count = previews ? count : 0;
+    for (uint32_t i = 0; i < w->preview_count; ++i)
+        w->previews[i].ready = false;
+}
+
+uint16_t *art_worker_thumb_buffer(struct art_worker *w, uint32_t id)
+{
+    return id < w->preview_count && !w->previews[id].ready ? w->previews[id].pixels : NULL;
+}
+
+void art_worker_thumb_ready(struct art_worker *w, uint32_t id)
+{
+    if (id < w->preview_count)
+        w->previews[id].ready = true;
+}
+
 static struct art_thumb_slot *art_find_thumb(struct art_worker *w, uint32_t album_id)
 {
     for (uint32_t i = 0u; i < ART_THUMB_SLOTS; i++) {
@@ -71,7 +95,7 @@ static struct art_neg_slot *art_find_neg(struct art_worker *w, uint32_t album_id
 
 void art_worker_remember_missing(struct art_worker *w, uint32_t album_id)
 {
-    if (art_find_thumb(w, album_id) || art_find_np(w, album_id))
+    if (preview_ready(w, album_id) || art_find_thumb(w, album_id) || art_find_np(w, album_id))
         return;
     struct art_neg_slot *existing = art_find_neg(w, album_id);
     if (existing) {
@@ -239,6 +263,8 @@ const uint16_t *art_worker_lookup_thumb(struct art_worker *w, uint32_t album_id)
     if (!w) {
         return NULL;
     }
+    if (preview_ready(w, album_id))
+        return w->previews[album_id].pixels;
     struct art_thumb_slot *s = art_find_thumb(w, album_id);
     if (!s) {
         return NULL;
@@ -273,9 +299,17 @@ bool art_worker_is_negative(const struct art_worker *w, uint32_t album_id)
     return false;
 }
 
-static struct art_thumb_slot *art_store_thumb(struct art_worker *w, uint32_t album_id,
-                                               const uint16_t *full)
+static const uint16_t *art_store_thumb(struct art_worker *w, uint32_t album_id,
+                                        const uint16_t *full)
 {
+    if (preview_ready(w, album_id))
+        return w->previews[album_id].pixels;
+    if (full && album_id < w->preview_count) {
+        uint16_t *pixels = w->previews[album_id].pixels;
+        art_make_thumb(pixels, full);
+        art_worker_thumb_ready(w, album_id);
+        return pixels;
+    }
     struct art_thumb_slot *slot = art_find_thumb(w, album_id);
     if (!slot) {
         bool evict;
@@ -293,7 +327,7 @@ static struct art_thumb_slot *art_store_thumb(struct art_worker *w, uint32_t alb
         w->thumb_scratch = old;
     }
     slot->last_used = ++w->lru_clock;
-    return slot;
+    return slot->pixels;
 }
 
 static enum art_request_status art_request_common(struct art_worker *w,
@@ -316,7 +350,7 @@ static enum art_request_status art_request_common(struct art_worker *w,
     if (!cached && kind == ART_KIND_THUMB) {
         struct art_np_slot *np = art_find_np(w, album_id);
         if (np)
-            cached = art_store_thumb(w, album_id, np->pixels)->pixels;
+            cached = art_store_thumb(w, album_id, np->pixels);
     }
     if (cached) {
         w->stats.hits++;
@@ -423,7 +457,7 @@ void art_worker_prefetch(struct art_worker *w, uint32_t album_id, enum art_slot_
 {
     /* A speculative hit must not push the visible cards out of the LRU. */
     if (!w || art_find_np(w, album_id) ||
-        (kind == ART_KIND_THUMB && art_find_thumb(w, album_id)))
+        (kind == ART_KIND_THUMB && (preview_ready(w, album_id) || art_find_thumb(w, album_id))))
         return;
     art_request_common(w, album_id, kind, 0, NULL);
 }
@@ -552,8 +586,8 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
                 np->last_used = ++w->lru_clock;
                 full = np->pixels;
             }
-            struct art_thumb_slot *thumb = art_store_thumb(w, req.album_id, full);
-            pixels = kind == ART_KIND_NP ? full : thumb->pixels;
+            const uint16_t *thumb = art_store_thumb(w, req.album_id, full);
+            pixels = kind == ART_KIND_NP ? full : thumb;
             w->stats.decoded_ok++;
             w->published_visible = req.priority != 0;
         } else if (res == ART_DECODE_NO_ART) {
@@ -577,6 +611,8 @@ void art_worker_clear_caches(struct art_worker *w)
     art_worker_bump_generation(w);
     ++w->invalidation;
     w->browse_view = 0;
+    for (uint32_t i = 0; i < w->preview_count; ++i)
+        w->previews[i].ready = false;
     for (uint32_t i = 0u; i < ART_THUMB_SLOTS; i++) {
         w->thumbs[i].valid = 0u;
     }
@@ -595,6 +631,8 @@ void art_worker_invalidate_album(struct art_worker *w, uint32_t album_id)
     }
     ++w->invalidation;
     art_cancel_decode(w);
+    if (album_id < w->preview_count)
+        w->previews[album_id].ready = false;
     for (unsigned i = 0; i < ART_QUEUE_CAP; i++) {
         if (w->queue[i].occupied && w->queue[i].album_id == album_id) {
             w->queue[i].occupied = 0;

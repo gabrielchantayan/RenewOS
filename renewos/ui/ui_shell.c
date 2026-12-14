@@ -1181,6 +1181,27 @@ static void draw_status_bar(const ui_shell_t *sh, ui_fb_t *fb, const palette_t *
         }
 }
 
+void ui_draw_art_progress(const ui_shell_t *sh, ui_fb_t *fb, unsigned done, unsigned total) {
+    palette_t c = palette(sh);
+    ui_fb_clear(fb, c.background);
+    draw_status_bar(sh, fb, &c);
+    draw_symbol(fb, &sf_albums, (UI_FB_W - sf_albums.w) / 2, 54, c.accent);
+    ui_font_draw_center(fb, UI_FONT_20, 160, 86, 300, c.primary, ui_tr("Preparing artwork"));
+
+    char count[16];
+    int n = fmt_u32(count, done);
+    count[n++] = ' ';
+    count[n++] = '/';
+    count[n++] = ' ';
+    fmt_u32(count + n, total);
+    ui_font_draw_center(fb, UI_FONT_14, 160, 115, 288, c.secondary, count);
+    ui_fill_rrect(fb, 42, 146, 236, 6, 3, c.progress);
+    unsigned width = total ? 236u * done / total : 0;
+    if (width)
+        ui_fill_rrect(fb, 42, 146, width, 6, width < 6 ? width / 2 : 3, c.accent);
+    ui_font_draw_center(fb, UI_FONT_14, 160, 193, 300, c.secondary, ui_tr("Press Menu to skip"));
+}
+
 static void draw_scrollbar(ui_fb_t *fb, int total_items, int visible_items, int scroll_idx,
                            const palette_t *c) {
     if (total_items <= visible_items) return;

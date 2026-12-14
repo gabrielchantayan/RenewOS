@@ -107,6 +107,22 @@ static inline int display_selection(struct display_motion *m, const ui_shell_t *
     return 1;
 }
 
+/* Only the two opening viewports in their independent sort orders. Even
+ * when every thumbnail requires a full decode, the centers stay resident. */
+static inline void display_prime(const ui_shell_t *sh, struct art_worker *worker)
+{
+    const ui_library_t *lib = sh->lib;
+    for (unsigned i = 0; i < lib->album_count && i < 6; i++) {
+        unsigned flow = lib->flow_order ? lib->flow_order[i] : i;
+        art_worker_prefetch(worker, flow, i < 2 ? ART_KIND_NP : ART_KIND_THUMB);
+        if (i < 4)
+            art_worker_prefetch(worker, lib->album_order ? lib->album_order[i] : i, ART_KIND_THUMB);
+    }
+    unsigned track = sh->playback.track_index;
+    if (track < lib->track_count)
+        art_worker_prefetch(worker, lib->tracks[track].album_index, ART_KIND_NP);
+}
+
 /* Album pointers borrow evictable slots. Rebind before rasterizing any
  * newly visible row or card, including the cache-miss/placeholder case. */
 static inline void display_album(struct art_worker *worker, ui_album_t *albums,

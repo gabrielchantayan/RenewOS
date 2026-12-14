@@ -9,7 +9,7 @@ enum {
     KEY_WHEEL = 4,
     KEY_PLAY_MODE = 5,
     KEY_SHORTCUTS = 6,
-    KEY_WARM_CURSOR = 7,
+    /* 7 was the idle artwork cursor. Startup now checks every album. */
     KEY_MENUS = 8,
     KEY_ARMENIAN_BASE = 9,
     KEY_VOLUME = 10,

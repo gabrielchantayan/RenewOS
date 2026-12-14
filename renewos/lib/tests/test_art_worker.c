@@ -419,8 +419,45 @@ static void test_reuse_and_prefetch(void)
     assert(!art_worker_step(&w, mock_decode_cb, &dec));
 }
 
+static void test_startup_previews(void)
+{
+    static struct art_worker w;
+    static struct art_preview previews[ART_THUMB_SLOTS + 4];
+    struct mock_decoder dec = {0};
+    art_worker_init(&w, NULL, NULL);
+    unsigned count = sizeof previews / sizeof previews[0];
+    art_worker_set_previews(&w, previews, count);
+    for (unsigned i = 0; i < count; ++i) {
+        uint16_t *pixels = art_worker_thumb_buffer(&w, i);
+        pixels[0] = i + 1;
+        assert(!art_worker_lookup_thumb(&w, i));
+        art_worker_thumb_ready(&w, i);
+        assert(!art_worker_thumb_buffer(&w, i));
+    }
+    assert(!art_worker_thumb_buffer(&w, count));
+    for (unsigned i = count; i--;) {
+        const uint16_t *pixels;
+        art_worker_bump_generation(&w);
+        assert(art_worker_request_thumb(&w, i, &pixels) == ART_REQ_HIT && pixels[0] == i + 1);
+        art_worker_prefetch(&w, i, ART_KIND_THUMB);
+        assert(!w.queue_count);
+    }
+    art_worker_remember_missing(&w, 0);
+    assert(art_worker_request_np(&w, 0, NULL) == ART_REQ_QUEUED);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(art_worker_lookup_thumb(&w, 0)[0] == 1);
+    art_worker_invalidate_album(&w, 0);
+    assert(!art_worker_lookup_thumb(&w, 0) && art_worker_lookup_thumb(&w, 1));
+    assert(art_worker_request_np(&w, 0, NULL) == ART_REQ_QUEUED);
+    assert(art_worker_step(&w, mock_decode_cb, &dec));
+    assert(art_worker_lookup_thumb(&w, 0)[5] == expected_pixel(0, ART_KIND_NP, 16));
+    art_worker_clear_caches(&w);
+    assert(!art_worker_lookup_thumb(&w, 0) && !art_worker_lookup_thumb(&w, count - 1));
+}
+
 int main(void)
 {
+    test_startup_previews();
     test_basic_decode_and_priority();
     test_reuse_and_prefetch();
     test_yield_and_cancel();

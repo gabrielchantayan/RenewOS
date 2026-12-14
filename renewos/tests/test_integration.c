@@ -643,6 +643,41 @@ static void test_motion(ui_library_t *lib, ui_fb_t *fb, struct rdb *db)
     assert(display_player(&sh, sh.playback, status) == DISPLAY_NONE);
 }
 
+static void test_art_startup(ui_fb_t *fb)
+{
+    /* Non-overlapping first pages: the UI must not assume title or RDB order. */
+    static struct art_worker worker;
+    static struct art_preview previews[16];
+    const uint16_t flow[] = {15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0};
+    ui_album_t albums[16] = {0};
+    ui_library_t lib = {.albums = albums, .album_count = 16, .flow_order = flow};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    ui_draw_art_progress(&sh, fb, 4, 8);
+    assert(fb->pixels[149 * UI_FB_W + 120] != fb->pixels[149 * UI_FB_W + 200]);
+    art_worker_init(&worker, NULL, NULL);
+    art_worker_set_previews(&worker, previews, 16);
+    for (unsigned i = 0; i < 16; i++) {
+        art_worker_thumb_buffer(&worker, i)[0] = 100 + i;
+        art_worker_thumb_ready(&worker, i);
+    }
+    display_prime(&sh, &worker);
+    ui_shell_goto(&sh, UI_SCREEN_ALBUMS, -1);
+    display_art(&sh, &worker, albums, true);
+    for (unsigned i = 0; i < 3; ++i)
+        assert(albums[i].art_pixels && albums[i].art_pixels[0] == 100 + i);
+    assert(!art_worker_visible_count(&worker));
+    art_worker_bump_generation(&worker);
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    display_art(&sh, &worker, albums, true);
+    for (unsigned i = 10; i < 16; ++i)
+        assert(albums[i].art_pixels && albums[i].art_pixels[0] == 100 + i);
+    assert(ui_shell_adjust(&sh, 8) && ui_shell_tick(&sh, UINT32_MAX));
+    display_art(&sh, &worker, albums, false);
+    for (unsigned i = 2; i <= 12; ++i)
+        assert(albums[i].art_pixels && albums[i].art_pixels[0] == 100 + i);
+}
+
 static void test_browse(ui_library_t *lib, ui_fb_t *fb)
 {
     ui_shell_t sh;
@@ -1512,6 +1547,8 @@ static void test_locale_switch(ui_fb_t *fb)
 int main(void)
 {
     test_playback_volume();
+    ui_fb_t startup = {fb_pixels, UI_FB_W, UI_FB_H};
+    test_art_startup(&startup);
     /* 1. A/B safe-boot + boot-stage breadcrumb ring + 2px RGB565 progress bar */
     struct renew_ab_state ab;
     renew_ab_init(&ab, 2);

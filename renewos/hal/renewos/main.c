@@ -46,6 +46,9 @@ _Static_assert(RV_CANVAS_BMAP_PITCH(UI_FB_W) == UI_FB_W,
 
 #define PROGRESS_BYTES (UI_FB_W * (UI_FB_H - UI_PROGRESS_TOP) * sizeof(uint16_t))
 #define RENEW_TICK_IDLE_MS        200u
+#define RENEW_TICK_PREPARE_MS     25u
+#define RENEW_PRIME_US            2500000u
+#define PREVIEW_HEAP_RESERVE      (6u * 1024u * 1024u)
 #define RENEW_BATTERY_STEPS       22
 #define RENEW_WHEEL_CLAMP         8
 
@@ -82,8 +85,11 @@ static uint32_t           g_player_at;
 static struct display_motion g_motion;
 static struct catalog_art_cache g_art_cache;
 static uint32_t           g_last_input;
-static uint16_t           g_warm_album, g_warm_remaining;
+static unsigned           g_prime_total;
+static uint32_t           g_prime_start;
+static uint32_t           g_progress_at;
 static uint8_t            g_external_power;
+static bool               g_art_suspended;
 static uint8_t            g_idle_suspended;
 static struct rv_timer   *g_launch;
 static const char *g_library_issue;
@@ -182,6 +188,8 @@ static void release_resources(void)
         }
         free_library_state();
         if (g_art_worker) {
+            if (g_art_worker->previews)
+                rv_free(g_self, g_art_worker->previews);
             rv_free(g_self, g_art_worker);
             g_art_worker = NULL;
         }
@@ -542,18 +550,51 @@ static void step_art(uint32_t quiet_us)
     }
 }
 
-/* The cursor is only a starting hint. Always wrap for a complete pass, so
- * changes in album ordering or an interrupted write cannot skip a cover. */
-static void warm_next_album(void)
+static void finish_preparation(void)
 {
-    if (renew_catalog_art_warm(g_self, &g_db, g_art_worker, &g_art_cache,
-                               g_warm_album) == ART_DECODE_MORE)
+    g_art_cache.preparing = false;
+    g_art_cache.reserved_writes = 0;
+    g_last_input = Clock_GetMicroseconds();
+    set_timer_period(RENEW_TICK_IDLE_MS);
+    if (g_library_issue) notice(g_library_issue);
+    else redraw();
+}
+
+/* Only the opening viewports can delay Home. Leave any unfinished requests
+ * in the prefetch tier; visible rows outrank them and navigation cancels them. */
+static void prepare_art(uint32_t now)
+{
+    if (g_shell.status.is_playing || !cfw_disk_idle() ||
+        now - g_prime_start >= RENEW_PRIME_US) {
+        finish_preparation();
         return;
-    if (++g_warm_album == g_lib.album_count)
-        g_warm_album = 0;
-    --g_warm_remaining;
-    if (!(g_warm_remaining % 32u))
-        rv_setting_set_int(g_self, KEY_WARM_CURSOR, g_warm_remaining ? g_warm_album : 0);
+    }
+    if (!g_frame_ready && now - g_progress_at < 50000u)
+        return;
+    uint32_t end = now;
+    for (unsigned turns = 0; g_art_worker->queue_count && turns < 32; ++turns) {
+        renew_catalog_art_step(g_self, &g_db, g_art_worker, &g_art_cache);
+        end = Clock_GetMicroseconds();
+        if (end - now >= 18000u || !cfw_disk_idle())
+            break;
+    }
+    if (!g_art_worker->queue_count || end - g_prime_start >= RENEW_PRIME_US) {
+        finish_preparation();
+        /* Stage the next wheel sweep in both orders behind Home. A jump
+         * cancels these requests in favor of the newly visible cards. */
+        if (g_art_cache.stats.page_hits) {
+            for (unsigned i = 4; i < g_lib.album_count && i < 16; ++i) {
+                if (i >= 6)
+                    art_worker_prefetch(g_art_worker, g_lib.flow_order ? g_lib.flow_order[i] : i,
+                                        ART_KIND_THUMB);
+                art_worker_prefetch(g_art_worker, g_lib.album_order ? g_lib.album_order[i] : i,
+                                    ART_KIND_THUMB);
+            }
+        }
+    } else if (end - g_progress_at >= 250000u) {
+        g_progress_at = end;
+        redraw();
+    }
 }
 
 static void on_tick(void *arg)
@@ -562,13 +603,19 @@ static void on_tick(void *arg)
     if (!g_open)
         return;
     uint32_t now = Clock_GetMicroseconds();
-    if ((!g_motion.active && !art_pending()) || now - g_player_at >= RENEW_TICK_IDLE_MS * 1000u) {
+    if (g_timer_period_ms == RENEW_TICK_IDLE_MS ||
+        now - g_player_at >= RENEW_TICK_IDLE_MS * 1000u) {
         refresh_player(now, g_shell.playback.overlay, 0);
         /* Never checkpoint history or open tags on a wheel callback. */
         if (g_db_mounted) {
             listening_update();
             audio_update();
         }
+    }
+
+    if (g_art_cache.preparing) {
+        prepare_art(now);
+        return;
     }
 
     if (g_shell.panel_fn == panel_song && song_tick(&g_shell.panel)) {
@@ -592,21 +639,42 @@ static void on_tick(void *arg)
 
     /* One paint or one cooperative art turn. Even the final animation frame
      * gets to reach the canvas before probing the newly settled selection. */
+    bool disk_idle = cfw_disk_idle();
+    if (g_art_worker && !disk_idle && !g_art_suspended) {
+        /* A host may replace the source, a slide or an earlier candidate.
+         * Drop both pixel and verification state once per volume handoff. */
+        art_worker_clear_caches(g_art_worker);
+        renew_catalog_art_reset(&g_art_cache);
+        g_art_suspended = true;
+    } else if (disk_idle && g_art_suspended) {
+        g_art_suspended = false;
+        g_art_cache.scanning = true;
+        update_art();
+        redraw();
+    }
+    bool background = g_art_cache.scanning && disk_idle && !g_button_down &&
+                      !g_shell.status.is_playing && quiet_us >= 500000u &&
+                      (g_external_power || g_shell.status.battery_pct > 10);
     if (g_motion.active) {
         paint_motion(display_advance(&g_motion, &g_shell, now));
         ui_screen_t screen = ui_shell_screen(&g_shell);
         if (!g_motion.active && (screen == UI_SCREEN_COVER_FLOW || screen == UI_SCREEN_ALBUMS))
             update_art();
-    } else if (g_frame_ready && g_art_worker && !g_button_down && cfw_disk_idle()) {
-        if (art_pending())
+    } else if (g_art_worker && !g_button_down && disk_idle) {
+        /* A native charging overlay may defer the canvas draw indefinitely.
+         * Only non-visible work may run behind it. Never start a library scan
+         * or a deferred volume-space check while audio is streaming. */
+        bool visible = art_worker_visible_count(g_art_worker) != 0;
+        if (visible ? g_frame_ready : art_pending() && !g_shell.status.is_playing)
             step_art(quiet_us);
-        else if (g_warm_remaining && !g_art_cache.write_disabled && g_external_power &&
-                 !g_shell.status.is_playing && quiet_us >= 5000000u)
-            warm_next_album();
+        else if (background && !art_pending())
+            renew_catalog_art_scan(g_self, &g_db, g_art_worker, &g_art_cache);
     }
-    int ready = art_pending() && !g_button_down && cfw_disk_idle() &&
-                (quiet_us >= 300000u || art_worker_visible_count(g_art_worker));
-    set_timer_period(g_motion.active || ready ? RENEW_TICK_ANIM_MS : RENEW_TICK_IDLE_MS);
+    bool ready = art_pending() && !g_button_down && disk_idle &&
+                 (art_worker_visible_count(g_art_worker) ? g_frame_ready :
+                  quiet_us >= 300000u && !g_shell.status.is_playing);
+    set_timer_period(g_motion.active || ready ? RENEW_TICK_ANIM_MS :
+                     background ? RENEW_TICK_PREPARE_MS : RENEW_TICK_IDLE_MS);
 }
 
 static const uint32_t clickers[] = {
@@ -875,9 +943,13 @@ static void on_open(const struct rv_context *ctx)
     }
     if (g_db_mounted) browse_providers(g_art_worker, notice);
     g_shell.progress_bg = rv_alloc(g_self, PROGRESS_BYTES);
-    unsigned cursor = rv_setting_get_int(g_self, KEY_WARM_CURSOR);
-    g_warm_remaining = g_lib.album_count;
-    g_warm_album = cursor < g_warm_remaining ? cursor : 0;
+    if (g_art_worker) {
+        /* Preserve native read-ahead, player and UI headroom. The fixed LRU
+         * still works when the heap is small or fragmented. */
+        uint32_t bytes = sizeof(struct art_preview) * g_lib.album_count;
+        if (rv_heap_free_bytes() >= PREVIEW_HEAP_RESERVE + bytes)
+            art_worker_set_previews(g_art_worker, rv_alloc(g_self, bytes), g_lib.album_count);
+    }
     /* Reads truncate at capacity: reject both short and oversized records. */
     struct { ui_wheel_prefs_t prefs; uint8_t extra; } saved;
     if (rv_setting_read(g_self, KEY_WHEEL, &saved, sizeof saved) == sizeof saved.prefs &&
@@ -894,7 +966,14 @@ static void on_open(const struct rv_context *ctx)
     g_open = 1u;
     g_frame_ready = 0u;
     g_timer_period_ms = 0u;
-    set_timer_period(RENEW_TICK_IDLE_MS);
+    g_art_suspended = false;
+    g_art_cache.scanning = g_art_worker != NULL;
+    if (g_art_worker && !g_shell.status.is_playing)
+        display_prime(&g_shell, g_art_worker);
+    g_prime_total = g_art_worker ? g_art_worker->queue_count : 0;
+    g_art_cache.preparing = g_prime_total != 0;
+    g_prime_start = g_progress_at = Clock_GetMicroseconds();
+    set_timer_period(g_art_cache.preparing ? RENEW_TICK_PREPARE_MS : RENEW_TICK_IDLE_MS);
     if (!g_timer) {
         release_resources();
         rv_ui_pop(g_self);
@@ -906,7 +985,7 @@ static void on_open(const struct rv_context *ctx)
         rv_setting_set_int(g_self, KEY_CLASSIC, 0);
         rv_setting_flush();
     }
-    if (g_library_issue) notice(g_library_issue);
+    if (!g_art_cache.preparing && g_library_issue) notice(g_library_issue);
     else redraw();
     renew_boot_ring_push(&g_boot_ring, BOOT_STAGE_READY,
                          Clock_GetMicroseconds(), g_timer ? 1u : 0u);
@@ -928,13 +1007,12 @@ static void on_unload(void)
 
 static void render_frame(void)
 {
+    ui_fb_t fb = {g_fb_pixels, UI_FB_W, UI_FB_H};
+    if (g_art_cache.preparing) {
+        ui_draw_art_progress(&g_shell, &fb, g_prime_total - g_art_worker->queue_count, g_prime_total);
+        return;
+    }
     display_art(&g_shell, g_art_worker, g_albums, false);
-
-    ui_fb_t fb = {
-        .pixels = g_fb_pixels,
-        .w = UI_FB_W,
-        .h = UI_FB_H,
-    };
     ui_shell_render(&g_shell, &fb);
     display_painted(&g_motion, &g_shell);
 }
@@ -1355,6 +1433,16 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
     (void)ctx;
     ui_screen_t screen = ui_shell_screen(&g_shell);
     g_last_input = Clock_GetMicroseconds();
+    if (g_art_cache.preparing && input->kind != RV_INPUT_HOLD) {
+        if (input->kind != RV_INPUT_PRESS)
+            return 1;
+        /* Menu/Select skips the wait, not the user's next Home action.
+         * Transport presses pass through normally, including long presses. */
+        art_worker_bump_generation(g_art_worker);
+        finish_preparation();
+        if (input->button == RV_BUTTON_MENU || input->button == RV_BUTTON_CENTER)
+            return 1;
+    }
     if (input->kind == RV_INPUT_MOTION && screen == UI_SCREEN_NOW_PLAYING)
         return 0; /* Keep the native accumulator for volume and seeking. */
     if (input->kind != RV_INPUT_WHEEL && input->kind != RV_INPUT_MOTION)
