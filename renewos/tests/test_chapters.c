@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "music_tools.h"
 #include "player.h"
+#include "spoken.h"
 #include "osos-2.0.5.h"
 #include "ui_locale.h"
 #include <assert.h>
@@ -139,6 +140,86 @@ static void mp4(void)
     assert(panel_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE && !allocations);
 }
 
+static unsigned box(const char name[4], unsigned body)
+{
+    unsigned at = length;
+    assert(length + 8 + body <= sizeof source);
+    length += 8 + body;
+    memcpy(source + at + 4, name, 4);
+    be(at, body + 8, 4);
+    return at;
+}
+
+static void quicktime(void)
+{
+    /* No Nero chpl: the referenced text track has two chunks, three
+     * variable-size samples and a 48 kHz clock. No playing item is needed
+     * to expose the titles or the exact chapter seek times. */
+    memset(source, 0, sizeof source);
+    length = 0;
+    unsigned moov = box("moov", 0);
+    unsigned audio = box("trak", 0), ref = box("tref", 0), chap = box("chap", 4);
+    be(chap + 8, 4, 4);
+    be(ref, length - ref, 4);
+    be(audio, length - audio, 4);
+    unsigned text = box("trak", 0), tkhd = box("tkhd", 24);
+    source[tkhd + 8] = 1;
+    be(tkhd + 28, 4, 4);
+    unsigned media = box("mdia", 0), mdhd = box("mdhd", 16);
+    be(mdhd + 20, 48000, 4);
+    unsigned minf = box("minf", 0), stbl = box("stbl", 0);
+    unsigned times = box("stts", 24);
+    be(times + 12, 2, 4);
+    be(times + 16, 2, 4);
+    be(times + 20, 72048, 4);
+    be(times + 24, 1, 4);
+    be(times + 28, 48000, 4);
+    unsigned map = box("stsc", 32);
+    be(map + 12, 2, 4);
+    be(map + 16, 1, 4);
+    be(map + 20, 2, 4);
+    be(map + 24, 1, 4);
+    be(map + 28, 2, 4);
+    be(map + 32, 1, 4);
+    be(map + 36, 1, 4);
+    unsigned sizes = box("stsz", 24);
+    be(sizes + 16, 3, 4);
+    be(sizes + 20, 3, 4);
+    be(sizes + 24, 6, 4);
+    be(sizes + 28, 5, 4);
+    unsigned offsets = box("co64", 24);
+    be(offsets + 12, 2, 4);
+    be(stbl, length - stbl, 4);
+    be(minf, length - minf, 4);
+    be(media, length - media, 4);
+    be(text, length - text, 4);
+    be(moov, length - moov, 4);
+    unsigned at = box("mdat", 24) + 8;
+    be(offsets + 16, at, 8);
+    be(offsets + 24, at + 19, 8);
+    memcpy(source + at, "\0\1A\0\4\xfe\xff\0B", 9);
+    memcpy(source + at + 19, "\0\3End", 5);
+    shell.playback.track_index = -1;
+    assert(read_chapters(7) == 3 && !opened);
+    assert(chapter_row(&panel, 1) == 1501 && !strcmp(panel.label, "B"));
+    assert(chapter_row(&panel, 2) == 3002 && !strcmp(panel.label, "End"));
+    release_chapters();
+    open_book(3002, 3, 2);
+    assert(panel_chapters(&panel, RV_PANEL_SELECT, 2) == RV_PANEL_CLOSE && sought == 3002);
+    /* Invalid sample boundaries, chunk maps or a different reference must
+     * not expose a partial list or reuse an earlier chapter. */
+    source[at + 20] = 4;
+    assert(read_chapters(7) == 0);
+    source[at + 20] = 3;
+    be(map + 28, 1, 4);
+    assert(read_chapters(7) == 0);
+    be(map + 28, 2, 4);
+    be(chap + 8, 5, 4);
+    assert(read_chapters(7) == 0);
+    release_chapters();
+    assert(!allocations && !opened);
+}
+
 static void id3(void)
 {
     /* ID3v2.4, reversed physical order, nested UTF-16BE TIT2. */
@@ -227,6 +308,7 @@ static void sleep_timer(void)
 int main(void)
 {
     mp4();
+    quicktime();
     id3();
     flac();
     sleep_timer();

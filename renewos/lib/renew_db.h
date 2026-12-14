@@ -70,11 +70,16 @@ enum rdb_codec {
 
 enum rdb_track_flags {
     RDB_TRACK_FLAG_LOSSLESS    = (1u << 0),
-    RDB_TRACK_FLAG_COMPILATION = (1u << 1)
+    RDB_TRACK_FLAG_COMPILATION = (1u << 1),
+    RDB_TRACK_FLAG_AUDIOBOOK   = (1u << 2),
+    RDB_TRACK_FLAG_PODCAST     = (1u << 3),
+    RDB_TRACK_FLAG_SPOKEN      = RDB_TRACK_FLAG_AUDIOBOOK | RDB_TRACK_FLAG_PODCAST
 };
 
 enum rdb_album_flags {
-    RDB_ALBUM_FLAG_COMPILATION = (1u << 0)
+    RDB_ALBUM_FLAG_COMPILATION = (1u << 0),
+    RDB_ALBUM_FLAG_AUDIOBOOK   = RDB_TRACK_FLAG_AUDIOBOOK,
+    RDB_ALBUM_FLAG_PODCAST     = RDB_TRACK_FLAG_PODCAST
 };
 
 /* --- On-disk structures (all naturally 4-byte aligned, no implicit padding) --- */
@@ -221,6 +226,7 @@ struct rdb_track_input {
     const char *art_path; /* NULL/"" for EMBEDDED defaults to track path */
     uint32_t art_offset;
     uint32_t art_length;
+    uint32_t published; /* spoken only: YYYYMMDD, zero if unknown */
 };
 
 /* --- Mounted zero-copy database handle --- */
@@ -295,6 +301,16 @@ uint32_t rdb_path_hash(const char *path);
 bool rdb_path_equal(const char *a, const char *b);
 
 /* --- O(1) inline query helpers --- */
+
+/* Spoken RDB1 rows use the bitrate, bit depth and reserved bytes for the
+ * publication date, least significant first. Music rows remain unchanged. */
+static inline uint32_t rdb_published(const struct rdb_track *track)
+{
+    if (!track || !(track->flags & RDB_TRACK_FLAG_SPOKEN))
+        return 0;
+    return track->bitrate_kbps | ((uint32_t)track->bit_depth << 16) |
+           ((uint32_t)track->reserved << 24);
+}
 
 static inline const char *rdb_str(const struct rdb *db, uint32_t off)
 {

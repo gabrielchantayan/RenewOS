@@ -11,10 +11,13 @@
 /* Separate the two 32-bit pointer slots on this 64-bit host. */
 #undef MediaRecord_next
 #define MediaRecord_next 0x120
+#undef MediaRecord_extension
+#define MediaRecord_extension 0x128
 #undef RV_ARM
 #define RV_ARM
 
 static _Alignas(8) unsigned char owner[0x920], record[0x130];
+static _Alignas(8) unsigned char apple[sizeof record];
 static uint16_t title[] = {'O', 'l', 'd'};
 static unsigned writes, fail_at, path_reads, fail_token, token_reads;
 static uint32_t heap_bytes = 4 * 1024 * 1024, now = UINT32_MAX - 20;
@@ -34,8 +37,10 @@ static int view_token(void *cache, uint32_t token, int unlocked, const uint16_t 
         memcpy(view, title, sizeof title);
         *bytes = sizeof title;
     } else {
-        assert(cache == owner + TrackData_artist_cache || cache == owner + TrackData_kind_cache);
-        const char *s = cache == owner + TrackData_artist_cache ? "Art" : kind;
+        assert(cache == owner + TrackData_artist_cache || cache == owner + TrackData_kind_cache ||
+               cache == owner + TrackData_series_name_cache);
+        const char *s = cache == owner + TrackData_artist_cache ? "Art" :
+                        cache == owner + TrackData_series_name_cache ? "Show" : kind;
         *bytes = strlen(s) * 2;
         for (unsigned i = 0; s[i]; i++)
             view[i] = s[i];
@@ -49,9 +54,9 @@ static int view_token(void *cache, uint32_t token, int unlocked, const uint16_t 
 void *player_track_data(void) { return mounted ? owner : NULL; }
 int player_path(const void *r, char path[258])
 {
-    assert(r == record);
+    assert(r == record || r == apple);
     path_reads++;
-    strcpy(path, song_path);
+    strcpy(path, r == apple ? "/iPod_Control/Music/F01/ABCD.m4a" : song_path);
     return 1;
 }
 int File_GetStat(void *path, void *info, uint16_t *unused)
@@ -125,6 +130,71 @@ static void write_seed(const void *data, size_t size)
     assert(f && fwrite(data, 1, size, f) == size && !fclose(f));
 }
 
+static void spoken_catalog(void)
+{
+    struct rdb db;
+    uint8_t *blob;
+    unsigned before = writes;
+    assert(renew_spoken_load(NULL, &db, &blob) && !db.track_count && !blob);
+    _Alignas(4) unsigned char extra[SongRecordExtension_bytes] = {0};
+    memcpy(apple, record, sizeof record);
+    RV_FIELD(apple, MediaRecord_path_mode, uint8_t) = 1;
+    RV_FIELD(apple, MediaRecord_media_kind, uint32_t) = MediaKind_Podcast;
+    RV_FIELD(apple, MediaRecord_extension, void *) = extra;
+    RV_FIELD(extra, SongRecordExtension_series_name, uint32_t) = 1;
+    RV_FIELD(extra, SongRecordExtension_release_date, uint32_t) = 2082844800u;
+    RV_FIELD(owner, TrackData_record_count, uint32_t) = 2;
+    RV_FIELD(record, MediaRecord_next, void *) = apple;
+    RV_FIELD(record, MediaRecord_media_kind, uint32_t) = MediaKind_Audiobook;
+    RV_FIELD(record, MediaRecord_date_modified, uint32_t) = (30u * 1461 + 59) * 86400;
+    song_path = "/Audiobooks/Book.M4B";
+    assert(renew_spoken_load(NULL, &db, &blob) && db.track_count == 2);
+    assert(db.tracks[0].flags == RDB_TRACK_FLAG_AUDIOBOOK && db.tracks[0].codec == RDB_CODEC_AAC);
+    assert(!strcmp(rdb_str(&db, db.tracks[0].album_off), "Old"));
+    assert(rdb_published(&db.tracks[0]) == 20240229);
+    assert(db.tracks[1].flags == RDB_TRACK_FLAG_PODCAST);
+    assert(!strcmp(rdb_str(&db, db.tracks[1].album_off), "Show"));
+    assert(rdb_published(&db.tracks[1]) == 19700101);
+    free(blob);
+    uint64_t bytes;
+    struct stamp stamp = {0};
+    assert(identify(owner, &stamp, &bytes) == CATALOG_OK && !stamp.count);
+    assert(bytes == RV_FIELD(record, MediaRecord_file_size, uint32_t));
+    RV_FIELD(apple, MediaRecord_media_kind, uint32_t) |= MediaKind_Movie;
+    RV_FIELD(record, MediaRecord_media_kind, uint32_t) = MediaKind_ITunesU | MediaKind_Podcast;
+    assert(renew_spoken_load(NULL, &db, &blob) && !db.track_count && !blob);
+    RV_FIELD(owner, TrackData_record_count, uint32_t) = 1;
+    assert(!renew_spoken_load(NULL, &db, &blob) && !db.blob && !blob);
+    RV_FIELD(record, MediaRecord_next, void *) = NULL;
+    RV_FIELD(record, MediaRecord_media_kind, uint32_t) = 0;
+    RV_FIELD(record, MediaRecord_date_modified, uint32_t) = 0;
+    song_path = "/Music/song.mp3";
+    assert(writes == before);
+}
+
+static void legacy_mixed_seed(void)
+{
+    const struct rdb_track_input tracks[] = {
+        {.path = "/Podcast/one.mp3"}, {.path = "/AudioBooks/Author/two.mp3"},
+        {.path = "/Other/three.M4B"}, {.path = "/Podcasts Live/four.mp3", .title = "Music",
+         .art_kind = RDB_ART_CACHE, .art_offset = 45, .album = "Keep"},
+    };
+    struct rdb_allocator alloc = {allocate, release, NULL};
+    size_t size;
+    uint8_t *blob;
+    assert(renew_db_build(tracks, 4, &alloc, &blob, &size) == RDB_OK);
+    write_seed(blob, size);
+    free(blob);
+    uint64_t bytes;
+    struct rdb db;
+    assert(renew_catalog_load(NULL, &db, &blob, &bytes) && !bytes);
+    assert(db.track_count == 1 && db.album_count == 1 && db.albums[0].art_offset == 45);
+    assert(!strcmp(rdb_str(&db, db.tracks[0].title_off), "Music"));
+    free(blob);
+    assert(renew_spoken_load(NULL, &db, &blob) && !db.blob && !blob);
+    assert(!remove("library.db"));
+}
+
 static void seed_recovery(void)
 {
     struct rdb db;
@@ -171,6 +241,7 @@ static void seed_recovery(void)
     assert(!renew_catalog_load(NULL, &db, &fallback, &bytes));
     assert(renew_catalog_status()->failure == CATALOG_INVALID_DB && !fallback);
     assert(!remove("catalog.db"));
+    legacy_mixed_seed();
 
     struct rdb_header invalid = *seed;
     free(blob);
@@ -203,6 +274,8 @@ int main(void)
     RV_FIELD(record, MediaRecord_artist, uint32_t) = 1;
     RV_FIELD(record, MediaRecord_sample_rate, float) = 44100;
     RV_FIELD(record, MediaRecord_file_size, uint32_t) = 3000000000u;
+    spoken_catalog();
+    token_reads = 0;
     /* Count both shared path encodings, without overflowing at 4 GiB. */
     _Alignas(8) unsigned char second[sizeof record];
     memcpy(second, record, sizeof second);

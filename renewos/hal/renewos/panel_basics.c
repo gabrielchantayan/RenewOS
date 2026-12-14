@@ -19,8 +19,7 @@ static const char check[] = "\xe2\x9c\x93";
 enum {
     LANGUAGE_ROWS = 0x8916,
     STOCK_LANGUAGES = 21,
-    PREF_BRIGHTNESS = 0x6056,
-    PLAYER_APPLY_SPEED = 0x90, PLAYER_SAVE_SPEED = 0x98, PLAYER_GET_SPEED = 0x9c
+    PREF_BRIGHTNESS = 0x6056
 };
 
 /* Classic refreshes the model's brightness field only on entry through its
@@ -31,25 +30,6 @@ static RV_ARM int brightness(void)
     void *prefs = RV_FIELD(model, Preferences_object, void *);
     return RV_METHOD(prefs, Preferences_get_typed_method, get_fn)(
         prefs, PREF_BRIGHTNESS, Service_Preferences, PreferenceType_Uint32);
-}
-
-/* TCSettings_AudiobookSettings (0821a954 / 0821a9c0): the slow setting
- * crosses the player ABI as 0xff. Persist the byte and apply it to playback. */
-static RV_ARM int speed_index(void)
-{
-    typedef uint8_t (*get_fn)(void *);
-    void *player = MediaPlayer_GetInstance();
-    uint8_t speed = RV_METHOD(player, PLAYER_GET_SPEED, get_fn)(player);
-    return speed == 0 ? 1 : speed == 1 ? 2 : 0;
-}
-
-static RV_ARM void set_speed(int row)
-{
-    typedef void (*set_fn)(void *, uint8_t);
-    void *player = MediaPlayer_GetInstance();
-    uint8_t speed = (uint8_t)(row - 1);
-    RV_METHOD(player, PLAYER_SAVE_SPEED, set_fn)(player, speed);
-    RV_METHOD(player, PLAYER_APPLY_SPEED, set_fn)(player, speed);
 }
 
 static const char *row_label(unsigned property, unsigned index)
@@ -173,7 +153,6 @@ const char *ui_locale_name(void)
 
 int panel_basics(struct rv_panel *p, int event, int arg)
 {
-    static const char *const speeds[] = {"Slower", "Normal", "Faster"};
     static char percent[5];
     if (event == RV_PANEL_OPEN) {
         page = arg;
@@ -183,10 +162,6 @@ int panel_basics(struct rv_panel *p, int event, int arg)
             p->count = 1;
             p->flags = RV_PANEL_ADJUST;
             p->meter = brightness();
-            break;
-        case UI_SETTING_AUDIOBOOKS:
-            p->count = sizeof speeds / sizeof speeds[0];
-            p->selected = current = speed_index();
             break;
         case UI_SETTING_LANGUAGE: {
             uintptr_t count = 0;
@@ -227,13 +202,10 @@ int panel_basics(struct rv_panel *p, int event, int arg)
             return RV_PANEL_CLOSE;
         }
     } else if (event == RV_PANEL_ROW) {
-        p->label = page == UI_SETTING_AUDIOBOOKS ? ui_tr(speeds[arg]) :
-                   arg == armenian_row ? armenian_name : row_label(LANGUAGE_ROWS, arg);
+        p->label = arg == armenian_row ? armenian_name : row_label(LANGUAGE_ROWS, arg);
         if (arg == current) p->value = check;
     } else if (event == RV_PANEL_SELECT) {
-        if (page == UI_SETTING_LANGUAGE) return select_language(arg);
-        set_speed(arg);
-        return RV_PANEL_CLOSE;
+        return select_language(arg);
     }
     return RV_PANEL_OK;
 }

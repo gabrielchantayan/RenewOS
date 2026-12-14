@@ -11,6 +11,10 @@
 int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
                        uint64_t *shared_bytes);
 
+/* Live audiobook and audio podcast records only; same ownership as above.
+ * Success with no records leaves the view zeroed and *blob NULL. */
+int renew_spoken_load(rv_extension_handle self, struct rdb *db, uint8_t **blob);
+
 /* A live slide contains this header followed by independently checked
  * thumbnail and full-size pixels. It is not a host-exported raw .565. */
 struct catalog_art_key {
@@ -72,6 +76,7 @@ struct art_stream {
 };
 
 struct catalog_art_cache {
+    const struct rdb *spoken;
     struct catalog_art_header jobs[ART_NP_SLOTS + 1], staging;
     uint32_t job_album[ART_NP_SLOTS + 1], published_album;
     struct art_stream stream;

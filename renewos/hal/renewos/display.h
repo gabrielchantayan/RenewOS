@@ -125,7 +125,7 @@ static inline void display_prime(const ui_shell_t *sh, struct art_worker *worker
 
 /* Album pointers borrow evictable slots. Rebind before rasterizing any
  * newly visible row or card, including the cache-miss/placeholder case. */
-static inline void display_album(struct art_worker *worker, ui_album_t *albums,
+static inline void display_cover(struct art_worker *worker, ui_album_t *album,
                                  unsigned id, bool full, bool enqueue)
 {
     const uint16_t *pixels;
@@ -141,8 +141,14 @@ static inline void display_album(struct art_worker *worker, ui_album_t *albums,
             pixels = art_worker_lookup_thumb(worker, id);
         edge = pixels ? ART_THUMB_W : 0;
     }
-    albums[id].art_pixels = pixels;
-    albums[id].art_w = albums[id].art_h = edge;
+    album->art_pixels = pixels;
+    album->art_w = album->art_h = edge;
+}
+
+static inline void display_album(struct art_worker *worker, ui_album_t *albums,
+                                 unsigned id, bool full, bool enqueue)
+{
+    display_cover(worker, albums + id, id, full, enqueue);
 }
 
 /* Sample only settled rows. Animation frames may reverse before the next
@@ -162,7 +168,7 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
                                ui_album_t *albums, bool enqueue)
 {
     const ui_library_t *lib = sh->lib;
-    if (!worker || !albums || !lib->album_count)
+    if (!worker || !albums || (!lib->album_count && ui_shell_screen(sh) != UI_SCREEN_NOW_PLAYING))
         return;
     int selected = ui_shell_selected(sh);
     switch (ui_shell_screen(sh)) {
@@ -172,6 +178,10 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
             unsigned id = lib->tracks[track].album_index;
             if (id < lib->album_count)
                 display_album(worker, albums, id, true, enqueue);
+        } else if (track < lib->total_tracks) {
+            /* Episodes in the same show can carry different embedded art. */
+            unsigned key = lib->album_count + track - lib->track_count;
+            display_cover(worker, albums + lib->tracks[track].album_index, key, true, enqueue);
         }
         break;
     }

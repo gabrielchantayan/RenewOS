@@ -19,9 +19,8 @@ typedef struct {
 
 typedef struct {
     uint32_t last_step, last_sample;
-    unsigned velocity;
-    int pending, direction;
-    int stepped, repeating;
+    unsigned velocity, travel, pending;
+    int direction, stepped, repeating;
 } ui_wheel_state_t;
 
 int ui_wheel_valid(const ui_wheel_prefs_t *prefs);

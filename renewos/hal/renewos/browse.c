@@ -26,7 +26,8 @@ static struct {
     ui_library_t *lib;
     void *indices;
     uint16_t *albums, *flow, *songs;
-    struct rv_sort_choices choices;
+    struct rv_sort_choices choices; /* All three album views use RV_ALBUM_* here. */
+    uint32_t *years, *album_dates, *song_dates;
     ui_playlist_t *lists;
     unsigned list_capacity;
     unsigned first_decade, fixed_count;
@@ -136,8 +137,6 @@ static int build_indices(const struct rdb *db, ui_library_t *lib)
     if (!artist_lists(db, artists, inverse)) return 0;
     browse.songs = titles;
     lib->title_order = titles;
-    /* Unsorted UI album IDs are in Name order, including the initial deck. */
-    browse.choices.list[RV_SORT_FLOW] = RV_FLOW_NAME;
     lib->genres = genres;
     lib->genre_count = (uint16_t)db->genre_count;
     lib->artist_albums = artists;
@@ -360,15 +359,14 @@ static const struct rdb_track *track_at(unsigned ui_index)
  * compact views only; never move the records the player and artwork use. */
 struct ordering {
     unsigned mode;
-    const uint32_t *album_keys;
-    uint32_t (*added)(unsigned);
+    const uint32_t *keys;
 };
 
 static int before(unsigned a, unsigned b, const void *context)
 {
     const struct ordering *order = context;
     if (order->mode >= RV_ALBUM_OLDEST) {
-        uint32_t x = order->album_keys[a], y = order->album_keys[b];
+        uint32_t x = order->keys[a], y = order->keys[b];
         if (x != y) {
             if (!x || !y) return x != 0;
             return order->mode == RV_ALBUM_OLDEST ? x < y : x > y;
@@ -392,7 +390,7 @@ static int song_before(unsigned a, unsigned b, const void *context)
         if (x->artist_id != y->artist_id) return x->artist_id < y->artist_id;
     } else {
         if (order->mode == RV_SONG_ADDED) {
-            uint32_t dx = order->added(a), dy = order->added(b);
+            uint32_t dx = order->keys[a], dy = order->keys[b];
             if (dx != dy) return dx > dy;
         }
         int cmp = rdb_strcasecmp_utf8(rdb_str(browse.db, x->title_off),
@@ -584,60 +582,67 @@ int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
 {
     ui_library_t *lib = browse.lib;
     if (!lib) return 0;
-    if (!lib->track_count || !memcmp(&choices, &browse.choices, sizeof choices)) return 1;
     static const uint8_t flow[] = {
         RV_ALBUM_ARTIST, RV_ALBUM_NAME, RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ALBUM_ADDED
     };
     static const uint8_t artist[] = {
         RV_ALBUM_NAME, RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ALBUM_ADDED
     };
-    unsigned modes[] = {
-        flow[choices.list[RV_SORT_FLOW]], choices.list[RV_SORT_ALBUMS],
-        artist[choices.list[RV_SORT_BY_ARTIST]]
-    };
+    uint8_t *modes = choices.list;
+    modes[RV_SORT_FLOW] = flow[modes[RV_SORT_FLOW]];
+    modes[RV_SORT_BY_ARTIST] = artist[modes[RV_SORT_BY_ARTIST]];
+    if (!lib->track_count || !memcmp(&choices, &browse.choices, sizeof choices)) return 1;
     unsigned albums = lib->album_count;
     uint16_t *maps[] = {browse.flow, browse.albums};
     int years = 0, dates = 0;
     for (unsigned i = 0; i < RV_SORT_SONGS; ++i) {
-        if (choices.list[i] == browse.choices.list[i]) continue;
         if (modes[i] == RV_ALBUM_ADDED) dates = 1;
         if (modes[i] == RV_ALBUM_OLDEST || modes[i] == RV_ALBUM_NEWEST) years = 1;
     }
-    unsigned songs = choices.list[RV_SORT_SONGS];
+    unsigned songs = modes[RV_SORT_SONGS];
     int change_songs = songs != browse.choices.list[RV_SORT_SONGS];
-    if ((dates || (change_songs && songs == RV_SONG_ADDED)) && !added) return 0;
+    /* Keep only active numeric keys. Group jumps must see the exact snapshot
+     * used for sorting, never a later (or unmounted) native record. */
+    uint32_t *year = years ? browse.years : NULL;
+    uint32_t *date = dates ? browse.album_dates : NULL;
+    uint32_t *song_date = songs == RV_SONG_ADDED ? browse.song_dates : NULL;
+    if (((dates && !date) || (change_songs && songs == RV_SONG_ADDED)) && !added) return 0;
     /* Obtain all storage before changing a published view. */
-    uint32_t *keys = NULL;
     for (unsigned i = 0; i < RV_SORT_BY_ARTIST; ++i) {
         if (!modes[i] || maps[i]) continue;
         maps[i] = allocate(albums * sizeof(uint16_t));
         if (!maps[i]) goto fail;
     }
-    if (years || dates) {
-        keys = allocate(albums * (years + dates) * sizeof(*keys));
-        if (!keys) goto fail;
+    if (songs == RV_SONG_ADDED && !song_date) {
+        song_date = allocate(lib->track_count * sizeof(*song_date));
+        if (!song_date) goto fail;
+        for (unsigned i = 0; i < lib->track_count; ++i) song_date[i] = added(i);
+    }
+    int need_year = years && !year, need_date = dates && !date;
+    if (need_year || need_date) {
+        if (need_year && !(year = allocate(albums * sizeof(*year)))) goto fail;
+        if (need_date && !(date = allocate(albums * sizeof(*date)))) goto fail;
         for (unsigned i = 0; i < albums; ++i) {
             const struct rdb_album *album = &browse.db->albums[i];
             unsigned oldest = 0, latest = 0;
             for (unsigned j = 0; j < album->track_count; ++j) {
                 unsigned song = album->first_track_idx + j;
-                if (years) {
-                    unsigned year = track_at(song)->year;
-                    if (year && (!oldest || year < oldest)) oldest = year;
+                if (need_year) {
+                    unsigned y = track_at(song)->year;
+                    if (y && (!oldest || y < oldest)) oldest = y;
                 }
-                if (dates) {
-                    unsigned date = added(song);
-                    if (date > latest) latest = date;
+                if (need_date) {
+                    unsigned d = song_date ? song_date[song] : added(song);
+                    if (d > latest) latest = d;
                 }
             }
-            if (years) keys[i] = oldest;
-            if (dates) keys[years * albums + i] = latest;
+            if (need_year) year[i] = oldest;
+            if (need_date) date[i] = latest;
         }
     }
     for (unsigned i = 0; i < RV_SORT_SONGS; ++i) {
         if (choices.list[i] == browse.choices.list[i]) continue;
-        struct ordering order = {.mode = modes[i], .album_keys = keys};
-        if (modes[i] == RV_ALBUM_ADDED) order.album_keys += years * albums;
+        struct ordering order = {modes[i], modes[i] == RV_ALBUM_ADDED ? date : year};
         if (i == RV_SORT_BY_ARTIST) {
             sort_subsets(lib->artist_albums, lib->artist_count, &order);
             sort_subsets(lib->album_artist_albums, lib->album_artist_count, &order);
@@ -650,11 +655,16 @@ int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
             browse_sort_ids(ids, albums, before, &order);
         }
     }
-    release(keys);
+    if (!years) release(browse.years);
+    if (!dates) release(browse.album_dates);
+    if (songs != RV_SONG_ADDED) release(browse.song_dates);
+    browse.years = year;
+    browse.album_dates = date;
+    browse.song_dates = song_date;
     lib->flow_order = browse.flow = maps[RV_SORT_FLOW];
     lib->album_order = browse.albums = maps[RV_SORT_ALBUMS];
     if (change_songs) {
-        struct ordering order = {.mode = songs, .added = added};
+        struct ordering order = {songs, song_date};
         if (songs == RV_SONG_ALBUM) {
             for (unsigned i = 0; i < lib->track_count; ++i) browse.songs[i] = i;
         } else {
@@ -669,12 +679,126 @@ int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
 fail:
     if (!browse.flow) release(maps[RV_SORT_FLOW]);
     if (!browse.albums) release(maps[RV_SORT_ALBUMS]);
+    if (!browse.years) release(year);
+    if (!browse.album_dates) release(date);
+    if (!browse.song_dates) release(song_date);
     return 0;
+}
+
+uint32_t browse_initial(const char *name)
+{
+    while (*name == ' ') ++name;
+    uint32_t key = rdb_fold_next(&name);
+    return (key < 128 && (key < 'a' || key > 'z')) || key > 0x10ffff ? '#' : key;
+}
+
+enum group_by {
+    ARTIST, ALBUM_ARTIST, GENRE, PLAYLIST, ALBUM, CREDIT, ALBUM_YEAR, ALBUM_ADDED,
+    SONG, SONG_ARTIST, SONG_ALBUM, SONG_YEAR, SONG_ADDED
+};
+
+static enum group_by group_order(const ui_library_t *lib, const ui_nav_frame_t *f)
+{
+    switch (f->screen) {
+    case UI_SCREEN_ARTISTS: return ARTIST;
+    case UI_SCREEN_ALBUM_ARTISTS: return ALBUM_ARTIST;
+    case UI_SCREEN_GENRES: return GENRE;
+    case UI_SCREEN_PLAYLISTS: return PLAYLIST;
+    case UI_SCREEN_ALBUMS:
+    case UI_SCREEN_COVER_FLOW: {
+        unsigned list = f->screen == UI_SCREEN_COVER_FLOW ? RV_SORT_FLOW :
+                        f->filter_kind && f->context_idx >= 0 ? RV_SORT_BY_ARTIST : RV_SORT_ALBUMS;
+        switch (browse.choices.list[list]) {
+        case RV_ALBUM_ARTIST: return CREDIT;
+        case RV_ALBUM_OLDEST:
+        case RV_ALBUM_NEWEST: return ALBUM_YEAR;
+        case RV_ALBUM_ADDED: return ALBUM_ADDED;
+        default: return ALBUM;
+        }
+    }
+    case UI_SCREEN_PLAYLIST_TRACKS:
+        /* File playlists retain their saved order. Only smart lists use Songs. */
+        if (lib->playlists[f->context_idx].path) return SONG;
+        /* fall through */
+    case UI_SCREEN_SONGS:
+        switch (browse.choices.list[RV_SORT_SONGS]) {
+        case RV_SONG_ARTIST: return SONG_ARTIST;
+        case RV_SONG_ALBUM: return SONG_ALBUM;
+        case RV_SONG_YEAR: return SONG_YEAR;
+        case RV_SONG_ADDED: return SONG_ADDED;
+        default: return SONG;
+        }
+    default: return SONG;
+    }
+}
+
+static uint32_t group_key(const ui_library_t *lib, ui_index_t list, int row, enum group_by by)
+{
+    unsigned id = list.first + row;
+    if (list.order) id = list.order[id];
+    switch (by) {
+    case ARTIST: return browse_initial(lib->artists[id]);
+    case ALBUM_ARTIST: return browse_initial(lib->album_artists[id]);
+    case GENRE: return browse_initial(lib->genres[id].name);
+    case PLAYLIST: return browse_initial(lib->playlists[id].name);
+    case ALBUM: return browse_initial(lib->albums[id].title);
+    case CREDIT: return browse_initial(lib->albums[id].album_artist);
+    case ALBUM_YEAR: return browse.years[id];
+    case SONG_YEAR: return track_at(id)->year;
+    case SONG_ARTIST: return browse_initial(lib->tracks[id].artist);
+    case SONG_ALBUM: return browse_initial(lib->albums[lib->tracks[id].album_index].title);
+    case SONG: return browse_initial(lib->tracks[id].title);
+    case ALBUM_ADDED:
+    case SONG_ADDED: {
+        /* Native timestamps are seconds. Zero is unknown, not day one. */
+        uint32_t stamp = by == ALBUM_ADDED ? browse.album_dates[id] : browse.song_dates[id];
+        return stamp ? 1 + stamp / 86400u : 0;
+    }
+    }
+    return 0;
+}
+
+int browse_group_delta(const ui_shell_t *sh, ui_index_t list, int dir)
+{
+    const ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
+    int at = f->selected - (f->screen != UI_SCREEN_COVER_FLOW);
+    if (at < 0) return -at; /* Random is not a group. */
+    int end = list.count - 1;
+    if (at > end) return end - at;
+    if (dir > 0 ? at == end : at == 0) return 0;
+    enum group_by by = group_order(sh->lib, f);
+    /* Left starts at the preceding row: within a group this finds its own
+     * start, at a boundary it finds the start of the previous group. */
+    int row = dir > 0 ? at : at - 1;
+    uint32_t key = group_key(sh->lib, list, row, by);
+    if (by == ALBUM_YEAR || by == ALBUM_ADDED || by == SONG_YEAR || by == SONG_ADDED) {
+        /* Numeric groups are contiguous, even when all 65k dates are unknown. */
+        int low = dir > 0 ? at + 1 : 0, high = dir > 0 ? end : row;
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            int same = group_key(sh->lib, list, mid, by) == key;
+            if (same == (dir > 0)) low = mid + 1;
+            else high = mid;
+        }
+        return low - at;
+    }
+    /* Initials can recur in non-adjacent runs (saved playlists, #, spaces). */
+    if (dir > 0) {
+        while (++row < end && group_key(sh->lib, list, row, by) == key) {}
+    } else {
+        while (row && group_key(sh->lib, list, row - 1, by) == key) --row;
+    }
+    return row - at;
 }
 
 static const char *track_path(unsigned ui_index)
 {
-    return rdb_str(browse.db, track_at(ui_index)->path_off);
+    const struct rdb *db = browse.db;
+    if (ui_index >= db->track_count) {
+        ui_index -= db->track_count;
+        db = browse.lib->spoken;
+    }
+    return rdb_str(db, db->tracks[db->album_tracks[ui_index]].path_off);
 }
 
 static unsigned bucket(const char *path)
@@ -685,12 +809,13 @@ static unsigned bucket(const char *path)
 static int index_paths(void)
 {
     if (browse.path_table) return 1;
+    unsigned count = browse.lib->spoken ? browse.lib->total_tracks : browse.db->track_count;
     unsigned size = 1;
-    while (size < 2 * browse.db->track_count) size *= 2;
+    while (size < 2 * count) size *= 2;
     browse.path_table = allocate(size * sizeof(uint16_t));
     if (!browse.path_table) return 0;
     browse.path_mask = size - 1;
-    for (unsigned i = 0; i < browse.db->track_count; i++) {
+    for (unsigned i = 0; i < count; i++) {
         unsigned slot = bucket(track_path(i));
         while (browse.path_table[slot]) slot = (slot + 1) & browse.path_mask;
         browse.path_table[slot] = (uint16_t)(i + 1);
@@ -739,9 +864,11 @@ static int playlist_line(char *line, void *arg)
     int alias = -1;
     while (browse.path_table[slot]) {
         uint16_t song = browse.path_table[slot] - 1;
-        const char *candidate = track_path(song);
-        if (!rdb_strcasecmp_utf8(path, candidate)) return append_song(list, song);
-        if (rdb_path_equal(path, candidate)) alias = alias == -1 ? song : -2;
+        if (song < browse.db->track_count) {
+            const char *candidate = track_path(song);
+            if (!rdb_strcasecmp_utf8(path, candidate)) return append_song(list, song);
+            if (rdb_path_equal(path, candidate)) alias = alias == -1 ? song : -2;
+        }
         slot = (slot + 1) & browse.path_mask;
     }
     /* FAT can store both spellings. Never guess between ambiguous aliases. */
@@ -828,6 +955,9 @@ void browse_close(void)
     release(browse.indices);
     release(browse.albums);
     release(browse.flow);
+    release(browse.years);
+    release(browse.album_dates);
+    release(browse.song_dates);
     lib->album_order = NULL;
     lib->flow_order = NULL;
     lib->playlists = NULL;

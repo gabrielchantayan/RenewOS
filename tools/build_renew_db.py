@@ -1863,11 +1863,15 @@ def _folder_images(dir_path: Path, base_dir: Path) -> Iterator[tuple[str, int]]:
         yield from _folder_images(dir_path.parent, base_dir)
 
 
+# Spoken media is indexed from native records, never from the music seed.
+_SPOKEN_ROOTS = frozenset({"audiobook", "audiobooks", "podcast", "podcasts"})
+
+
 def discover_audio_files(
     base_dir: Path,
     scan_paths: Sequence[str] | None = None,
 ) -> list[tuple[Path, str]]:
-    """Discover supported audio files under `base_dir` respecting Rockbox markers."""
+    """Discover music under `base_dir` respecting Rockbox markers."""
     base_resolved = base_dir.resolve(strict=True)
     if not base_resolved.is_dir():
         raise NotADirectoryError(base_resolved)
@@ -1907,13 +1911,14 @@ def discover_audio_files(
             if name.startswith("._"):
                 continue
             if entry.is_dir(follow_symlinks=False):
-                if dir_path == base_resolved and nl in ALWAYS_SKIP_DIRS:
+                if dir_path == base_resolved and (
+                    nl in ALWAYS_SKIP_DIRS or nl in _SPOKEN_ROOTS
+                ):
                     continue
                 subdirs.append(Path(entry.path))
-            elif Path(name).suffix.lower() in SUPPORTED_EXTENSIONS and entry.is_file(
-                follow_symlinks=False
-            ):
-                files.append(Path(entry.path))
+            elif not nl.endswith(".m4b") and Path(nl).suffix in SUPPORTED_EXTENSIONS:
+                if entry.is_file(follow_symlinks=False):
+                    files.append(Path(entry.path))
 
         include_here = _apply_markers(inherited_include, has_ignore, has_unignore)
         if include_here:
@@ -1929,7 +1934,8 @@ def discover_audio_files(
     for sp in raw_paths:
         if sp != "/" and not _valid_path(sp):
             raise ValueError(f"Invalid scan root: {sp!r}")
-        if sp.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS:
+        first = sp.split("/", 2)[1].lower()
+        if first in ALWAYS_SKIP_DIRS or first in _SPOKEN_ROOTS:
             continue
         target = base_resolved / sp[1:]
         if not target.is_dir() or target.resolve() != target:

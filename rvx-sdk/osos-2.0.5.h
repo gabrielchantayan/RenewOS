@@ -62,6 +62,8 @@ int EQ_SettingsIdToMenuIndex(uint32_t settings_id, uint32_t *menu_index);
 int EQ_MenuIndexToSettingsId(uint32_t menu_index, uint32_t *settings_id);
 void MediaTrack_ApplyEQ(struct MediaTrack *track);
 int MediaTrack_IsReady(struct MediaTrack *track);
+void MediaTrack_ApplyAudiobookSpeed(struct MediaTrack *track);
+void Audio_RequestSpeed(uint8_t mode, int16_t value);
 void Audio_SetPlaybackSource(void *source);
 void Audio_SetPostEffectsGainQ15(struct AudioEffectsContext *context,
                                  uint32_t gain_q15);
@@ -94,9 +96,11 @@ void Audio_CommitPCMWriteBuffer(void *manager, uint32_t queue, uint32_t unused,
                                 uint32_t start_ms, uint32_t flags, uint32_t stream_id);
 void *Audio_GetPCMBufferManager(void);
 extern uint32_t Audio_CurrentStreamId;
+extern volatile uint8_t Audio_PumpCancelled;
 extern int16_t Audio_PCMBuffer0[0x2000];
 int AudioOutputQueue_Rebuild(void *queue, int keep_position, uint32_t position);
 void *AudioOutputQueue_Get(void);
+int AudioOutputQueue_GetFreeBytes(void *queue, uint32_t *bytes);
 int AudioOutputQueue_Write(void *queue, uint32_t unused, const int16_t *pcm,
                            uint32_t frames, uint32_t unused2, uint32_t tag,
                            uint32_t flags);
@@ -873,6 +877,7 @@ int MediaPlayer_IsStopped(void *player);
 void MediaPlayer_TogglePlayback(void *player);
 void *MediaPlayer_GetItemInterface(void);
 void *MediaPlayer_GetInstance(void);
+extern void *volatile MediaPlayer_Instance;
 int MediaPlayer_ClearPreparedTrack(void *player);
 int MediaPlayer_RebuildArtwork(void *player);
 int MediaPlayer_GetCurrentItem(void *player, struct MediaItem *item);
@@ -2160,6 +2165,8 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define ADDR_EQ_MenuIndexToSettingsId 0x0807bf94
 #define ADDR_MediaTrack_ApplyEQ 0x08173b48
 #define ADDR_MediaTrack_IsReady 0x0829394c
+#define ADDR_MediaTrack_ApplyAudiobookSpeed 0x08173814
+#define ADDR_Audio_RequestSpeed 0x081a6a94
 #define ADDR_Audio_SetPlaybackSource 0x081a64c4
 #define ADDR_Audio_InitEffectsChain 0x0818ced8
 #define ADDR_Audio_ProcessEffectsAndOutput 0x0818cbe0
@@ -2186,10 +2193,12 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define ADDR_Audio_CommitPCMWriteBuffer 0x08202564
 #define ADDR_Audio_GetPCMBufferManager 0x08202454
 #define ADDR_Audio_CurrentStreamId 0x08a12380
+#define ADDR_Audio_PumpCancelled 0x22008d54
 #define ADDR_Audio_PCMBuffer0 0x08ae4e00
 #define ADDR_AudioOutputQueue_Rebuild 0x220072ec
 #define ADDR_AudioOutputQueue_Read 0x22006b84
 #define ADDR_AudioOutputQueue_Get 0x22006ea8
+#define ADDR_AudioOutputQueue_GetFreeBytes 0x22006f30
 #define ADDR_AudioOutputQueue_Write 0x22006f60
 #define ADDR_AudioOutputQueue_Get_thunk 0x0802d100
 #define ADDR_AudioOutputQueue_Write_thunk 0x0802d220
@@ -2905,6 +2914,7 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define ADDR_MediaPlayer_TogglePlayback 0x08170304
 #define ADDR_MediaPlayer_GetItemInterface 0x0824ff20
 #define ADDR_MediaPlayer_GetInstance 0x08172824
+#define ADDR_MediaPlayer_Instance 0x089d2e10
 #define ADDR_MediaPlayer_ClearPreparedTrack 0x0817190c
 #define ADDR_MediaPlayer_RebuildArtwork 0x08170238
 #define ADDR_MediaPlayer_GetCurrentItem 0x0816f790
@@ -4147,6 +4157,8 @@ extern void *MeCCA_EndOfStreamSemaphore;
 #define SITE_ArtworkDatabase_FindByDbid_08046494_call 0x08046494
 #define SITE_AudioOutputQueue_SilenceFill_call 0x22006e80
 #define SITE_AudioOutputQueue_Get_call 0x0818cd7c
+#define SITE_AudioOutputQueue_Write_call 0x0818cd98
+#define SITE_MediaTrack_ApplyAudiobookSpeed_entry 0x08173814
 #define SITE_EQ_Process_slot 0x089ae0e0
 #define SITE_EQ_Reset_slot 0x089ae0d4
 #define SITE_EQ_SetPreset_Load_call 0x082735dc

@@ -391,6 +391,12 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
     return 0;
 }
 
+static uint8_t selected_speed;
+
+static int speed_panel(struct rv_panel *p, int event, int arg) {
+    return ui_speed_panel(p, event, arg, &selected_speed);
+}
+
 int main(int argc, char **argv) {
     gen_art_sunset(g_art_sunset);
     gen_art_ocean(g_art_ocean);
@@ -487,11 +493,8 @@ int main(int argc, char **argv) {
     const int pill_mid = (UI_LIST_TOP + UI_TEXT_ROW_H / 2) * UI_FB_W;
     assert(pixels[pill_mid + 280] == UI_COL_PILL_BG);
     assert(pixels[pill_mid + 5] == UI_COL_BLACK);
-    /* Exactly seven rows fit: symmetric margins and no rail. */
-    assert(pixels[pill_mid + UI_FB_W - UI_PILL_X - 1] == UI_COL_PILL_BG);
-    assert(pixels[pill_mid + UI_FB_W - UI_PILL_X] == UI_COL_BLACK);
-    for (int y = UI_LIST_TOP + UI_TEXT_ROW_H; y < UI_SCROLL_Y + UI_SCROLL_H; ++y)
-        assert(pixels[y * UI_FB_W + UI_SCROLL_X + 1] == UI_COL_BLACK);
+    assert(pixels[pill_mid + UI_PILL_X + UI_PILL_W - 1] == UI_COL_PILL_BG);
+    assert(pixels[pill_mid + UI_SCROLL_X + 1] != UI_COL_BLACK);
     hashes[0] = fb_hash(&fb);
     snprintf(path, sizeof(path), "%s/01_home.png", out_dir);
     assert(save_fb_png(path, &fb));
@@ -511,10 +514,7 @@ int main(int argc, char **argv) {
     /* 03: Settings (MENU -> Home, navigate to Settings, toggle Classic mode & back) */
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_HOME);
-    ui_shell_handle_key(&sh, UI_KEY_DOWN);
-    ui_shell_handle_key(&sh, UI_KEY_DOWN);
-    ui_shell_handle_key(&sh, UI_KEY_DOWN);
-    ui_shell_handle_key(&sh, UI_KEY_DOWN); /* Settings */
+    ui_shell_adjust(&sh, 8); /* Settings */
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
     /* Navigate to UI Mode (row 5) and test Classic toggle */
@@ -607,6 +607,27 @@ int main(int argc, char **argv) {
     assert(save_fb_png(path, &fb));
     sh.status.is_hold = 0;
 
+    ui_library_t spoken = lib;
+    ui_track_t episode = k_tracks[3];
+    episode.title = "Episode 18: Crossing the Ice";
+    episode.artist = "Field Notes";
+    episode.lossless = 0;
+    spoken.tracks = &episode;
+    spoken.track_count = 0;
+    spoken.total_tracks = 1;
+    spoken.total_albums = lib.album_count;
+    sh.lib = &spoken;
+    selected_speed = sh.settings.spoken_quarters = 5;
+    ui_shell_render(&sh, &fb);
+    snprintf(path, sizeof path, "%s/spoken.png", out_dir);
+    assert(save_fb_png(path, &fb));
+    assert(ui_panel_open(&sh, speed_panel, 0) == RV_PANEL_OK);
+    ui_shell_render(&sh, &fb);
+    snprintf(path, sizeof path, "%s/playback_speed.png", out_dir);
+    assert(save_fb_png(path, &fb));
+    assert(ui_panel_event(&sh, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE);
+    sh.lib = &lib;
+
     /* Also verify untagged Now Playing uses #000000 backdrop + #1C1C1C placeholder */
     sh.playback.track_index = 14;
     ui_shell_render(&sh, &fb);
@@ -694,6 +715,6 @@ int main(int argc, char **argv) {
         assert(save_fb_png(path, &fb));
     }
 
-    printf("sim_main: ALL assertions passed; %d 320x240 PNGs written to %s\n", SCENES + 3, out_dir);
+    printf("sim_main: ALL assertions passed; %d 320x240 PNGs written to %s\n", SCENES + 5, out_dir);
     return 0;
 }

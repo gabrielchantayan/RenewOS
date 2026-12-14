@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "music_tools.h"
 #include "player.h"
+#include "rate.h"
 #include "prefs.h"
 #include "tag_reader.h"
 #include "catalog.h"
@@ -298,6 +299,7 @@ enum { STREAM_SLOTS = 32 };
 struct stream {
     volatile uint32_t ticket;
     volatile uint32_t gains; /* Q14 track | album << 16; zero until read */
+    volatile uint8_t spoken;
     uint8_t key[MediaRecord_path_mode - MediaRecord_path + 2]; /* through present flag */
 };
 static struct stream streams[STREAM_SLOTS];
@@ -305,25 +307,37 @@ static volatile uint32_t opened;
 static volatile uint8_t mode;
 static uint32_t seen, active;
 
-static void stream_opened(unsigned id, const uint8_t *key)
+static void stream_opened(unsigned id, const uint8_t *key, unsigned kind)
 {
     if (id >= STREAM_SLOTS) return;
     struct stream *s = streams + id;
     uint32_t irq = rv_irq_save();
     s->ticket = ++opened;
+    s->spoken = spoken_kind(kind);
     if (key) memcpy(s->key, key, sizeof s->key);
     s->gains = key ? 0 : BOTH_UNITY;
     rv_irq_restore(irq);
 }
 
-static const uint8_t *shared_key(const void *source)
+int audio_spoken_stream(unsigned id)
+{
+    /* During a mid-track launch there is no OpenUpcoming ticket. In that
+     * case use only the current stream of the locked, verified spoken track. */
+    if (id >= STREAM_SLOTS) return 0;
+    return streams[id].ticket ? streams[id].spoken : id == Audio_CurrentStreamId;
+}
+
+static const uint8_t *media_record(const void *source)
 {
     /* TrackLoader accepts other playback sources too. Only MediaPlaybackSource
      * (2.0.5 constructor 082281e0, vtable literal 08228228) has a MediaItem
      * filled by 08227f30. This is a type check, not a vtable modification. */
     if (!source || RV_FIELD(source, 0, uint32_t) != 0x089a9298) return NULL;
-    const uint8_t *record = RV_FIELD(source, MediaPlaybackSource_item + MediaItem_record,
-                                     const uint8_t *);
+    return RV_FIELD(source, MediaPlaybackSource_item + MediaItem_record, const uint8_t *);
+}
+
+static const uint8_t *shared_key(const uint8_t *record)
+{
     unsigned kind = record ? record[MediaRecord_path_mode] : 0;
     return kind == RenewSharedPathMode || kind == RenewSharedLosslessPathMode
          ? record + MediaRecord_path : NULL;
@@ -336,13 +350,15 @@ uint32_t audio_upcoming(uint32_t engine, uint32_t path, uint32_t out_id, uint32_
      * formats we do not process; the independent codec library runs here. */
     void *loader = RV_FIELD(MeCCAPlayer_state, MeCCAPlayerState_track_loader, void *);
     void *source = loader ? RV_FIELD(loader, TrackLoader_source, void *) : NULL;
-    const uint8_t *key = shared_key(source);
+    const uint8_t *record = media_record(source);
+    unsigned kind = record ? RV_FIELD(record, MediaRecord_media_kind, uint32_t) : 0;
+    const uint8_t *key = shared_key(record);
     uint8_t copy[sizeof streams[0].key];
     int shared = key != NULL;
     if (shared) memcpy(copy, key, sizeof copy);
     uint32_t result = rv_hook_next(next, engine, path, out_id, params, 0, 0);
     if (result != MediaStreamOpen_Failed)
-        stream_opened(*(const uint32_t *)(uintptr_t)out_id, shared ? copy : NULL);
+        stream_opened(*(const uint32_t *)(uintptr_t)out_id, shared ? copy : NULL, kind);
     return result;
 }
 
@@ -403,11 +419,13 @@ void audio_open(void)
     rv_setting_read(g_self, KEY_AUDIO, &value, sizeof value);
     mode = value <= ALBUM ? value : OFF;
     active = UINT32_MAX;
+    rate_open();
 }
 
 void audio_close(void)
 {
     mode = OFF;
+    rate_close();
 }
 
 int panel_audio(struct rv_panel *p, int event, int arg)

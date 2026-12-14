@@ -107,7 +107,17 @@ uint16_t MediaListView_GetCount(void *view)
 }
 int MediaPlayer_IsStopped(void *p) { return !RV_FIELD(p, MediaPlayer_current_track, void *); }
 int MediaItem_IsValid(struct MediaItem *item) { return (void *)item == track + MediaTrack_item; }
-int LegacyMediaPath_Expand(const void *path, void *out) { (void)path; (void)out; abort(); }
+int LegacyMediaPath_Expand(const void *path, void *out)
+{
+    static const char *const paths[] = {"Music\\Song.mp3", "Audiobooks:Book.m4b", "/Podcasts/Show.mp3"};
+    for (unsigned i = 0; i < 3; ++i) {
+        if (path != records[i].bytes + MediaRecord_path) continue;
+        *(uint16_t *)out = 0;
+        __builtin_strcpy((char *)out + 2, paths[i]);
+        return 0;
+    }
+    abort();
+}
 void MediaOrder_Free(void *o)
 {
     if (o != &order) free(o);
@@ -317,7 +327,7 @@ int MediaEntry_Remove(struct MediaEntry *entry)
 
 static void mount(void)
 {
-    player_open(NULL);
+    player_open(NULL, NULL);
     state.count = state.native_count = 3;
     state.owner = data;
     state.generation = RV_FIELD(data, TRACK_DATA_GENERATION, uint32_t);
@@ -398,11 +408,13 @@ static void test_transport(void)
     assert(!player_seek_to(0, 12500) && !sought);
     ready = 1;
     assert(!player_seek_to(1, 12500) && !sought);
+    assert(!player_seek_serial());
     assert(player_seek_to(0, 12500) && sought == 12500);
     assert(player_seek_to(0, 60000) && sought == 59999);
     assert(player_seek(-5) && sought == 7345);
     current(2);
     assert(!player_seek_to(0, 777) && sought == 7345);
+    assert(player_seek_serial() == 3);
     player_close();
 }
 
@@ -568,6 +580,38 @@ int main(void)
     test_transport();
     test_polling();
     test_replacement();
+    setup_queue(6);
+    /* Remap native order (podcast, song, book) and opposite raw RDB order
+     * to the UI's music prefix, then book, then podcast. */
+    const char books[] = "/Podcasts/Show.mp3\0/Audiobooks/Book.m4b";
+    const struct rdb music = {
+        .track_count = 1, .tracks = (struct rdb_track[]){{0}}, .album_tracks = (uint32_t[]){0},
+        .string_pool = "/Music/Song.mp3", .string_pool_size = sizeof "/Music/Song.mp3"
+    }, speech = {
+        .track_count = 2, .tracks = (struct rdb_track[]){{0}, {.path_off = sizeof "/Podcasts/Show.mp3"}},
+        .album_tracks = (uint32_t[]){1, 0}, .string_pool = books, .string_pool_size = sizeof books
+    };
+    RV_FIELD(data, TrackData_records, void *) = &records[2];
+    RV_FIELD(&records[2], MediaRecord_next, void *) = &records[0];
+    RV_FIELD(&records[0], MediaRecord_next, void *) = &records[1];
+    RV_FIELD(&records[1], MediaRecord_media_kind, uint32_t) = MediaKind_Audiobook;
+    RV_FIELD(&records[2], MediaRecord_media_kind, uint32_t) = MediaKind_Podcast;
+    player_open(&music, &speech);
+    state.shuffle = 2;
+    state.repeat = 1;
+    assert(player_start_spoken((uint16_t[]){1, 2}, 2, 0));
+    assert(!shuffle_mode(&replacement) && !repeat_mode(player));
+    assert(state.shuffle == 2 && state.repeat == 1);
+    assert(player_queue_read(&rows, &count, &at) == 1 && count == 2 && !at);
+    assert(rows[0] == 1 && rows[1] == 2);
+    unsigned shuffle, repeat;
+    assert(!player_active_modes(&shuffle, &repeat));
+    assert(RV_FIELD(track + MediaTrack_item, MediaItem_record, void *) == &records[1]);
+    assert(player_queue_play(1));
+    assert(RV_FIELD(track + MediaTrack_item, MediaItem_record, void *) == &records[2]);
+    assert(!player_active_modes(&shuffle, &repeat));
+    invalidate(&replacement);
+    player_close();
     assert(!tick && !locked);
     return 0;
 }

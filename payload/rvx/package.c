@@ -7,6 +7,7 @@
 #include "store.h"
 #include "directory.h"
 #include "package_io.h"
+#include "rockbox_music_tree.h"
 #include "shared_path.h"
 #include "../../rvx-sdk/rv_api.h"
 #include "../../rvx-sdk/rv_debug.h"
@@ -886,6 +887,7 @@ void cfw_rvx_boot(const void *preferences)
     /* The wheel interrupt keeps the pressed buttons in WheelState; Previous
      * held at start boots without extensions. */
     if (!(*(volatile u32 *)(ADDR_WheelState + WheelState_buttons) & WheelButton_Previous)) {
+        rvx_prepare_media_folders();
         rvx_boot_log("04 RVX_BOOT: SHARED_PATHS BIND");
         if (rvx_shared_paths_bind()) {
             rvx_boot_log("05 RVX_BOOT: SHARED_LIB BIND");

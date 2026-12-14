@@ -11,9 +11,9 @@
 
 enum {
     CACHE_MAGIC = 0x43574e52u, /* "RNWC" */
-    /* Pre-v4 snapshots lack compilation and first-seen dates and could
-     * admit FLACs outside the decoder's limits. Reparse them once. */
-    CACHE_VERSION = 4u,
+    /* v4 has the same stride and first-seen dates. Reparse only spoken
+     * content and containers whose eligibility checks have changed. */
+    CACHE_VERSION = 5u,
     CACHE_BUF_SIZE = 32768,
     SPANS_PER_BLOCK = 128,
     GENERATION_STEP = 4,
@@ -40,11 +40,11 @@ struct cache_entry {
     uint16_t pregap, postgap;
     uint16_t track, tracks, disc, discs, year;
     uint16_t path_len;
-    uint8_t format, compilation;
-    uint8_t lengths[TAG_COUNT], reserved;
+    uint8_t format, flags; /* bit 0: compilation (as in v4); upper bits: day */
+    uint8_t lengths[TAG_COUNT], month;
 };
 
-_Static_assert(sizeof(struct cache_entry) == 48, "RNWC v4 entry layout");
+_Static_assert(sizeof(struct cache_entry) == 48, "RNWC v4/v5 entry layout");
 _Static_assert(SHARED_TAG_BYTES == UINT8_MAX + 1, "RNWC text lengths");
 
 /* Only the fixed header needs copying: text in an unaligned, packed
@@ -78,7 +78,7 @@ struct cache {
     uint32_t *index;
     unsigned mask, size, prefix, count;
     unsigned next, records, target;
-    uint32_t generation;
+    uint32_t generation, version;
     struct cache_page *pages;
     struct span_block *first, *last;
     int failed;
@@ -179,7 +179,7 @@ static void open_snapshot(struct cache *c, unsigned slot, struct snapshot *s)
         (bytes >= sizeof *h && (osos_file_read(file, h, sizeof *h, &got) || got != sizeof *h))) {
         c->failed = 1;
     } else if (bytes >= sizeof *h && h->magic == CACHE_MAGIC &&
-               h->version == CACHE_VERSION && h->count && h->count <= UINT16_MAX) {
+               (h->version == 4 || h->version == CACHE_VERSION) && h->count && h->count <= UINT16_MAX) {
         bytes -= sizeof *h;
         if (bytes >= h->count * sizeof(struct cache_entry) &&
             bytes <= h->count * (sizeof(struct cache_entry) + SHARED_PATH_MAX + TAG_COUNT * 255)) {
@@ -228,7 +228,9 @@ static int read_snapshot(struct cache *c, const struct snapshot *s)
         memcpy(&e, data + at, sizeof e);
         unsigned n = payload_size(&e);
         if (!e.path_len || e.path_len > SHARED_PATH_MAX || e.format >= SHARED_FORMAT_COUNT ||
-            !e.duration_ms || !e.sample_rate || !e.size || e.compilation > 1 ||
+            !e.duration_ms || !e.sample_rate || !e.size ||
+            ((e.month || e.flags > 1) && (h->version == 4 ||
+             !shared_published(e.year, e.month, e.flags >> 1))) ||
             n > bytes - at - sizeof e)
             goto bad;
         if ((e.sample_count || e.pregap || e.postgap) &&
@@ -242,6 +244,7 @@ static int read_snapshot(struct cache *c, const struct snapshot *s)
     c->records = h->count;
     c->size = bytes;
     c->generation = h->flags & ~CODEC_MASK;
+    c->version = h->version;
     return 1;
 bad:
     osos_import_free(data);
@@ -667,7 +670,7 @@ static int remember_id(struct import *scan, uint64_t id)
 }
 
 static int insert_record(struct import *scan, const char *path, struct row *row,
-                         const uint8_t *hit)
+                         const uint8_t *hit, unsigned kind)
 {
     struct cache_entry *e = &row->entry;
     struct rv_shared_stats *stats = &scan->stats;
@@ -714,8 +717,13 @@ static int insert_record(struct import *scan, const char *path, struct row *row,
     uint8_t flags = RV_FIELD(record, MediaRecord_flags_15, uint8_t);
     RV_FIELD(record, MediaRecord_flags_15, uint8_t) =
         (flags & ~(0xf8u | MediaRecordFlags15_Compilation)) |
-        (e->compilation ? MediaRecordFlags15_Compilation : 0);
-    RV_FIELD(record, MediaRecord_media_kind, uint32_t) = 1;
+        (e->flags & 1 ? MediaRecordFlags15_Compilation : 0);
+    RV_FIELD(record, MediaRecord_media_kind, uint32_t) = kind;
+    /* Shared records do not have Apple's release-date extension. Carry
+     * publication in the otherwise unused file date, never the import date. */
+    if (kind != MediaKind_Music)
+        RV_FIELD(record, MediaRecord_date_modified, uint32_t) =
+            shared_published(e->year, e->month, e->flags >> 1);
     RV_FIELD(record, MediaRecord_length_ms, uint32_t) = e->duration_ms;
     RV_FIELD(record, MediaRecord_file_size, uint32_t) = e->size;
     RV_FIELD(record, MediaRecord_sample_rate, float) = (float)e->sample_rate;
@@ -757,9 +765,77 @@ static int audio_name(void *context, const char *name, unsigned length, unsigned
     return shared_audio_type(name + extension, length - extension, scan->codecs) >= 0;
 }
 
+static int named_root(const char *path, const char *singular)
+{
+    const char *p = path + 1;
+    while (*singular)
+        if (shared_ascii_lower((uint8_t)*p++) != (unsigned)*singular++)
+            return 0;
+    if (shared_ascii_lower((uint8_t)*p) == 's')
+        p++;
+    return *p == '/';
+}
+
+static unsigned media_kind(const char *path, unsigned length, unsigned extension)
+{
+    if (named_root(path, "podcast"))
+        return MediaKind_Podcast;
+    const char *ext = path + extension;
+    if (named_root(path, "audiobook") ||
+        (length - extension == 3 && shared_ascii_lower(ext[0]) == 'm' &&
+         ext[1] == '4' && shared_ascii_lower(ext[2]) == 'b'))
+        return MediaKind_Audiobook;
+    return MediaKind_Music;
+}
+
+/* Borrow slices of the original path until cache_store copies this row.
+ * The root itself is never an album or an author. */
+static void spoken_fallbacks(struct row *row, unsigned kind, const char *path, unsigned name)
+{
+    uint8_t *n = row->entry.lengths;
+    const char **text = row->text;
+    if (n[ALBUM] && (kind == MediaKind_Podcast || n[ARTIST] || n[ALBUM_ARTIST]))
+        return;
+    unsigned first = 1;
+    while (first < name && path[first] != '/')
+        first++;
+    if (first < name)
+        first++;
+    if (kind == MediaKind_Podcast) {
+        if (!n[ALBUM]) {
+            if (first < name) {
+                unsigned end = first;
+                while (path[end] != '/')
+                    end++;
+                text[ALBUM] = path + first;
+                n[ALBUM] = end - first;
+            } else {
+                unsigned artist = n[ALBUM_ARTIST] ? ALBUM_ARTIST : ARTIST;
+                text[ALBUM] = text[artist];
+                n[ALBUM] = n[artist];
+            }
+        }
+        return;
+    }
+    unsigned parent = name - 1;
+    while (parent > first && path[parent - 1] != '/')
+        parent--;
+    if (!n[ALBUM]) {
+        text[ALBUM] = first < name ? path + parent : text[TITLE];
+        n[ALBUM] = first < name ? name - parent - 1 : n[TITLE];
+    }
+    if (!n[ARTIST] && !n[ALBUM_ARTIST] && parent > first) {
+        unsigned author = parent - 1;
+        while (author > first && path[author - 1] != '/')
+            author--;
+        text[ARTIST] = path + author;
+        n[ARTIST] = parent - author - 1;
+    }
+}
+
 static void parsed_row(struct row *row, const struct shared_track *t,
                        const char *path, unsigned length, unsigned name, unsigned extension,
-                       uint32_t stamp, uint32_t date_added)
+                       uint32_t stamp, uint32_t date_added, unsigned kind)
 {
     const char *title = t->title[0] ? t->title : path + name;
     unsigned title_len = t->title[0] ? strlen(t->title) : extension - name - 1;
@@ -774,12 +850,19 @@ static void parsed_row(struct row *row, const struct shared_track *t,
             .date_added = date_added, .stamp = stamp,
             .track = t->track, .tracks = t->tracks, .disc = t->disc, .discs = t->discs,
             .year = t->year, .path_len = length, .format = t->format,
-            .compilation = t->compilation,
+            .flags = t->compilation,
             .lengths = {title_len, strlen(t->artist), strlen(t->album_artist),
                         strlen(t->album), strlen(t->genre)},
         },
         .text = {title, t->artist, t->album_artist, t->album, t->genre},
     };
+    if (kind != MediaKind_Music) {
+        if (shared_published(t->year, t->month, t->day)) {
+            row->entry.flags |= t->day << 1;
+            row->entry.month = t->month;
+        }
+        spoken_fallbacks(row, kind, path, name);
+    }
     if (valid_trim(t->format, t->sample_count, t->postgap)) {
         row->entry.sample_count = t->sample_count;
         row->entry.pregap = t->pregap;
@@ -799,7 +882,10 @@ static int add_track(void *context, const struct osos_path *path, unsigned lengt
     const uint8_t *hit = cache_find(&scan->cache, path->text, length, e);
     /* A forced rescan bypasses cached metadata, not first-seen history. */
     uint32_t date_added = hit ? e->date_added : 0;
+    unsigned kind = media_kind(path->text, length, extension);
     if (hit && (scan->force || !date_added || e->size != metadata[0] || e->stamp != stamp ||
+        (scan->cache.version == 4 && (kind != MediaKind_Music ||
+         e->format == SHARED_AAC || e->format == SHARED_ALAC)) ||
         !shared_audio_matches(shared_audio_type(path->text + extension, length - extension,
                                                 scan->codecs), e->format)))
         hit = NULL;
@@ -818,7 +904,7 @@ static int add_track(void *context, const struct osos_path *path, unsigned lengt
         if (ok < 0 || (ok && t->size != metadata[0]))
             stats->partial |= RV_SHARED_PARTIAL_READ;
         if (ok > 0)
-            parsed_row(&row, t, path->text, length, name, extension, stamp, date_added);
+            parsed_row(&row, t, path->text, length, name, extension, stamp, date_added, kind);
         uint32_t done = now_us();
         stats->parse_us += done - next;
         next = done;
@@ -827,7 +913,7 @@ static int add_track(void *context, const struct osos_path *path, unsigned lengt
             return 0;
         }
     }
-    int stop = insert_record(scan, path->text, &row, hit);
+    int stop = insert_record(scan, path->text, &row, hit, kind);
     stats->native_us += now_us() - next;
     return stop;
 }
@@ -899,7 +985,7 @@ int rvx_shared_catalog_import(void *track_data)
     uint32_t phase = now_us();
     cache_load(&scan->cache);
     s->load_us = now_us() - phase;
-    rvx_boot_log_u32("13 CAT: CACHE VERSION", scan->cache.data ? CACHE_VERSION : 0);
+    rvx_boot_log_u32("13 CAT: CACHE VERSION", scan->cache.version);
     phase = now_us();
     enum rvx_music_tree_result result = rvx_music_tree_walk(add_track, NULL, scan, audio_name);
     s->walk_us = now_us() - phase - s->lookup_us - s->parse_us - s->native_us;

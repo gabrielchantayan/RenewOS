@@ -839,6 +839,12 @@ int main(void)
     assert(!renew_db_build(tracks, sizeof tracks / sizeof *tracks, &allocator, &blob, &bytes));
     assert(!renew_db_mount(&db, blob, bytes));
     assert(db.album_count == sizeof expected / sizeof *expected);
+    /* Album K's first and fourth tracks have different covers. */
+    reopen();
+    cache.spoken = &db;
+    expect(&db, db.album_count + 10, ART_KIND_NP, 0x001f);
+    expect(&db, db.album_count + 13, ART_KIND_NP, 0xf800);
+    assert(!writes && !renew_catalog_art_pending(&cache));
     test_scan_pages(&allocator);
     test_reuse(&db);
     test_previews(&db);

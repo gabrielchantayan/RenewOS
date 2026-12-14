@@ -114,6 +114,35 @@ static void mp3_tags(void)
     assert(rvx_shared_track_read(&path, 6, 0, &t) == 1 && !t.compilation);
 }
 
+static void mp3_dates(void)
+{
+    struct shared_track t;
+    struct osos_path path;
+    osos_path_init(&path, "/show.mp3");
+    static const uint8_t tags[] = {
+        'I','D','3',4,0,0,0,0,0,42,
+        'T','D','R','L',0,0,0,11,0,0,3,'2','0','2','4','-','0','2','-','2','9',
+        'T','D','R','C',0,0,0,11,0,0,3,'2','0','2','3','-','0','5','-','0','1',
+    };
+    memset(audio, 0, audio_size);
+    memcpy(audio, tags, sizeof tags);
+    memcpy(audio + sizeof tags, "\xff\xfb\x90\0", 4);
+    memcpy(audio + sizeof tags + 417, audio + sizeof tags, 4);
+    assert(rvx_shared_track_read(&path, 6, 0, &t) == 1);
+    assert(t.year == 2024 && t.month == 2 && t.day == 29);
+    audio[24] = '3'; /* Invalid leap date falls back to recording date. */
+    assert(rvx_shared_track_read(&path, 6, 0, &t) == 1);
+    assert(t.year == 2023 && t.month == 5 && t.day == 1);
+    audio[3] = 3;
+    memcpy(audio + 10, "TDAT\0\0\0\5\0\0\0" "3112TYER\0\0\0\5\0\0\0" "2022", 30);
+    memset(audio + 40, 0, 12);
+    assert(rvx_shared_track_read(&path, 6, 0, &t) == 1);
+    assert(t.year == 2022 && t.month == 12 && t.day == 31);
+    assert(shared_published(1970, 1, 1) == 2082844800u);
+    assert(!shared_published(2021, 2, 29) && !shared_published(2024, 4, 31));
+    assert(!shared_published(2040, 2, 7) && !shared_published(1903, 12, 31));
+}
+
 static unsigned start_atom(const char *type)
 {
     unsigned start = offset;
@@ -154,17 +183,30 @@ static void m4a_tags(void)
     unsigned minf = start_atom("minf");
     unsigned stbl = start_atom("stbl");
     unsigned stsd = start_atom("stsd");
+    put_be(audio + offset + 4, 1, 4);
     offset += 8;
     unsigned codec = start_atom("alac");
     offset += 24;
     put_be(audio + offset, 44100, 2);
     offset += 4;
+    unsigned protection = start_atom("free");
+    end_atom(protection);
     end_atom(codec);
     end_atom(stsd);
     end_atom(stbl);
     end_atom(minf);
     end_atom(mdia);
     end_atom(trak);
+    unsigned chapter = start_atom("trak");
+    unsigned chapter_mdia = start_atom("mdia");
+    unsigned chapter_handler = start_atom("hdlr");
+    offset += 8;
+    unsigned handler = offset;
+    memcpy(audio + offset, "text", 4);
+    offset += 4;
+    end_atom(chapter_handler);
+    end_atom(chapter_mdia);
+    end_atom(chapter);
     unsigned udta = start_atom("udta");
     unsigned meta = start_atom("meta");
     offset += 4;
@@ -176,6 +218,13 @@ static void m4a_tags(void)
     offset += 4;
     end_atom(data);
     end_atom(album_artist);
+    unsigned date = start_atom("\xa9" "day");
+    data = start_atom("data");
+    offset += 8;
+    memcpy(audio + offset, "2023-11-01T21:00:00Z", 20);
+    offset += 20;
+    end_atom(data);
+    end_atom(date);
     unsigned cpil = start_atom("cpil");
     data = start_atom("data");
     audio[offset + 3] = 21;
@@ -209,8 +258,24 @@ static void m4a_tags(void)
     end_atom(moov);
     assert(rvx_shared_track_read(&path, 6, 0, &t) == 1 && t.format == SHARED_ALAC);
     assert(t.compilation && !strcmp(t.album_artist, "Band") && t.duration_ms == 2321 && !t.sample_count);
-    audio[value] = 0;
+    assert(t.year == 2023 && t.month == 11 && t.day == 1);
+    osos_path_init(&path, "/song.M4B");
+    assert(rvx_shared_track_read(&path, 6, 0, &t) == 1 && t.format == SHARED_ALAC);
+    osos_path_init(&path, "/song.mP4");
+    memcpy(audio + handler, "vide", 4);
+    assert(!rvx_shared_track_read(&path, 6, 0, &t));
+    memcpy(audio + handler, "text", 4);
+    memcpy(audio + codec + 4, "enca", 4);
+    assert(!rvx_shared_track_read(&path, 6, 0, &t));
+    memcpy(audio + codec + 4, "drms", 4);
+    assert(!rvx_shared_track_read(&path, 6, 0, &t));
+    memcpy(audio + codec + 4, "Opus", 4);
+    assert(!rvx_shared_track_read(&path, 6, 0, &t));
     memcpy(audio + codec + 4, "mp4a", 4);
+    memcpy(audio + protection + 4, "sinf", 4);
+    assert(!rvx_shared_track_read(&path, 6, 0, &t));
+    memcpy(audio + protection + 4, "free", 4);
+    audio[value] = 0;
     assert(rvx_shared_track_read(&path, 6, 0, &t) == 1 && !t.compilation && t.format == SHARED_AAC);
     assert(t.pregap == 2112 && t.postgap == 448 && t.sample_count == 99840 && t.duration_ms == 2263);
     memcpy(audio + edits + 4, "edts", 4);
@@ -251,10 +316,12 @@ static void flac_tags(void)
     memcpy(audio, "fLaC", 4);
     audio[7] = 34;
     audio[42] = 0x84;
-    audio[50] = 3;
+    audio[50] = 5;
     unsigned at = 54;
     at += comment(audio + at, "ALBUM ARTIST=Band");
     at += comment(audio + at, "TRACKNUMBER=2/12");
+    at += comment(audio + at, "DATE=2018");
+    at += comment(audio + at, "ReleaseDate=20190930");
     at += comment(audio + at, "Compilation=1");
     put_be(audio + 43, at - 46, 3);
     streaminfo(96000, 2, 32, 16, 16384, 131072);
@@ -262,6 +329,7 @@ static void flac_tags(void)
     assert(rvx_shared_track_read(&path, 6, SHARED_ALLOW_FLAC, &t) == 1);
     assert(reads == 1 && t.format == SHARED_FLAC && t.duration_ms == 1000);
     assert(t.compilation && !strcmp(t.album_artist, "Band") && t.track == 2 && t.tracks == 12);
+    assert(t.year == 2019 && t.month == 9 && t.day == 30);
     audio[at - 1] = '0';
     streaminfo(192000, 2, 24, 4608, 4608, 20485);
     assert(rvx_shared_track_read(&path, 6, SHARED_ALLOW_FLAC, &t) == 1);
@@ -429,6 +497,7 @@ int main(void)
     assert(rvx_shared_track_read(&path, 6, SHARED_ALLOW_FLAC, &t) < 0 && !handles);
     missing = 0;
     mp3_tags();
+    mp3_dates();
     m4a_tags();
     flac_tags();
     ogg_tags();

@@ -1100,6 +1100,25 @@ class BuildRenewDbTests(unittest.TestCase):
             with self.assertRaises(IsADirectoryError):
                 rdb.scan_library(volume=volume)
 
+    def test_music_seed_excludes_spoken_even_with_explicit_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in (
+                "AudioBooks/A/B/a.mp3", "audiobook/b.mp3", "Podcast/c.mp3",
+                "podcasts/Show/d.mp3", "Music/loose.M4B", "Music/Podcasts/e.mp3",
+                "Podcasts Live/f.mp3",
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.assertEqual(
+                {rel for _, rel in rdb.discover_audio_files(root)},
+                {"/Music/Podcasts/e.mp3", "/Podcasts Live/f.mp3"},
+            )
+            self.assertEqual(
+                rdb.discover_audio_files(root, ["/AudioBooks/A", "/podcasts/Show"]), []
+            )
+
     def test_scan_config_never_broadens_malformed_roots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.cfg"

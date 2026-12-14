@@ -144,6 +144,39 @@ static inline uint16_t sample_row_pair(const uint16_t *top, const uint16_t *bott
                               sample_pair(bottom + x, next, wx), wy));
 }
 
+/* The front cover spans many rows of the same thumbnail, or adjacent
+ * rows of full-size art. Filter each source span horizontally only once.
+ * Short strips bound stack use and keep the two lines in cache. */
+static void scale_band(ui_fb_t *fb, int x, int y, int left, int right, int top, int bottom,
+                       const uint16_t *src, int sw, int sh, uint32_t step_x, uint32_t step_y) {
+    enum { STRIP = 32 };
+    uint32_t lines[2][STRIP];
+    for (int first = left; first < right; first += STRIP) {
+        int width = right - first < STRIP ? right - first : STRIP;
+        int next = 0;
+        uint32_t fy = top * step_y;
+        for (int dy = top; dy < bottom; ++dy, fy += step_y) {
+            int sy = (int)(fy >> 16);
+            int last = sy + (sy + 1 < sh);
+            if (next < sy) next = sy;
+            for (; next <= last; ++next) {
+                const uint16_t *row = src + next * sw;
+                uint32_t *line = lines[next & 1];
+                uint32_t fx = first * step_x;
+                for (int i = 0; i < width; ++i, fx += step_x) {
+                    int sx = (int)(fx >> 16);
+                    line[i] = sample_pair(row + sx, sx + 1 < sw, frac32(fx));
+                }
+            }
+            const uint32_t *a = lines[sy & 1], *b = lines[last & 1];
+            uint32_t wy = frac32(fy);
+            uint16_t *out = fb->pixels + (y + dy) * fb->w + (x + first);
+            for (int i = 0; i < width; ++i)
+                out[i] = compact565(lerp565(a[i], b[i], wy));
+        }
+    }
+}
+
 void ui_blit_rrect_rgb565(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
                           const uint16_t *src, int src_w, int src_h) {
     ui_blit_rrect_rgb565_clip(fb, dst_x, dst_y, dst_w, dst_h, r, src, src_w, src_h, 0, fb->w);
@@ -170,6 +203,12 @@ void ui_blit_rrect_rgb565_clip(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int
     for (int dy = top; dy < bottom; ++dy) {
         int cy = dy < dst_h / 2 ? dy : dst_h - 1 - dy;
         int inset = cy < r ? r : 0;
+        if (!inset && !same_size) {
+            int end = bottom < dst_h - r ? bottom : dst_h - r;
+            scale_band(fb, dst_x, dst_y, left, right, dy, end, src, src_w, src_h, step_x, step_y);
+            dy = end - 1;
+            continue;
+        }
         int first = left > inset ? left : inset;
         int last = right < dst_w - inset ? right : dst_w - inset;
         uint16_t *row = fb->pixels + (dst_y + dy) * fb->w;
@@ -491,8 +530,11 @@ void ui_blit_cover_perspective_refl(ui_fb_t *fb, int x0, int x1, int cy,
         }
 
         /* Reuse the scaled, shaded column before antialiasing its ends. */
-        for (int ry = 0; ry < mirror_h && ry < seam && seam + ry < fb->h; ++ry) {
-            uint32_t alpha = fade_alpha(fade, mirror_h - ry);
+        int rows = mirror_h < seam ? mirror_h : seam;
+        if (rows > fb->h - seam) rows = fb->h - seam;
+        uint32_t opacity = fade * (unsigned)mirror_h + (4u << 16);
+        for (int ry = 0; ry < rows; ++ry, opacity -= fade) {
+            uint32_t alpha = opacity >> 19;
             if (!alpha) break;
             uint16_t *dst = fb->pixels + (seam + ry) * fb->w + x;
             uint16_t c = fb->pixels[(seam - 1 - ry) * fb->w + x];

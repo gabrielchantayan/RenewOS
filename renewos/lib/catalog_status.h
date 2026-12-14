@@ -22,7 +22,7 @@ struct catalog_status {
     /* A seed fallback keeps the live failure visible, even on load success. */
     enum catalog_failure failure;
     enum catalog_failure seed_failure;
-    uint32_t tracks, fingerprint_us, build_us;
+    uint32_t tracks, shared_songs, fingerprint_us, build_us;
     bool cache_hit, seed_fallback, oversized;
 };
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "rockbox_music_tree.h"
 #include "../osos.h"
+#include "../usb_mode.h"
 #include "directory.h"
 #include "internal.h"
 #include "shared_path.h"
@@ -51,6 +52,40 @@ static int legacy_stat(struct osos_path *path, int *directory)
     if (!status && directory)
         *directory = ((const uint8_t *)stat)[0] != 0;
     return status;
+}
+
+/* cfw_settings_boot has read the runtime from volume 0 and blocks SCSI
+ * yields until cfw_usb_mode_ready, after this synchronous call. DiskClient
+ * isn't published during bootstrap. Never grant this exception after boot. */
+static int boot_volume_available(void)
+{
+    return cfw_usb_mode_status().current == USB_INACTIVE;
+}
+
+/* FAT and HFS+ resolve these names case-insensitively. Never touch an
+ * existing entry (even a regular file), or infer absence from an I/O error.
+ * No completion marker: upgrades and failed creates retry on the next boot. */
+void rvx_prepare_media_folders(void)
+{
+    static const char *const roots[] = {
+        "/Music", "/Audiobooks", "/Podcasts", "/Playlists", "/Recordings",
+    };
+    typedef int (*directory_fn)(const char *, uint32_t);
+    unsigned checked = 0, created = 0;
+    for (unsigned i = 0; i < sizeof roots / sizeof *roots && boot_volume_available(); i++) {
+        struct osos_path path;
+        osos_path_init(&path, roots[i]);
+        int status = legacy_stat(&path, NULL);
+        if (status == LEGACY_NOT_FOUND && boot_volume_available()) {
+            status = ((directory_fn)OSOS_DIRECTORY_CREATE_WITH_PARENTS)(roots[i], 0);
+            if (!status)
+                created |= 1u << i;
+        }
+        if (status)
+            rvx_boot_log_pair("MEDIA: ROOT STATUS", i, (uint32_t)status);
+        checked++;
+    }
+    rvx_boot_log_pair("MEDIA: CHECKED CREATED-MASK", checked, created);
 }
 
 /* Rockbox's file_exists recognizes either a directory or a regular marker.

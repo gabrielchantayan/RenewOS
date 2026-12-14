@@ -102,9 +102,11 @@ typedef struct {
 } ui_shortcuts_t;
 
 typedef struct {
-    uint8_t version;
-    uint8_t hidden[2]; /* Home, Music; one bit per menu item, not per visible row */
+    uint16_t version;
+    uint16_t hidden[2]; /* Home, Music; one bit per menu item, not per visible row */
 } ui_menus_t;
+
+enum ui_spoken_menu { UI_SPOKEN_NONE, UI_BOOKS, UI_PODCASTS };
 
 typedef enum {
     UI_APPEARANCE_PRESET,
@@ -186,6 +188,10 @@ typedef struct {
     uint16_t           album_count;
     const ui_track_t  *tracks;
     uint16_t           track_count;
+    /* Music occupies the prefix of both arrays. Player/queue IDs also
+     * address the spoken tail; music-only views never index that tail. */
+    uint16_t           total_tracks, total_albums;
+    const struct rdb  *spoken;
     const uint16_t    *title_order;
     const uint16_t    *album_order;
     const uint16_t    *flow_order;
@@ -223,6 +229,7 @@ typedef struct {
     uint8_t continuous;    /* zero: restrict album playback to its own tracks */
     uint8_t classic_mode;  /* 0=RenewOS, 1=Classic */
     uint8_t reduce_motion;
+    uint8_t spoken_quarters;
     ui_wheel_prefs_t wheel;
     int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
     ui_appearance_t appearance;
@@ -275,6 +282,7 @@ typedef struct {
     unsigned            current;     /* queue position, not the song ID */
     ui_index_t          target;      /* held selection: song IDs or album IDs */
     uint8_t             target_albums;
+    uint8_t             cf_half_step;
     uint32_t            random_state; /* browse actions only, independent of player shuffle */
 } ui_shell_t;
 
@@ -289,6 +297,10 @@ void ui_panel_position(ui_shell_t *sh);
 void ui_show_album(ui_shell_t *sh, unsigned album);
 void ui_show_artist(ui_shell_t *sh, unsigned artist);
 const char *ui_browse_label(const ui_shell_t *sh, int row);
+ui_index_t ui_browse_index(const ui_shell_t *sh);
+enum ui_spoken_menu ui_home_spoken(const ui_shell_t *sh);
+const char *ui_rate_label(unsigned quarters);
+int ui_speed_panel(struct rv_panel *p, int event, int arg, uint8_t *quarters);
 
 /* Missing, malformed and unsupported records restore Original, not partial overrides. */
 void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);

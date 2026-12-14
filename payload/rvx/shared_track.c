@@ -96,8 +96,52 @@ static int is_text(const char *s, const char *ascii, unsigned len)
 }
 
 enum tag {
-    TITLE, ALBUM, ARTIST, ALBUM_ARTIST, GENRE, TRACK, TRACKS, DISC, DISCS, YEAR, COMPILATION, USER_TEXT
+    TITLE, ALBUM, ARTIST, ALBUM_ARTIST, GENRE, TRACK, TRACKS, DISC, DISCS, YEAR, COMPILATION,
+    RELEASE_DATE, USER_TEXT, DAY_MONTH
 };
+
+static unsigned digits(const uint8_t *data, unsigned n)
+{
+    unsigned value = 0;
+    while (n--) {
+        if (*data < '0' || *data > '9')
+            return 0;
+        value = value * 10 + *data++ - '0';
+    }
+    return value;
+}
+
+static void date_tag(struct shared_track *t, enum tag what, const uint8_t *data, unsigned len)
+{
+    if (len < 4)
+        return;
+    /* ID3v2.3 splits DDMM and TYER, in either order. */
+    if (what == DAY_MONTH) {
+        if (len == 4 && !t->month) {
+            t->day = digits(data, 2);
+            t->month = digits(data + 2, 2);
+        }
+        return;
+    }
+    unsigned year = digits(data, 4);
+    if (!year)
+        return;
+    if (!t->year)
+        t->year = year;
+    unsigned sep = len > 4 && data[4] == '-';
+    unsigned end = 8 + 2 * sep;
+    if (len < end || (sep && data[7] != '-') ||
+        (len > end && data[end] != 'T' && data[end] != ' '))
+        return;
+    unsigned month = digits(data + 4 + sep, 2);
+    unsigned day = digits(data + 6 + 2 * sep, 2);
+    if (shared_published(year, month, day) &&
+        (what == RELEASE_DATE || !shared_published(t->year, t->month, t->day))) {
+        t->year = year;
+        t->month = month;
+        t->day = day;
+    }
+}
 
 static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data, unsigned len)
 {
@@ -127,7 +171,11 @@ static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data,
                          is_text(flag, "yes", len - i);
         return;
     }
-    uint16_t *number[] = { &t->track, &t->tracks, &t->disc, &t->discs, &t->year };
+    if (what == YEAR || what == RELEASE_DATE || what == DAY_MONTH) {
+        date_tag(t, what, data + i, len - i);
+        return;
+    }
+    uint16_t *number[] = { &t->track, &t->tracks, &t->disc, &t->discs };
     for (; i < len && data[i] >= '0' && data[i] <= '9'; i++) {
         value = value * 10 + data[i] - '0';
         if (value > UINT16_MAX)
@@ -228,7 +276,7 @@ static int vorbis(struct packet *p, struct shared_track *t)
 {
     static const char *const keys[] = {
         "TITLE", "ALBUM", "ARTIST", "ALBUMARTIST", "GENRE", "TRACKNUMBER",
-        "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "DATE", "COMPILATION"
+        "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "DATE", "COMPILATION", "RELEASEDATE"
     };
     uint32_t vendor, count;
     if (!le_word(p, &vendor) || !packet_read(p, NULL, vendor) || !le_word(p, &count) || count > 4096)
@@ -445,21 +493,25 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
                 }
             }
         }
-        /* Some writers store the explicit flag as a TXXX description
-         * and value, rather than a TCMP frame. Both are ASCII tokens. */
+        /* Some writers store flags and dates in TXXX description/value pairs. */
         if (what == USER_TEXT) {
             if (!code) {
-                if (!is_text((const char *)text, "TCMP", end) &&
-                    !is_text((const char *)text, "COMPILATION", end))
+                if (is_text((const char *)text, "RELEASEDATE", end))
+                    what = RELEASE_DATE;
+                else if (is_text((const char *)text, "DATE", end))
+                    what = YEAR;
+                else if (is_text((const char *)text, "TCMP", end) ||
+                         is_text((const char *)text, "COMPILATION", end))
+                    what = COMPILATION;
+                else
                     return;
-                what = COMPILATION;
                 end = 0;
                 continue;
             }
             if (code > 127 || end >= sizeof "COMPILATION" - 1)
                 return;
         }
-        if (what == COMPILATION && !end && code == 0xfeff)
+        if (!end && code == 0xfeff)
             continue;
         if (!code || (code >= 0xd800 && code <= 0xdfff))
             break;
@@ -481,7 +533,7 @@ static void id3_tags(struct input *in, const uint8_t h[10], struct shared_track 
     static const char ids[][4] = {
         {'T','I','T','2'}, {'T','A','L','B'}, {'T','P','E','1'}, {'T','P','E','2'},
         {'T','C','O','N'}, {'T','R','C','K'}, {0}, {'T','P','O','S'}, {0}, {'T','D','R','C'},
-        {'T','C','M','P'}, {'T','X','X','X'},
+        {'T','C','M','P'}, {'T','D','R','L'}, {'T','X','X','X'}, {'T','D','A','T'},
     };
     if ((h[3] != 3 && h[3] != 4) || (h[5] & 0x80))
         return;
@@ -610,14 +662,11 @@ static int find_box(struct input *in, struct span parent, uint32_t wanted, struc
     return 0;
 }
 
-static int m4a_track(struct input *in, struct span track, struct shared_track *t, uint64_t *samples)
+static int m4a_track(struct input *in, struct span mdia, struct shared_track *t, uint64_t *samples)
 {
-    struct span mdia, hdlr, mdhd, minf, stbl, stsd, sample;
+    struct span mdhd, minf, stbl, stsd, sample;
     uint8_t raw[32];
-    if (!find_box(in, track, ATOM('m','d','i','a'), &mdia) ||
-        !find_box(in, mdia, ATOM('h','d','l','r'), &hdlr) || hdlr.end - hdlr.at < 12 ||
-        !read_at(in, hdlr.at, raw, 12) || memcmp(raw + 8, "soun", 4) ||
-        !find_box(in, mdia, ATOM('m','d','h','d'), &mdhd) || mdhd.end - mdhd.at < 20 ||
+    if (!find_box(in, mdia, ATOM('m','d','h','d'), &mdhd) || mdhd.end - mdhd.at < 20 ||
         !read_at(in, mdhd.at, raw, 20) || raw[0] > 1)
         return 0;
     uint32_t scale = be(raw + 12, 4);
@@ -630,12 +679,13 @@ static int m4a_track(struct input *in, struct span track, struct shared_track *t
     }
     if (!find_box(in, mdia, ATOM('m','i','n','f'), &minf) ||
         !find_box(in, minf, ATOM('s','t','b','l'), &stbl) ||
-        !find_box(in, stbl, ATOM('s','t','s','d'), &stsd) || stsd.end - stsd.at < 8)
+        !find_box(in, stbl, ATOM('s','t','s','d'), &stsd) || stsd.end - stsd.at < 8 ||
+        !read_at(in, stsd.at + 4, raw, 4) || be(raw, 4) != 1)
         return 0;
     stsd.at += 8;
     uint32_t codec;
-    if (!box(in, &stsd, &codec, &sample) || sample.end - sample.at < 28 ||
-        !read_at(in, sample.at + 24, raw, 4))
+    if (!box(in, &stsd, &codec, &sample) || stsd.at != stsd.end || sample.end - sample.at < 28 ||
+        !read_at(in, sample.at, raw, 28))
         return 0;
     if (codec == ATOM('m','p','4','a'))
         t->format = SHARED_AAC;
@@ -643,7 +693,18 @@ static int m4a_track(struct input *in, struct span track, struct shared_track *t
         t->format = SHARED_ALAC;
     else
         return 0;
-    t->sample_rate = be(raw, 2);
+    t->sample_rate = be(raw + 24, 2);
+    /* Reject protected sample entries even if the outer fourcc claims AAC. */
+    unsigned version = be(raw + 8, 2), header = version ? 44 : 28;
+    if (version > 1 || sample.end - sample.at < header)
+        return 0;
+    sample.at += header;
+    while (sample.at < sample.end) {
+        struct span child;
+        uint32_t type;
+        if (!box(in, &sample, &type, &child) || type == ATOM('s','i','n','f'))
+            return 0;
+    }
     t->duration_ms = millis(duration, scale);
     *samples = t->format == SHARED_AAC && scale == t->sample_rate ? duration : 0;
     return t->sample_rate && t->duration_ms;
@@ -688,17 +749,33 @@ static int m4a(struct input *in, struct shared_track *t)
         ATOM(0xa9,'g','e','n'), ATOM('t','r','k','n'), 0, ATOM('d','i','s','k'), 0, ATOM(0xa9,'d','a','y'),
         ATOM('c','p','i','l'),
     };
-    struct span moov, track;
+    struct span moov, track = {0};
     if (!find_box(in, (struct span){0, in->size}, ATOM('m','o','o','v'), &moov))
         return 0;
     struct span child = moov;
     uint32_t type;
-    int ok = 0;
     uint64_t samples = 0;
-    while (box(in, &child, &type, &track))
-        if (type == ATOM('t','r','a','k') && (ok = m4a_track(in, track, t, &samples)))
-            break;
-    if (!ok)
+    /* Inspect the whole movie: audio can precede video or protected tracks.
+     * A separate text chapter track is normal in unprotected M4B files. */
+    while (child.at < child.end) {
+        struct span part, mdia, hdlr;
+        if (!box(in, &child, &type, &part))
+            return 0;
+        if (type != ATOM('t','r','a','k'))
+            continue;
+        uint8_t handler[4];
+        if (!find_box(in, part, ATOM('m','d','i','a'), &mdia) ||
+            !find_box(in, mdia, ATOM('h','d','l','r'), &hdlr) || hdlr.end - hdlr.at < 12 ||
+            !read_at(in, hdlr.at + 8, handler, 4))
+            return 0;
+        if (!memcmp(handler, "text", 4) || !memcmp(handler, "sbtl", 4) ||
+            !memcmp(handler, "subt", 4) || !memcmp(handler, "meta", 4))
+            continue;
+        if (memcmp(handler, "soun", 4) || track.end || !m4a_track(in, mdia, t, &samples))
+            return 0;
+        track = part;
+    }
+    if (!track.end)
         return 0;
     struct span udta, meta, ilst, item, data;
     if (!find_box(in, moov, ATOM('u','d','t','a'), &udta) ||

@@ -12,7 +12,7 @@
 static const char *const catalogs[] = {"catalog.db", "catalog.bak"};
 enum { SNAPSHOT_SLOTS = sizeof catalogs / sizeof *catalogs };
 #define RESERVE (256u * 1024u)
-#define SNAPSHOT_MAGIC 0x33434e52u /* RNC3: compilation-aware, explicit seed identity */
+#define SNAPSHOT_MAGIC 0x34434e52u /* RNC4: pre-split snapshots may include spoken paths */
 
 struct stamp {
     uint32_t magic, seed_crc, count, records, labels, apple_time, apple_size, seed_size;
@@ -32,6 +32,7 @@ const struct catalog_status *renew_catalog_status(void)
 
 struct source {
     void *owner, *record;
+    bool spoken;
     struct rdb_track_input input;
     char path[258], title[256], artist[256], display[256], album[256], genre[256], kind[64];
 };
@@ -105,10 +106,24 @@ static void file_stamp(const char *name, uint32_t *time, uint32_t *bytes)
     }
 }
 
+static uint8_t spoken_kind(const void *record)
+{
+    if (!RV_FIELD(record, MediaRecord_path + 37, uint8_t))
+        return 0;
+    /* Podcast can also be set on a movie or iTunes U item. Only tolerate
+     * the generic audio bit alongside one unambiguous spoken kind. */
+    switch (RV_FIELD(record, MediaRecord_media_kind, uint32_t) & ~MediaKind_Music) {
+    case MediaKind_Audiobook: return RDB_TRACK_FLAG_AUDIOBOOK;
+    case MediaKind_Podcast: return RDB_TRACK_FLAG_PODCAST;
+    default: return 0;
+    }
+}
+
 static int song(const void *record)
 {
     uint32_t kind = RV_FIELD(record, MediaRecord_media_kind, uint32_t);
-    if ((kind && !(kind & MediaKind_Music)) || !RV_FIELD(record, MediaRecord_path + 37, uint8_t))
+    if ((kind && !(kind & MediaKind_Music)) || (kind & (MediaKind_Podcast | MediaKind_Audiobook)) ||
+        !RV_FIELD(record, MediaRecord_path + 37, uint8_t))
         return 0;
     uint8_t mode = RV_FIELD(record, MediaRecord_path_mode, uint8_t);
     if (mode == RenewSharedPathMode || mode == RenewSharedLosslessPathMode)
@@ -173,16 +188,19 @@ static enum catalog_failure identify(void *owner, struct stamp *stamp, uint64_t 
          r = RV_FIELD(r, MediaRecord_next, void *)) {
         if (!left-- || RV_FIELD(r, MediaRecord_track_data, void *) != owner)
             return CATALOG_INVALID_SOURCE;
+        uint8_t mode = RV_FIELD(r, MediaRecord_path_mode, uint8_t);
+        int imported = mode == RenewSharedPathMode || mode == RenewSharedLosslessPathMode;
+        if (imported)
+            shared += RV_FIELD(r, MediaRecord_file_size, uint32_t);
         if (!song(r))
             continue;
         if (++stamp->count > CATALOG_MAX_TRACKS)
             continue; /* Count the rest for diagnostics without hashing them. */
-        uint8_t mode = RV_FIELD(r, MediaRecord_path_mode, uint8_t);
-        if (mode != RenewSharedPathMode && mode != RenewSharedLosslessPathMode) {
+        if (imported) {
+            ++last_load.shared_songs;
+        } else {
             apple = 1;
             hash = (hash ^ rdb_crc32((const uint8_t *)r + MediaRecord_path, 38)) * 16777619u;
-        } else {
-            shared += RV_FIELD(r, MediaRecord_file_size, uint32_t);
         }
         /* Shared dbids identify the entire path. Native token numbers, on the
          * other hand, can be identical after a same-length title change. */
@@ -255,12 +273,70 @@ static int tag(const struct source *s, const void *record, unsigned field,
     return 1;
 }
 
+/* Apple release dates and shared spoken dates are HFS seconds. From
+ * 1904 to the uint32_t rollover in 2040 every fourth year is a leap year. */
+static uint32_t publication_date(uint32_t seconds)
+{
+    if (!seconds)
+        return 0;
+    static const uint8_t lengths[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    unsigned days = seconds / 86400u;
+    unsigned year = 1904 + days / 1461u * 4;
+    days %= 1461u;
+    if (days >= 366) {
+        days -= 366;
+        year += 1 + days / 365;
+        days %= 365;
+    }
+    for (unsigned m = 0; m < 12; m++) {
+        unsigned n = lengths[m] + (m == 1 && !(year % 4));
+        if (days < n)
+            return year * 10000 + (m + 1) * 100 + days + 1;
+        days -= n;
+    }
+    return 0;
+}
+
+static void spoken_tags(struct source *s, const void *record, uint8_t mode)
+{
+    struct rdb_track_input *in = &s->input;
+    uint8_t kind = spoken_kind(record);
+    in->flags |= kind;
+    uint32_t seconds = 0;
+    if (mode == RenewSharedPathMode || mode == RenewSharedLosslessPathMode) {
+        /* The importer already fills missing shared tags from the original
+         * folder hierarchy. Never interpret Apple's Fxx folders as authors. */
+        seconds = RV_FIELD(record, MediaRecord_date_modified, uint32_t);
+    } else {
+        const void *extra = RV_FIELD(record, MediaRecord_extension, void *);
+        if (extra) {
+            seconds = RV_FIELD(extra, SongRecordExtension_release_date, uint32_t);
+            if (!*s->album && kind == RDB_TRACK_FLAG_PODCAST)
+                tag(s, extra, SongRecordExtension_series_name, TrackData_series_name_cache,
+                    s->album, sizeof s->album);
+        }
+    }
+    in->published = publication_date(seconds);
+    if (!*s->album) {
+        if (kind == RDB_TRACK_FLAG_PODCAST && (*s->display || *s->artist))
+            in->album = *s->display ? s->display : s->artist;
+        else if (*s->title)
+            in->album = s->title;
+        else {
+            in->album = s->path;
+            for (const char *p = s->path; *p; p++)
+                if (*p == '/')
+                    in->album = p + 1;
+        }
+    }
+}
+
 static const struct rdb_track_input *next_record(void *ctx, uint32_t index)
 {
     (void)index;
     struct source *s = ctx;
     void *r = s->record;
-    while (r && !song(r))
+    while (r && !(s->spoken ? spoken_kind(r) : song(r)))
         r = RV_FIELD(r, MediaRecord_next, void *);
     if (!r || !player_path(r, s->path))
         return NULL;
@@ -281,7 +357,9 @@ static const struct rdb_track_input *next_record(void *ctx, uint32_t index)
                     !rdb_strcasecmp_utf8(ext, "wav") ? RDB_CODEC_WAV :
                     !rdb_strcasecmp_utf8(ext, "aiff") || !rdb_strcasecmp_utf8(ext, "aif") ? RDB_CODEC_AIFF :
                     mode == RenewSharedLosslessPathMode || !strcmp(s->kind, "Apple Lossless audio file") ? RDB_CODEC_ALAC :
-                    !rdb_strcasecmp_utf8(ext, "m4a") || !rdb_strcasecmp_utf8(ext, "aac") ? RDB_CODEC_AAC :
+                    !rdb_strcasecmp_utf8(ext, "m4a") || !rdb_strcasecmp_utf8(ext, "aac") ||
+                    (s->spoken && (!rdb_strcasecmp_utf8(ext, "m4b") ||
+                                   !rdb_strcasecmp_utf8(ext, "mp4"))) ? RDB_CODEC_AAC :
                     !strcmp(s->kind, "Opus audio file") ? RDB_CODEC_OPUS :
                     !strcmp(s->kind, "Ogg Vorbis audio file") ? RDB_CODEC_OGG : RDB_CODEC_UNKNOWN;
     int lossless = codec == RDB_CODEC_FLAC || codec == RDB_CODEC_ALAC ||
@@ -297,6 +375,8 @@ static const struct rdb_track_input *next_record(void *ctx, uint32_t index)
         .disc_number = RV_FIELD(r, MediaRecord_disc_number, uint16_t),
         .year = RV_FIELD(r, MediaRecord_year, uint16_t),
     };
+    if (s->spoken)
+        spoken_tags(s, r, mode);
     return &s->input;
 }
 
@@ -393,23 +473,13 @@ static void persist(rv_extension_handle self, struct snapshot *next, unsigned ta
         rv_file_delete(self, catalogs[target]);
 }
 
-static enum catalog_failure build_catalog(rv_extension_handle self, void *owner,
-                                          uint32_t count, const struct rdb *seed,
-                                          struct rdb *db, uint8_t **blob)
+static enum catalog_failure build_stream(rv_extension_handle self, rdb_source_fn read,
+                                         void *src, uint32_t count, const struct rdb *seed,
+                                         struct rdb *db, uint8_t **blob)
 {
-    struct source *src = count ? allocate(self, sizeof *src) : NULL;
-    if (count && !src)
-        return CATALOG_NO_MEMORY;
-    if (src) {
-        src->owner = owner;
-        src->record = RV_FIELD(owner, TrackData_records, void *);
-    }
     struct rdb_allocator alloc = {allocate, release, self};
     size_t len;
-    enum rdb_status status = renew_db_build_stream(next_record, src, count, seed,
-                                                   &alloc, blob, &len);
-    if (src)
-        rv_free(self, src);
+    enum rdb_status status = renew_db_build_stream(read, src, count, seed, &alloc, blob, &len);
     if (status == RDB_ERR_NOMEM)
         return CATALOG_NO_MEMORY;
     if (status == RDB_ERR_OVERFLOW)
@@ -422,6 +492,97 @@ static enum catalog_failure build_catalog(rv_extension_handle self, void *owner,
         return CATALOG_INVALID_DB;
     }
     return CATALOG_OK;
+}
+
+static enum catalog_failure build_catalog(rv_extension_handle self, void *owner, bool spoken,
+                                          uint32_t count, const struct rdb *seed,
+                                          struct rdb *db, uint8_t **blob)
+{
+    struct source *src = count ? allocate(self, sizeof *src) : NULL;
+    if (count && !src)
+        return CATALOG_NO_MEMORY;
+    if (src) {
+        src->owner = owner;
+        src->record = RV_FIELD(owner, TrackData_records, void *);
+        src->spoken = spoken;
+    }
+    enum catalog_failure result = build_stream(self, next_record, src, count, seed, db, blob);
+    if (src)
+        rv_free(self, src);
+    return result;
+}
+
+int renew_spoken_load(rv_extension_handle self, struct rdb *db, uint8_t **blob)
+{
+    *db = (struct rdb){0};
+    *blob = NULL;
+    void *owner = player_track_data();
+    if (!owner)
+        return 1;
+    uint32_t left = RV_FIELD(owner, TrackData_record_count, uint32_t);
+    uint32_t count = 0;
+    for (void *r = RV_FIELD(owner, TrackData_records, void *); r;
+         r = RV_FIELD(r, MediaRecord_next, void *)) {
+        if (!left-- || RV_FIELD(r, MediaRecord_track_data, void *) != owner)
+            return 0;
+        if (spoken_kind(r) && ++count > CATALOG_MAX_TRACKS)
+            return 0;
+    }
+    return !left && (!count || build_catalog(self, owner, true, count, NULL, db, blob) == CATALOG_OK);
+}
+
+/* Older library.db files indexed all shared audio as music. Keep the
+ * original read-only; rebuild only a mixed seed actually used as fallback. */
+static bool seed_song(const struct rdb *seed, const struct rdb_track *t)
+{
+    if (t->flags & RDB_TRACK_FLAG_SPOKEN)
+        return false;
+    const char *path = rdb_str(seed, t->path_off);
+    size_t n = strlen(path);
+    if (n >= 4 && !rdb_strcasecmp_utf8(path + n - 4, ".m4b"))
+        return false;
+    if (*path == '/')
+        path++;
+    char root[sizeof "audiobooks"];
+    unsigned i = 0;
+    while (i < sizeof root - 1 && path[i] && path[i] != '/') {
+        root[i] = path[i];
+        i++;
+    }
+    if (path[i] != '/')
+        return true;
+    root[i] = 0;
+    return rdb_strcasecmp_utf8(root, "audiobooks") && rdb_strcasecmp_utf8(root, "audiobook") &&
+           rdb_strcasecmp_utf8(root, "podcasts") && rdb_strcasecmp_utf8(root, "podcast");
+}
+
+struct seed_reader {
+    const struct rdb *db;
+    uint32_t pos;
+    struct rdb_track_input input;
+};
+
+static const struct rdb_track_input *next_seed_song(void *ctx, uint32_t index)
+{
+    (void)index;
+    struct seed_reader *s = ctx;
+    const struct rdb *db = s->db;
+    const struct rdb_track *t;
+    do {
+        t = &db->tracks[s->pos++];
+    } while (!seed_song(db, t));
+    const struct rdb_album *a = &db->albums[t->album_id];
+    s->input = (struct rdb_track_input){
+        .path = rdb_str(db, t->path_off), .title = rdb_str(db, t->title_off),
+        .artist = rdb_str(db, t->artist_off), .album_artist = rdb_str(db, t->album_artist_off),
+        .album = rdb_str(db, t->album_off), .genre = rdb_str(db, t->genre_off),
+        .duration_ms = t->duration_ms, .sample_rate = t->sample_rate,
+        .disc_number = t->disc_number, .track_number = t->track_number, .year = t->year,
+        .bitrate_kbps = t->bitrate_kbps, .bit_depth = t->bit_depth, .codec = t->codec,
+        .flags = t->flags, .art_kind = a->art_kind, .art_path = rdb_str(db, a->art_str_off),
+        .art_offset = a->art_offset, .art_length = a->art_length,
+    };
+    return &s->input;
 }
 
 int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
@@ -479,7 +640,7 @@ int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
 
     if (!*blob && available) {
         uint32_t start = Clock_GetMicroseconds();
-        last_load.failure = build_catalog(self, owner, next.source.count,
+        last_load.failure = build_catalog(self, owner, false, next.source.count,
                                           original ? &seed : NULL, db, blob);
         last_load.build_us = Clock_GetMicroseconds() - start;
         if (*blob) {
@@ -489,15 +650,23 @@ int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
                 persist(self, &next, target, db);
         }
     }
-    if (original) {
-        if (*blob)
-            rv_free(self, original);
-        else {
+    if (original && !*blob) {
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < seed.track_count; i++)
+            count += seed_song(&seed, &seed.tracks[i]);
+        if (count == seed.track_count) {
             *blob = original;
             *db = seed;
-            last_load.seed_fallback = true;
+            original = NULL;
+        } else {
+            struct seed_reader reader = {.db = &seed};
+            last_load.seed_failure = build_stream(self, next_seed_song, &reader, count,
+                                                  NULL, db, blob);
         }
+        last_load.seed_fallback = *blob != NULL;
     }
+    if (original)
+        rv_free(self, original);
     if (!owner && *blob)
         last_load.tracks = db->track_count;
     if (!*blob) {

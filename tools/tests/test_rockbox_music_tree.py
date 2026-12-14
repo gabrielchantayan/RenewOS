@@ -96,6 +96,7 @@ class RockboxMusicTreeTests(unittest.TestCase):
                 check=True,
             )
             for scenario in (
+                "provision",
                 "marker-inheritance",
                 "visitor-cancellation",
                 "poll-cancellation",

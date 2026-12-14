@@ -15,7 +15,7 @@ static inline uint16_t ui_blend565_32(uint16_t dst, uint16_t src, uint32_t a32) 
     if (a32 >= 32u) return src;
     uint32_t d = ((uint32_t)dst | ((uint32_t)dst << 16)) & 0x07E0F81Fu;
     uint32_t s = ((uint32_t)src | ((uint32_t)src << 16)) & 0x07E0F81Fu;
-    uint32_t r = ((d * (32u - a32) + s * a32) >> 5) & 0x07E0F81Fu;
+    uint32_t r = (((d << 5) + (s - d) * a32) >> 5) & 0x07E0F81Fu;
     return (uint16_t)(r | (r >> 16));
 }
 

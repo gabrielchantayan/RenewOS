@@ -37,6 +37,9 @@
 #include "ui_font.h"
 #include "volume.h"
 #include "display.h"
+#include "jump.h"
+#include "spoken.h"
+#include "rate.h"
 #include "player.h"
 #include "prefs.h"
 #include "../../../payload/usb_mode.h"
@@ -65,6 +68,9 @@ static struct art_worker *g_art_worker;
 static uint8_t           *g_db_blob;
 static uint64_t           g_shared_bytes;
 static struct rdb         g_db;
+static struct rdb         g_spoken;
+static uint8_t           *g_spoken_blob;
+static unsigned           g_books;
 static uint8_t            g_db_mounted;
 
 static const char       **g_artists;
@@ -83,6 +89,7 @@ static uint32_t           g_status_at, g_overlay_at, g_notice_at;
 static uint8_t            g_open, g_frame_ready, g_button_down, g_launch_blocked;
 static uint32_t           g_player_at;
 static struct display_motion g_motion;
+static struct jump_hold g_jump;
 static struct catalog_art_cache g_art_cache;
 static uint32_t           g_last_input;
 static unsigned           g_prime_total;
@@ -101,19 +108,23 @@ static unsigned destination_id;
 static void notice(const char *text);
 
 const struct rdb *music_db(void) { return g_db_mounted ? &g_db : NULL; }
+const struct rdb *spoken_db(void) { return g_db_mounted ? &g_spoken : NULL; }
+unsigned music_count(void) { return g_lib.track_count; }
+unsigned media_count(void) { return g_lib.total_tracks; }
 const ui_shell_t *music_shell(void) { return &g_shell; }
 const struct catalog_art_cache *music_art(void) { return &g_art_cache; }
 const char *music_state(void) { return g_library_issue ? g_library_issue : "OK"; }
 
 const struct rdb_track *music_track(unsigned id)
 {
-    return id < g_lib.track_count ? &g_db.tracks[g_db.album_tracks[id]] : NULL;
+    if (id < music_count()) return &g_db.tracks[g_db.album_tracks[id]];
+    return id < media_count() ? &g_spoken.tracks[g_spoken.album_tracks[id - music_count()]] : NULL;
 }
 
 const char *music_path(unsigned id)
 {
     const struct rdb_track *track = music_track(id);
-    return track ? rdb_str(&g_db, track->path_off) : NULL;
+    return track ? rdb_str(id < music_count() ? &g_db : &g_spoken, track->path_off) : NULL;
 }
 
 void music_show_album(unsigned album) { destination = SHOW_ALBUM; destination_id = album; }
@@ -150,6 +161,10 @@ static void free_library_state(void)
         rv_free(g_self, g_db_blob);
         g_db_blob = NULL;
     }
+    if (g_spoken_blob) rv_free(g_self, g_spoken_blob);
+    g_spoken_blob = NULL;
+    g_spoken = (struct rdb){0};
+    g_books = 0;
     g_shared_bytes = 0;
     g_db_mounted = 0u;
     memset(&g_db, 0, sizeof(g_db));
@@ -174,6 +189,7 @@ static void release_resources(void)
         NowPlayingModel_RestartIdleTimer(NowPlayingModel_Instance);
     g_idle_suspended = 0;
     g_button_down = 0;
+    jump_cancel(&g_jump);
     g_motion = (struct display_motion){0};
     renew_catalog_art_reset(&g_art_cache);
     g_frame_ready = 0u;
@@ -201,6 +217,28 @@ static void release_resources(void)
     }
 }
 
+/* Keep one player namespace while browsing each catalog independently. */
+static void map_media(const struct rdb *db, unsigned albums, unsigned tracks)
+{
+    for (unsigned i = 0; i < db->album_count; ++i) {
+        const struct rdb_album *a = &db->albums[i];
+        g_albums[albums + i] = (ui_album_t){
+            .title = rdb_str(db, a->name_off),
+            .album_artist = rdb_str(db, db->album_artists[a->album_artist_id].name_off),
+            .year = a->year, .first_track = tracks + a->first_track_idx, .track_count = a->track_count
+        };
+    }
+    for (unsigned i = 0; i < db->track_count; ++i) {
+        const struct rdb_track *t = &db->tracks[db->album_tracks[i]];
+        g_tracks[tracks + i] = (ui_track_t){
+            .title = rdb_str(db, t->title_off), .artist = rdb_str(db, t->artist_off),
+            .album_index = albums + t->album_id, .track_num = t->track_number,
+            .duration_sec = t->duration_ms / 1000u, .lossless = !!(t->flags & RDB_TRACK_FLAG_LOSSLESS)
+        };
+        if (t->flags & RDB_TRACK_FLAG_AUDIOBOOK) ++g_books;
+    }
+}
+
 /* UI indices are in album order, not native record or on-disk track order. */
 static void load_library_db(void)
 {
@@ -213,11 +251,16 @@ static void load_library_db(void)
                           "Library unavailable";
         return;
     }
+    int spoken_ok = renew_spoken_load(g_self, &g_spoken, &g_spoken_blob);
+    if (g_spoken.track_count > UINT16_MAX - g_db.track_count) {
+        g_library_issue = "Library too large";
+        free_library_state();
+        return;
+    }
     g_library_issue = "Out of memory";
-    uint32_t ar_cnt = g_db.artist_count > 0xFFFFu ? 0xFFFFu : g_db.artist_count;
-    uint32_t aa_cnt = g_db.album_artist_count > 0xFFFFu ? 0xFFFFu : g_db.album_artist_count;
-    uint32_t al_cnt = g_db.album_count > 0xFFFFu ? 0xFFFFu : g_db.album_count;
-    uint32_t tr_cnt = g_db.track_count > 0xFFFFu ? 0xFFFFu : g_db.track_count;
+    unsigned ar_cnt = g_db.artist_count, aa_cnt = g_db.album_artist_count;
+    unsigned al_cnt = g_db.album_count + g_spoken.album_count;
+    unsigned tr_cnt = g_db.track_count + g_spoken.track_count;
 
     if (ar_cnt > 0u) {
         g_artists = rv_alloc(g_self, ar_cnt * (uint32_t)sizeof(*g_artists));
@@ -239,72 +282,36 @@ static void load_library_db(void)
             g_album_artists[i] = rdb_str(&g_db, g_db.album_artists[i].name_off);
     }
 
-    if (al_cnt > 0u) {
-        g_albums = rv_alloc(g_self, al_cnt * (uint32_t)sizeof(*g_albums));
-        if (!g_albums) {
-            free_library_state();
-            return;
-        }
-        for (uint32_t i = 0; i < al_cnt; i++) {
-            const struct rdb_album *al = &g_db.albums[i];
-            const char *aa_name = "";
-            if (al->album_artist_id < g_db.album_artist_count)
-                aa_name = rdb_str(&g_db, g_db.album_artists[al->album_artist_id].name_off);
-            uint32_t first = al->first_track_idx < tr_cnt ? al->first_track_idx : 0u;
-            uint32_t count = al->track_count;
-            if (first + count > tr_cnt)
-                count = (first < tr_cnt) ? (tr_cnt - first) : 0u;
-
-            g_albums[i].title = rdb_str(&g_db, al->name_off);
-            g_albums[i].album_artist = aa_name;
-            g_albums[i].year = al->year;
-            g_albums[i].art_pixels = NULL;
-            g_albums[i].art_w = 0u;
-            g_albums[i].art_h = 0u;
-            g_albums[i].first_track = (uint16_t)first;
-            g_albums[i].track_count = (uint16_t)count;
-        }
+    if (al_cnt) g_albums = rv_alloc(g_self, al_cnt * sizeof *g_albums);
+    if (tr_cnt) g_tracks = rv_alloc(g_self, tr_cnt * sizeof *g_tracks);
+    if ((al_cnt && !g_albums) || (tr_cnt && !g_tracks)) {
+        free_library_state();
+        return;
     }
-
-    if (tr_cnt > 0u) {
-        g_tracks = rv_alloc(g_self, tr_cnt * (uint32_t)sizeof(*g_tracks));
-        if (!g_tracks) {
-            free_library_state();
-            return;
-        }
-        for (uint32_t i = 0; i < tr_cnt; i++) {
-            uint32_t tid = g_db.album_tracks[i];
-            const struct rdb_track *tr = rdb_get_track(&g_db, tid);
-            if (!tr)
-                continue;
-            g_tracks[i].title = rdb_str(&g_db, tr->title_off);
-            g_tracks[i].artist = rdb_str(&g_db, tr->artist_off);
-            g_tracks[i].album_index = (uint16_t)(tr->album_id < al_cnt ? tr->album_id : 0u);
-            g_tracks[i].track_num = tr->track_number;
-            g_tracks[i].duration_sec = tr->duration_ms / 1000u;
-            g_tracks[i].lossless = (uint8_t)((tr->flags & RDB_TRACK_FLAG_LOSSLESS) != 0u);
-        }
-    }
-
+    map_media(&g_db, 0, 0);
+    map_media(&g_spoken, g_db.album_count, g_db.track_count);
     g_lib.artists = g_artists;
-    g_lib.artist_count = (uint16_t)ar_cnt;
+    g_lib.artist_count = ar_cnt;
     g_lib.album_artists = g_album_artists;
-    g_lib.album_artist_count = (uint16_t)aa_cnt;
+    g_lib.album_artist_count = aa_cnt;
     g_lib.albums = g_albums;
-    g_lib.album_count = (uint16_t)al_cnt;
+    g_lib.album_count = g_db.album_count;
     g_lib.tracks = g_tracks;
-    g_lib.track_count = (uint16_t)tr_cnt;
+    g_lib.track_count = g_db.track_count;
+    g_lib.total_tracks = tr_cnt;
+    g_lib.total_albums = al_cnt;
+    g_lib.spoken = &g_spoken;
     if (!browse_open(g_self, &g_db, &g_lib)) {
         g_library_issue = "Browse unavailable";
         free_library_state();
         return;
     }
     g_db_mounted = 1u;
-    player_open(&g_db);
+    player_open(&g_db, &g_spoken);
     struct rv_shared_stats stats;
     g_library_issue = catalog->seed_fallback ? "Saved library" :
-                      rv_shared_catalog_stats(&stats) && (stats.partial & ~RV_SHARED_PARTIAL_CACHE)
-                      ? "Partial library" : NULL;
+                      !spoken_ok || (rv_shared_catalog_stats(&stats) &&
+                      (stats.partial & ~RV_SHARED_PARTIAL_CACHE)) ? "Partial library" : NULL;
 }
 
 static enum display_change sync_live_status(uint32_t now, ui_overlay_t overlay)
@@ -530,6 +537,7 @@ static void step_art(uint32_t quiet_us)
             return;
         }
     }
+    g_art_cache.spoken = &g_spoken;
     if (!renew_catalog_art_step(g_self, &g_db, g_art_worker, &g_art_cache))
         return;
     switch (ui_shell_screen(&g_shell)) {
@@ -597,12 +605,35 @@ static void prepare_art(uint32_t now)
     }
 }
 
+static int spoken_list(void)
+{
+    return (g_shell.panel_fn == panel_books || g_shell.panel_fn == panel_podcasts) &&
+           !(g_shell.panel.flags & RV_PANEL_TEXT);
+}
+
 static void on_tick(void *arg)
 {
     (void)arg;
     if (!g_open)
         return;
     uint32_t now = Clock_GetMicroseconds();
+    if (g_jump.dir) {
+        uint32_t buttons = *(volatile const uint32_t *)(ADDR_WheelState + WheelState_buttons);
+        int dir = jump_tick(&g_jump, buttons, now);
+        if (dir) {
+            /* A long press consumes the tap even at the end of the list. */
+            g_button_down = 0;
+            g_last_input = now;
+            int moved = spoken_list() ?
+                ui_shell_adjust(&g_shell, spoken_jump_delta(&g_shell.panel, dir)) :
+                browse_jump(&g_shell, dir);
+            if (moved) {
+                g_shell.notice = NULL;
+                wheel_click();
+                wheel_changed(now);
+            }
+        }
+    }
     if (g_timer_period_ms == RENEW_TICK_IDLE_MS ||
         now - g_player_at >= RENEW_TICK_IDLE_MS * 1000u) {
         refresh_player(now, g_shell.playback.overlay, 0);
@@ -640,6 +671,10 @@ static void on_tick(void *arg)
     /* One paint or one cooperative art turn. Even the final animation frame
      * gets to reach the canvas before probing the newly settled selection. */
     bool disk_idle = cfw_disk_idle();
+    if (!disk_idle && g_jump.dir) {
+        jump_cancel(&g_jump);
+        g_button_down = 0;
+    }
     if (g_art_worker && !disk_idle && !g_art_suspended) {
         /* A host may replace the source, a slide or an earlier candidate.
          * Drop both pixel and verification state once per volume handoff. */
@@ -648,11 +683,11 @@ static void on_tick(void *arg)
         g_art_suspended = true;
     } else if (disk_idle && g_art_suspended) {
         g_art_suspended = false;
-        g_art_cache.scanning = true;
+        g_art_cache.scanning = g_lib.album_count != 0;
         update_art();
         redraw();
     }
-    bool background = g_art_cache.scanning && disk_idle && !g_button_down &&
+    bool background = g_art_cache.scanning && disk_idle && !g_button_down && !g_jump.dir &&
                       !g_shell.status.is_playing && quiet_us >= 500000u &&
                       (g_external_power || g_shell.status.battery_pct > 10);
     if (g_motion.active) {
@@ -660,7 +695,7 @@ static void on_tick(void *arg)
         ui_screen_t screen = ui_shell_screen(&g_shell);
         if (!g_motion.active && (screen == UI_SCREEN_COVER_FLOW || screen == UI_SCREEN_ALBUMS))
             update_art();
-    } else if (g_art_worker && !g_button_down && disk_idle) {
+    } else if (g_art_worker && !g_button_down && !g_jump.dir && disk_idle) {
         /* A native charging overlay may defer the canvas draw indefinitely.
          * Only non-visible work may run behind it. Never start a library scan
          * or a deferred volume-space check while audio is streaming. */
@@ -673,7 +708,7 @@ static void on_tick(void *arg)
     bool ready = art_pending() && !g_button_down && disk_idle &&
                  (art_worker_visible_count(g_art_worker) ? g_frame_ready :
                   quiet_us >= 300000u && !g_shell.status.is_playing);
-    set_timer_period(g_motion.active || ready ? RENEW_TICK_ANIM_MS :
+    set_timer_period(g_jump.dir || g_motion.active || ready ? RENEW_TICK_ANIM_MS :
                      background ? RENEW_TICK_PREPARE_MS : RENEW_TICK_IDLE_MS);
 }
 
@@ -810,6 +845,20 @@ static int adopt_modes(void)
     return 1;
 }
 
+int panel_speed(struct rv_panel *p, int event, int arg)
+{
+    uint8_t choice = g_shell.settings.spoken_quarters;
+    int result = ui_speed_panel(p, event, arg, &choice);
+    if (choice != g_shell.settings.spoken_quarters) {
+        if (rv_setting_write(g_self, KEY_SPOKEN_RATE, RV_SETTING_TYPE_BLOB,
+                             &choice, sizeof choice) != RV_OK)
+            return RV_PANEL_UNAVAILABLE;
+        g_shell.settings.spoken_quarters = choice;
+        spoken_rate(choice);
+    }
+    return result;
+}
+
 static void load_settings(void)
 {
     ui_settings_t *s = &g_shell.settings;
@@ -823,6 +872,10 @@ static void load_settings(void)
     g_schedule = rv_setting_get_int(g_self, KEY_SCHEDULE);
     if (g_schedule >= RV_COUNT(schedules)) g_schedule = 0;
     s->reduce_motion = rv_setting_get_int(g_self, KEY_REDUCE_MOTION) == 1;
+    uint8_t rate[2];
+    s->spoken_quarters = rv_setting_read(g_self, KEY_SPOKEN_RATE, rate, sizeof rate) == 1 &&
+                         ui_rate_label(rate[0]) ? rate[0] : 4;
+    spoken_rate(s->spoken_quarters);
     uint8_t shortcuts[sizeof(s->shortcuts) + 1];
     bytes = rv_setting_read(g_self, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
     ui_shell_load_shortcuts(&g_shell, shortcuts, bytes);
@@ -937,7 +990,7 @@ static void on_open(const struct rv_context *ctx)
     style_open();
     /* Music and transport take precedence. A missing art worker uses the
      * ordinary themed placeholders, never a failed or empty catalog. */
-    if (g_lib.album_count) {
+    if (g_lib.total_albums) {
         g_art_worker = rv_alloc(g_self, sizeof(*g_art_worker));
         if (g_art_worker) art_worker_init(g_art_worker, NULL, NULL);
     }
@@ -947,7 +1000,7 @@ static void on_open(const struct rv_context *ctx)
         /* Preserve native read-ahead, player and UI headroom. The fixed LRU
          * still works when the heap is small or fragmented. */
         uint32_t bytes = sizeof(struct art_preview) * g_lib.album_count;
-        if (rv_heap_free_bytes() >= PREVIEW_HEAP_RESERVE + bytes)
+        if (bytes && rv_heap_free_bytes() >= PREVIEW_HEAP_RESERVE + bytes)
             art_worker_set_previews(g_art_worker, rv_alloc(g_self, bytes), g_lib.album_count);
     }
     /* Reads truncate at capacity: reject both short and oversized records. */
@@ -967,7 +1020,7 @@ static void on_open(const struct rv_context *ctx)
     g_frame_ready = 0u;
     g_timer_period_ms = 0u;
     g_art_suspended = false;
-    g_art_cache.scanning = g_art_worker != NULL;
+    g_art_cache.scanning = g_art_worker && g_lib.album_count;
     if (g_art_worker && !g_shell.status.is_playing)
         display_prime(&g_shell, g_art_worker);
     g_prime_total = g_art_worker ? g_art_worker->queue_count : 0;
@@ -1049,6 +1102,7 @@ static void on_draw(const struct rv_context *ctx, int width, int height)
 
 static void screen_changed(void)
 {
+    jump_cancel(&g_jump);
     if (ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING)
         sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE);
     update_art();
@@ -1071,6 +1125,8 @@ unsigned panel_media_count(unsigned index)
     case 1: return g_lib.artist_count;
     case 2: return g_lib.album_count;
     case 3: return g_lib.genre_count;
+    case 4: return g_books;
+    case 5: return g_spoken.track_count - g_books;
     default: return 0;
     }
 }
@@ -1228,6 +1284,12 @@ static void select_row(void)
     ui_screen_t screen = ui_shell_screen(&g_shell);
     unsigned row = ui_shell_selected(&g_shell);
     int context = g_shell.stack[g_shell.depth - 1].context_idx;
+    enum ui_spoken_menu spoken = ui_home_spoken(&g_shell);
+    if (spoken != UI_SPOKEN_NONE) {
+        if (!g_db_mounted) notice(music_state());
+        else enter_panel(spoken == UI_BOOKS ? panel_books : panel_podcasts, 0);
+        return;
+    }
     if (screen == UI_SCREEN_EXPLORE) {
         static const rv_panel_fn screens[UI_EXPLORE_COUNT] = {
             [UI_EXPLORE_SEARCH] = panel_search, [UI_EXPLORE_FOLDERS] = panel_folders,
@@ -1247,7 +1309,7 @@ static void select_row(void)
         static const rv_panel_fn screens[UI_SETTING_COUNT] = {
             [UI_SETTING_SLEEP] = panel_sleep, [UI_SETTING_DISPLAY] = panel_display,
             [UI_SETTING_STYLE] = panel_style, [UI_SETTING_AUDIO] = panel_audio,
-            [UI_SETTING_HEALTH] = panel_health
+            [UI_SETTING_HEALTH] = panel_health, [UI_SETTING_AUDIOBOOKS] = panel_speed
         };
         if (screens[row]) {
             if (row == UI_SETTING_AUDIO && !g_db_mounted) notice(music_state());
@@ -1321,6 +1383,12 @@ static void select_row(void)
     }
     if (screen == UI_SCREEN_NOW_PLAYING) {
         if (g_shell.playback.track_index >= 0) {
+            if (g_shell.playback.track_index >= g_lib.track_count &&
+                g_shell.playback.overlay == UI_OVERLAY_SEEK) {
+                g_shell.playback.overlay = UI_OVERLAY_NONE;
+                enter_panel(panel_speed, 0);
+                return;
+            }
             g_overlay_at = Clock_GetMicroseconds();
             refresh_player(g_overlay_at, g_shell.playback.overlay == UI_OVERLAY_SEEK
                                              ? UI_OVERLAY_NONE : UI_OVERLAY_SEEK, 0);
@@ -1443,6 +1511,11 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
         if (input->button == RV_BUTTON_MENU || input->button == RV_BUTTON_CENTER)
             return 1;
     }
+    /* OSOS sends a single long press instead of a release. Once repeating,
+     * keep checking the physical switch until it actually comes up. */
+    if (input->kind != RV_INPUT_LONG_PRESS && input->kind != RV_INPUT_WHEEL &&
+        input->kind != RV_INPUT_MOTION)
+        jump_cancel(&g_jump);
     if (input->kind == RV_INPUT_MOTION && screen == UI_SCREEN_NOW_PLAYING)
         return 0; /* Keep the native accumulator for volume and seeking. */
     if (input->kind != RV_INPUT_WHEEL && input->kind != RV_INPUT_MOTION)
@@ -1471,6 +1544,7 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
                     ? ui_shell_wheel(&g_shell, input->delta, now)
                     : ui_shell_adjust(&g_shell, steps);
         if (!moved) return 1;
+        jump_cancel(&g_jump);
         g_button_down = 0;
         /* Field editors handle their own feedback (e.g. native brightness). */
         if (screen != UI_SCREEN_PANEL || !(g_shell.panel.flags & RV_PANEL_ADJUST))
@@ -1484,6 +1558,16 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
         /* OSOS ends a gesture with either release or long press. Deferring
          * taps prevents a held Play from starting a track or toggling it. */
         g_button_down = input->button + 1;
+        if ((input->button == RV_BUTTON_NEXT || input->button == RV_BUTTON_PREVIOUS) &&
+            (browse_can_jump(&g_shell) || spoken_list())) {
+            int right = input->button == RV_BUTTON_NEXT;
+            int key = right ? UI_BUTTON_NEXT : UI_BUTTON_PREVIOUS;
+            if (g_shell.settings.shortcuts.action[key] == UI_SHORTCUT_OFF) {
+                jump_start(&g_jump, right ? 1 : -1,
+                           right ? WheelButton_Next : WheelButton_Previous, g_last_input);
+                set_timer_period(RENEW_TICK_ANIM_MS);
+            }
+        }
         return 1;
     } else if (input->kind == RV_INPUT_RELEASE || input->kind == RV_INPUT_LONG_PRESS) {
         if (g_button_down != input->button + 1)
@@ -1491,6 +1575,7 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
         g_button_down = 0;
         g_shell.notice = NULL;
         if (input->kind == RV_INPUT_LONG_PRESS) {
+            if (g_jump.dir) return 1;
             hold_button(screen, input->button);
             return 1;
         }
@@ -1574,6 +1659,7 @@ static uint32_t layout_shown(void *manager, void *layout, const void *next)
 }
 
 static const struct rv_hook hooks[] = {
+    SPOKEN_RATE_HOOKS,
     RV_HOOK_FILTER(RV_SITE_UI_DisplayPreparedLayout_call, layout_shown),
     RV_HOOK_FILTER(RV_SITE_MediaPlayer_AdvanceFinish_call, player_track_finished),
     RV_HOOK_FILTER(RV_SITE_MediaPlayer_ReleaseFinish_call, player_track_finished),

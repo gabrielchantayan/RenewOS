@@ -9,6 +9,11 @@
  * always album-order indices. Do not hold a native record or a queue row. */
 extern rv_extension_handle g_self;
 const struct rdb *music_db(void);
+const struct rdb *spoken_db(void);
+unsigned music_count(void);
+unsigned media_count(void);
+void spoken_rate(unsigned quarters);
+int panel_speed(struct rv_panel *, int event, int arg);
 const ui_shell_t *music_shell(void);
 const struct rdb_track *music_track(unsigned id);
 const char *music_path(unsigned id);

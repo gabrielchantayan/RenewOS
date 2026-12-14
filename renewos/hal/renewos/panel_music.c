@@ -41,7 +41,7 @@ static int details(struct rv_panel *p, int event, int arg)
             p->label = music_path(song);
             return RV_PANEL_OK;
         }
-        const struct rdb *db = music_db();
+        const struct rdb *db = (unsigned)song < music_count() ? music_db() : spoken_db();
         const struct rdb_track *t = music_track(song);
         p->label = ui_tr(labels[arg]);
         p->value = NULL;
@@ -58,7 +58,10 @@ static int details(struct rv_panel *p, int event, int arg)
             p->value = value;
             break;
         case 8: if (t->sample_rate) p->value = number(t->sample_rate, " Hz"); break;
-        case 9: if (t->bitrate_kbps) p->value = number(t->bitrate_kbps, " kbps"); break;
+        case 9:
+            if ((unsigned)song < music_count() && t->bitrate_kbps)
+                p->value = number(t->bitrate_kbps, " kbps");
+            break;
         case 10: if (t->disc_number) p->value = number(t->disc_number, ""); break;
         case 11: if (t->track_number) p->value = number(t->track_number, ""); break;
         case 12: p->value = music_path(song); break;
@@ -75,22 +78,24 @@ int song_tick(struct rv_panel *p)
 
 int panel_song(struct rv_panel *p, int event, int arg)
 {
-    enum { ALBUM, ARTIST, INFO, STAR, SETS, LYRICS, CHAPTERS, SLEEP, BOOKMARK };
+    enum { ALBUM, ARTIST, INFO, STAR, SETS, LYRICS, CHAPTERS, SLEEP, BOOKMARK, SPEED };
+    static const uint8_t spoken[] = {SPEED, CHAPTERS, BOOKMARK, SLEEP, INFO, SETS};
     static const char *const labels[] = {
         "Go to Album", "Go to Artist", "Song Info", "Toggle Favorite", "Saved Playlists",
-        "Lyrics", "Chapters", "Sleep Timer", "Save Bookmark"
+        "Lyrics", "Chapters", "Sleep Timer", "Save Bookmark", "Playback Speed"
     };
     static const rv_panel_fn pages[] = {
         [INFO] = details, [SETS] = panel_sets, [LYRICS] = panel_words,
-        [CHAPTERS] = panel_chapters, [SLEEP] = panel_sleep
+        [CHAPTERS] = panel_chapters, [SLEEP] = panel_sleep, [SPEED] = panel_speed
     };
     if (event == RV_PANEL_OPEN) {
         if (!music_track(arg)) return RV_PANEL_UNAVAILABLE;
         song = arg;
-        favorite = listening_is_favorite(song);
+        int music = (unsigned)song < music_count();
+        favorite = music ? listening_is_favorite(song) : -1;
         bookmarked = 0;
         child = NULL;
-        *p = (struct rv_panel){.count = RV_COUNT(labels), .meter = -1};
+        *p = (struct rv_panel){.count = music ? SPEED : RV_COUNT(spoken), .meter = -1};
         return RV_PANEL_OK;
     }
     if (child) {
@@ -103,9 +108,12 @@ int panel_song(struct rv_panel *p, int event, int arg)
         return result;
     }
     if (event == RV_PANEL_BACK) return RV_PANEL_CLOSE;
+    if (event != RV_PANEL_ROW && event != RV_PANEL_SELECT) return RV_PANEL_OK;
+    if ((unsigned)song >= music_count()) arg = spoken[arg];
     if (event == RV_PANEL_ROW) {
         p->label = ui_tr(labels[arg]);
         const ui_track_t *track = music_shell()->lib->tracks + song;
+        if (arg == SPEED) p->value = ui_rate_label(music_shell()->settings.spoken_quarters);
         if (arg == ALBUM) p->value = music_shell()->lib->albums[track->album_index].title;
         if (arg == ARTIST) p->value = track->artist;
         if (arg == STAR && favorite >= 0) p->value = ui_tr(favorite ? "On" : "Off");
@@ -179,10 +187,7 @@ static int collect_letters(struct rv_panel *p)
     for (int row = start; ; ++row) {
         const char *name = ui_browse_label(sh, row);
         if (!name) break;
-        while (*name == ' ') ++name;
-        uint32_t key = rdb_fold_next(&name);
-        if (key < 'A' || (key > 'Z' && key < 'a') || (key > 'z' && key < 128) ||
-            key > 0x10ffff) key = '#';
+        uint32_t key = browse_initial(name);
         if (capacity && letters[slot(letters, capacity, key)].key) continue;
         if (count * 2 >= capacity) {
             unsigned next = capacity ? 2 * capacity : 64;
@@ -282,9 +287,9 @@ int panel_health(struct rv_panel *p, int event, int arg)
         case 5: p->value = number(music_art()->stats.disk_hits, ""); break;
         case 6: p->value = number(music_art()->stats.writes, ""); break;
         case 7: p->value = ui_tr(issue(import.partial)); break;
-        case 8: p->value = !db->failure && !import.partial && db->tracks >= import.added ?
-                           number(db->tracks - import.added, "") : "—"; break;
-        case 9: p->value = number(import.added, ""); break;
+        case 8: p->value = !db->failure && !import.partial ?
+                           number(db->tracks - db->shared_songs, "") : "—"; break;
+        case 9: p->value = db->failure ? "—" : number(db->shared_songs, ""); break;
         case 10: p->value = number(import.hits, ""); break;
         case 11: p->value = number(import.skipped, ""); break;
         case 12: p->value = number(import.duplicates, ""); break;

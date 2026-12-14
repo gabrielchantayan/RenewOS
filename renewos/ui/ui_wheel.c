@@ -34,9 +34,16 @@ void ui_wheel_cycle(ui_wheel_prefs_t *prefs, unsigned row) {
     else if (++prefs->value[row] == rows[row].count) prefs->value[row] = 0;
 }
 
-/* Rockbox's iPod clickwheel driver filters degrees/second at each detent;
- * button.c applies a fixed-point power curve. OSOS already unwraps position
- * and batches samples, so never apply its accelerated step count here. */
+/* Rockbox's fourth-power curve or the gentler square, in Q4. The limit
+ * applies to each physical detent, not to a batch of OSOS samples. */
+static unsigned gain(unsigned velocity, unsigned scale, unsigned curve) {
+    unsigned v = (velocity * scale) >> 12;
+    if (v <= 16) return 1;
+    unsigned square = v * v;
+    unsigned steps = curve == 0 ? (square * square + 32768u) >> 16 : (square + 128u) >> 8;
+    return steps > 32 ? 32 : steps;
+}
+
 int ui_wheel_steps(ui_wheel_state_t *state, const ui_wheel_prefs_t *prefs,
                    int16_t motion, uint32_t now_us) {
     static const uint8_t detent[] = {4, 2, 6};
@@ -47,38 +54,48 @@ int ui_wheel_steps(ui_wheel_state_t *state, const ui_wheel_prefs_t *prefs,
         *state = (ui_wheel_state_t){.direction = direction, .last_step = now_us};
     }
     state->last_sample = now_us;
-    state->pending += motion * direction;
+    unsigned distance = motion * direction;
+    state->pending += distance;
+    state->travel += distance;
     unsigned unit = detent[prefs->value[UI_WHEEL_SENSITIVITY]];
-    if ((unsigned)state->pending < unit) return 0;
+    if (state->pending < unit) return 0;
 
-    unsigned distance = state->pending;
-    state->pending = 0;
+    unsigned count = state->pending / unit;
+    state->pending -= count * unit;
+    /* Remainders count toward the next detent, but their travel was
+     * already timed in this interval. Don't charge it to the next one. */
+    unsigned travel = state->travel;
+    state->travel = 0;
     uint32_t dt = now_us - state->last_step;
     state->last_step = now_us;
     unsigned curve = prefs->value[UI_WHEEL_ACCELERATION];
     state->repeating = state->stepped && dt < 250000u;
     state->stepped = 1;
-    if (curve == 2) {
-        /* OSOS coalesces samples. Account for complete detents and carry
-         * the remainder until the gesture ends or changes direction. */
-        state->pending = distance % unit;
+    if (!state->repeating || curve == 2) {
         state->velocity = 0;
-        return direction * (int)(distance / unit);
+        return direction * (int)count;
     }
-    if (!state->repeating) {
-        state->velocity = 0;
-        return direction;
-    }
+
+    /* 96 positions per turn. Limit the velocity estimate to two turns
+     * per second, never the travel. At dt < 250 ms even half a turn
+     * saturates the filter; bounding the product keeps it in 32 bits. */
+    unsigned speed = state->velocity;
     if (dt) {
-        /* At 96 positions per turn each sample spans at most 48 positions.
-         * Cap bursts so coalesced events can't poison the filter. */
-        unsigned speed = 3750000u * (distance > 48 ? 48 : distance) / dt;
-        state->velocity = (15u * state->velocity + (speed > 4096 ? 4096 : speed)) / 16u;
+        speed = 3750000u * (travel > 48 ? 48 : travel) / dt;
+        if (speed > 720) speed = 720;
     }
-    unsigned v = (state->velocity * scale[prefs->value[UI_WHEEL_START]]) >> 12;
-    if (v <= 16) return direction;
-    if (v >= 96) return direction * 32;
-    unsigned square = v * v;
-    unsigned steps = curve == 0 ? (square * square + 32768u) >> 16 : (square + 128u) >> 8;
-    return direction * (int)(steps > 32 ? 32 : steps);
+
+    /* Filter per detent, not per callback: a burst at constant speed
+     * follows the same ramp as individual events. Drop back immediately
+     * for a precise correction. Once stable, apply the rest in one go. */
+    unsigned start = scale[prefs->value[UI_WHEEL_START]];
+    unsigned steps = 0;
+    if (state->velocity > speed) state->velocity = speed;
+    while (count && state->velocity < speed) {
+        state->velocity += (speed - state->velocity + 3) / 4;
+        steps += gain(state->velocity, start, curve);
+        --count;
+    }
+    if (count) steps += count * gain(state->velocity, start, curve);
+    return direction * (int)steps;
 }

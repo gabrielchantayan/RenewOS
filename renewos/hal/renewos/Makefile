@@ -5,6 +5,9 @@ VPATH := ../../boot ../../ui ../../lib ../../usb
 main_SOURCES := \
 	main.c \
 	chapters.c \
+	spoken.c \
+	jump.c \
+	rate.c \
 	panel_music.c \
 	tag_reader.c \
 	listening.c \

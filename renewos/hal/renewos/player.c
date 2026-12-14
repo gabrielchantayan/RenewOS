@@ -37,9 +37,9 @@ static int same_session(struct playback_session a, struct playback_session b)
 }
 
 static struct {
-    const struct rdb *db;
+    const struct rdb *db, *spoken;
     unsigned count, shuffle, repeat;
-    uint32_t elapsed_ms;
+    uint32_t elapsed_ms, seek_serial;
     void *owner;
     uint32_t generation, native_count;
     void **records; /* non-owning, indexed like the UI's tracks */
@@ -144,17 +144,22 @@ void player_close(void)
     memset(&state, 0, sizeof state);
 }
 
-void player_open(const struct rdb *db)
+void player_open(const struct rdb *db, const struct rdb *spoken)
 {
     player_close();
     state.db = db;
+    state.spoken = spoken;
     if (db)
-        state.count = db->track_count < UINT16_MAX ? db->track_count : UINT16_MAX;
+        state.count = db->track_count + (spoken ? spoken->track_count : 0);
 }
 
 static const char *track_path(unsigned index)
 {
     const struct rdb *db = state.db;
+    if (index >= db->track_count) {
+        index -= db->track_count;
+        db = state.spoken;
+    }
     return rdb_str(db, db->tracks[db->album_tracks[index]].path_off);
 }
 
@@ -291,13 +296,26 @@ static unsigned repeat_mode(void *player)
     return MediaPlayer_IsRepeatOne(player) ? 1 : MediaPlayer_IsRepeatAll(player) ? 2 : 0;
 }
 
+/* Spoken queues deliberately run in order, without changing the saved
+ * music modes or adopting a book's temporary modes on shell re-entry. */
+static int music_queue(void *player)
+{
+    const uint8_t *track = RV_FIELD(player, MediaPlayer_current_track, const uint8_t *);
+    if (!track) return 0;
+    const void *item = track + MediaTrack_item;
+    if (!rv_item_valid(item)) return 0;
+    const void *record = RV_FIELD(item, MediaItem_record, const void *);
+    return !(RV_FIELD(record, MediaRecord_media_kind, uint32_t) &
+             (MediaKind_Audiobook | MediaKind_Podcast));
+}
+
 int player_active_modes(unsigned *shuffle, unsigned *repeat)
 {
     if (!cfw_disk_idle())
         return 0;
     void *player = rv_player_lock();
     struct MediaList *list = playback_list(player);
-    int active = list && RV_FIELD(player, MediaPlayer_current_track, void *);
+    int active = list && music_queue(player);
     if (active) {
         *shuffle = state.shuffle = shuffle_mode(list);
         *repeat = state.repeat = repeat_mode(player);
@@ -314,7 +332,7 @@ void player_modes(unsigned shuffle, unsigned repeat)
         return;
     void *player = rv_player_lock();
     struct MediaList *list = playback_list(player);
-    if (list && RV_FIELD(player, MediaPlayer_current_track, void *)) {
+    if (list && music_queue(player)) {
         unsigned old_shuffle = shuffle_mode(list);
         unsigned old_repeat = repeat_mode(player);
         if (old_shuffle != shuffle || old_repeat != repeat)
@@ -581,6 +599,15 @@ static int start_locked(void *player, const struct selection *s)
 {
     if (!mapped_library())
         return 0;
+    unsigned index = s->first + s->selected;
+    if (s->order) index = s->order[index];
+    int spoken = state.spoken && index >= state.db->track_count;
+    struct selection ordered;
+    if (spoken && (s->shuffle || s->repeat)) {
+        ordered = *s;
+        ordered.shuffle = ordered.repeat = 0;
+        s = &ordered;
+    }
     void *view = (uint8_t *)player + MediaPlayer_playback_view;
     struct playback_view candidate = {
         .methods = RV_FIELD(view, 0, void *), .browser = music_browser(),
@@ -656,7 +683,7 @@ static int start_locked(void *player, const struct selection *s)
     queue.playing = entry_id(chosen);
     queue.playing_row = start;
     int started = MediaPlayer_PlayIndex(player, start, 0, 0, 0);
-    if (started) {
+    if (started && !spoken) {
         state.shuffle = s->shuffle;
         state.repeat = s->repeat;
     }
@@ -690,6 +717,11 @@ int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned
     return start_selection(&(struct selection){
         order, first, count, selected, state.shuffle, state.repeat, 0, 0
     });
+}
+
+int player_start_spoken(const uint16_t *order, unsigned count, unsigned selected)
+{
+    return start_selection(&(struct selection){order, 0, count, selected, 0, 0, 1, 0});
 }
 
 int player_start_shuffled(const uint16_t *order, unsigned first, unsigned count,
@@ -1260,9 +1292,15 @@ static int seek_track(int absolute, unsigned id, int64_t target)
             target = UINT32_MAX;
         /* OSOS exits through Mutex_Unlock; its r0 is not a seek result. */
         MediaPlayer_Seek(player, (uint32_t)target);
+        ++state.seek_serial;
     }
     rv_player_unlock(player);
     return ready;
+}
+
+uint32_t player_seek_serial(void)
+{
+    return state.seek_serial;
 }
 
 int player_seek(int seconds_delta)

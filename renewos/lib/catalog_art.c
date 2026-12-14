@@ -766,6 +766,22 @@ static enum art_decode_result decode_request(void *ctx, uint32_t album, enum art
     begin_turn(turn, album, kind);
     struct art_worker *worker = turn->worker;
     struct catalog_art_cache *cache = turn->cache;
+    if (album >= turn->db->album_count && cache->spoken) {
+        /* Episode requests use per-track keys after the music slots. Never
+         * save these as album-wide slides or probe a sibling episode. */
+        unsigned row = album - turn->db->album_count;
+        turn->db = cache->spoken;
+        if (row >= turn->db->track_count || kind != ART_KIND_NP)
+            return ART_DECODE_NO_ART;
+        const struct rdb_track *t = &turn->db->tracks[turn->db->album_tracks[row]];
+        struct rdb_album single = turn->db->albums[t->album_id];
+        single.first_track_idx = row;
+        single.track_count = 1;
+        struct catalog_art_probe *p = probe_for(cache, album);
+        enum art_decode_result result = resolve(turn, &single, p, out);
+        if (result != ART_DECODE_MORE && result != ART_DECODE_SLICE) p->used = 0;
+        return result;
+    }
     /* Navigation can request a slide between its idle decode and write.
      * Transfer the buffer, not the pixels, into the ordinary publish path. */
     struct catalog_art_header *warm = &cache->jobs[ART_NP_SLOTS];

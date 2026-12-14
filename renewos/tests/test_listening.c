@@ -22,15 +22,23 @@ static int mounted = 1;
 rv_extension_handle g_self;
 static ui_shell_t shell;
 static ui_library_t library;
-static struct rdb catalog;
-static uint8_t *blob;
-static unsigned allocations, writes, now, selected_id, sought_ms;
+static struct rdb catalog, spoken;
+static uint8_t *blob, *spoken_blob;
+static unsigned allocations, writes, now, selected_id, sought_ms, seeks, history_opens;
 static int short_write, history_setting, saved_setting, ready, showing_player;
 
 const ui_shell_t *music_shell(void) { return &shell; }
+unsigned music_count(void) { return library.track_count; }
+unsigned media_count(void) { return library.total_tracks; }
 const char *music_path(unsigned id)
 {
-    return rdb_str(&catalog, catalog.tracks[catalog.album_tracks[id]].path_off);
+    assert(id < media_count());
+    const struct rdb *db = &catalog;
+    if (id >= music_count()) {
+        id -= music_count();
+        db = &spoken;
+    }
+    return rdb_str(db, db->tracks[db->album_tracks[id]].path_off);
 }
 void music_show_player(void) { showing_player = 1; }
 uint32_t Clock_GetMicroseconds(void) { return now; }
@@ -62,6 +70,8 @@ int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode m
 {
     (void)self;
     assert(mounted);
+    if (!strcmp(name, "history.bin")) ++history_opens;
+    else assert(!strcmp(name, "marks.bin") || !strcmp(name, "progress.bin"));
     FILE *fp = fopen(name, mode == RV_FILE_WRITE ? "r+b" : "rb");
     if (!fp && mode == RV_FILE_WRITE) fp = fopen(name, "w+b");
     *out = (struct rv_file *)fp;
@@ -115,10 +125,20 @@ int player_start(const uint16_t *order, unsigned first, unsigned n, unsigned pos
     selected_id = order ? order[first + pos] : first + pos;
     return 1;
 }
+int spoken_play_from(unsigned id)
+{
+    assert(id >= music_count() && id < media_count());
+    selected_id = id;
+    return 1;
+}
+uint32_t player_seek_serial(void) { return seeks; }
 int player_seek_to(unsigned id, uint32_t ms)
 {
     assert((int)id == shell.playback.track_index);
-    if (ready) sought_ms = ms;
+    if (ready) {
+        sought_ms = ms;
+        ++seeks;
+    }
     return ready;
 }
 
@@ -129,9 +149,17 @@ static void host_free(void *ctx, void *p) { (void)ctx; free(p); }
  * the album changes every UI index without changing any file's path. */
 static void start(int reordered, int replacement, unsigned size)
 {
-    enum { MAX_SONGS = 100 };
-    static ui_track_t tracks[MAX_SONGS];
-    static ui_album_t albums[2];
+    static const struct rdb_track_input voices[] = {
+        {.path = "/Audiobooks/Book/1.m4b", .album = "Book", .title = "Part 1",
+         .track_number = 1, .duration_ms = 120000, .flags = RDB_TRACK_FLAG_AUDIOBOOK},
+        {.path = "/Audiobooks/Book/2.mp3", .album = "Book", .title = "Part 2",
+         .track_number = 2, .duration_ms = 120000, .flags = RDB_TRACK_FLAG_AUDIOBOOK},
+        {.path = "/iPod_Control/Music/F00/EPIS.m4a", .album = "Show", .title = "Episode",
+         .duration_ms = 120000, .flags = RDB_TRACK_FLAG_PODCAST},
+    };
+    enum { MAX_SONGS = 100, VOICES = sizeof(voices) / sizeof(*voices) };
+    static ui_track_t tracks[MAX_SONGS + VOICES];
+    static ui_album_t albums[2 + VOICES];
     char paths[MAX_SONGS][32];
     struct rdb_track_input input[MAX_SONGS];
     assert(size <= MAX_SONGS);
@@ -146,17 +174,26 @@ static void start(int reordered, int replacement, unsigned size)
     size_t bytes;
     assert(renew_db_build(input, size, &a, &blob, &bytes) == RDB_OK);
     assert(renew_db_mount(&catalog, blob, bytes) == RDB_OK);
+    assert(renew_db_build(voices, VOICES, &a, &spoken_blob, &bytes) == RDB_OK);
+    assert(renew_db_mount(&spoken, spoken_blob, bytes) == RDB_OK);
     library = (ui_library_t){.tracks = tracks, .albums = albums, .track_count = size,
                              .album_count = catalog.album_count, .artist_count = catalog.artist_count,
-                             .album_artist_count = catalog.album_artist_count};
-    for (unsigned i = 0; i < catalog.album_count; ++i) {
-        const struct rdb_album *album = &catalog.albums[i];
-        albums[i] = (ui_album_t){.title = rdb_str(&catalog, album->name_off),
-                                 .first_track = album->first_track_idx, .track_count = album->track_count};
+                             .album_artist_count = catalog.album_artist_count, .spoken = &spoken,
+                             .total_tracks = size + spoken.track_count,
+                             .total_albums = catalog.album_count + spoken.album_count};
+    for (unsigned i = 0; i < library.total_albums; ++i) {
+        int voice = i >= catalog.album_count;
+        const struct rdb *db = voice ? &spoken : &catalog;
+        const struct rdb_album *album = &db->albums[voice ? i - catalog.album_count : i];
+        albums[i] = (ui_album_t){.title = rdb_str(db, album->name_off),
+                                 .first_track = album->first_track_idx + (voice ? size : 0),
+                                 .track_count = album->track_count};
     }
-    for (unsigned i = 0; i < size; ++i) {
-        const struct rdb_track *t = &catalog.tracks[catalog.album_tracks[i]];
-        tracks[i] = (ui_track_t){.album_index = t->album_id, .title = rdb_str(&catalog, t->title_off),
+    for (unsigned i = 0; i < media_count(); ++i) {
+        const struct rdb *db = i < size ? &catalog : &spoken;
+        const struct rdb_track *t = &db->tracks[db->album_tracks[i < size ? i : i - size]];
+        tracks[i] = (ui_track_t){.album_index = t->album_id + (i < size ? 0 : catalog.album_count),
+                                 .title = rdb_str(db, t->title_off),
                                  .duration_sec = t->duration_ms / 1000};
     }
     assert(browse_open(g_self, &catalog, &library));
@@ -169,6 +206,7 @@ static void stop(void)
 {
     listening_close();
     browse_close();
+    free(spoken_blob);
     free(blob);
     assert(!allocations);
 }
@@ -302,6 +340,175 @@ static void history_across_restart(void)
     stop();
 }
 
+static void spoken_across_restart(void)
+{
+    unsigned opens = history_opens;
+    start(0, 0, 32); /* first spoken bookmark is on a separate sparse page */
+    int book = music_count(), next = book + 1, episode = book + 2;
+    assert(!saved_setting && !progress_get(episode).serial);
+    assert(!listening_favorite(book) && listening_is_favorite(book) < 0);
+    assert(listening_bookmark(book, 7));
+    now = UINT32_MAX - 1000000u;
+    unsigned before = writes;
+    tick(book, 0, 1);
+    tick(book, 23, 1);
+    assert(writes == before && progress_get(book).seconds == 23);
+    now += 60000000;
+    tick(book, 64, 1);
+    assert(writes == before + 1);
+    tick(book, 65, 1);
+    tick(next, 0, 1);
+    tick(next, 41, 1);
+    tick(episode, 0, 1);
+    tick(episode, 54, 1);
+    mounted = 0;
+    tick(episode, 54, 0);
+    mounted = 1;
+    tick(episode, 54, 0);
+    assert(progress_get(episode).serial > progress_get(next).serial);
+    tick(episode, 55, 1);
+    stop();
+    assert(history_opens == opens && !saved_setting);
+
+    /* Rebuild with a different music offset. Neither a queue advance nor
+     * adoption on reboot passes through the spoken browser. */
+    start(1, 0, 3);
+    book = music_count();
+    next = book + 1;
+    episode = book + 2;
+    assert(progress_get(episode).seconds == 55 && !progress_get(episode).played);
+    assert(!progress_get(1).serial);
+    unsigned sent = seeks;
+    ready = 0;
+    tick(book, 0, 1);
+    tick(book, 1, 1);
+    assert(seeks == sent);
+    ready = 1;
+    tick(book, 1, 1);
+    assert(seeks == sent + 1 && sought_ms == 65000);
+    tick(book, 1, 1);
+    assert(progress_get(book).seconds == 65);
+    tick(book, 65, 1);
+    tick(book, 119, 1);
+    tick(next, 0, 1);
+    assert(seeks == sent + 2 && sought_ms == 41000);
+    tick(next, 41, 1);
+    tick(next, 60, 1);
+    tick(episode, 0, 1);
+    assert(seeks == sent + 3 && sought_ms == 55000);
+    tick(episode, 55, 1);
+    tick(episode, 119, 1);
+    tick(-1, 0, 0);
+    assert(progress_get(book).played && !progress_get(book).seconds);
+    assert(progress_get(episode).played && !progress_get(episode).seconds);
+    stop();
+
+    start(0, 0, 3);
+    assert(progress_get(episode).played);
+    progress_start(episode, UINT32_MAX);
+    tick(episode, 0, 1);
+    tick(episode, 10, 1);
+    assert(seeks == sent + 3 && !progress_get(episode).played);
+    assert(progress_get(episode).seconds == 10);
+    open_panel();
+    choose(BOOKMARKS);
+    play_row(0, "/Audiobooks/Book/1.m4b");
+    tick(-1, 0, 0);
+    tick(book, 0, 1);
+    assert(seeks == sent + 4 && sought_ms == 7000);
+    tick(book, 7, 1);
+    tick(book, 32, 1);
+    stop();
+    assert(history_opens == opens && !saved_setting && access("history.bin", F_OK));
+}
+
+static void spoken_interruptions(void)
+{
+    start(0, 0, 3);
+    int book = music_count(), next = book + 1, episode = book + 2;
+    unsigned sent = seeks;
+    progress_start(book, 0); /* an explicit first chapter beats automatic resume */
+    tick(book, 0, 1);
+    assert(seeks == sent + 1 && sought_ms == 0);
+    tick(book, 0, 1);
+    tick(book, 15, 1);
+    progress_start(book, 72125);
+    tick(book, 0, 1);
+    assert(seeks == sent + 2 && sought_ms == 72125);
+    tick(book, 72, 0);
+    assert(progress_get(book).seconds == 72);
+    assert(player_seek_to(book, 0));
+    tick(book, 72, 0); /* paused seek isn't reflected until the following poll */
+    tick(book, 0, 0);
+    assert(!progress_get(book).seconds);
+    ready = 0;
+    tick(next, 0, 1);
+    ready = 1;
+    assert(player_seek_to(next, 37000));
+    tick(next, 37, 1);
+    assert(seeks == sent + 4 && progress_get(next).seconds == 37);
+    tick(next, 38, 0);
+    short_write = 1;
+    tick(next, 39, 1);
+    tick(next, 42, 1);
+    stop();
+    short_write = 0;
+
+    start(0, 0, 3);
+    assert(!progress_get(book).seconds && progress_get(next).seconds == 38);
+    sent = seeks;
+    tick(next, 52, 1); /* already-running native position wins */
+    tick(next, 53, 1);
+    open_panel();
+    choose(OPTIONS);
+    choose(1);
+    tick(next, 54, 1);
+    tick(0, 0, 1);
+    tick(0, 17, 1);
+    tick(episode, 0, 1);
+    assert(seeks == sent + 1 && sought_ms == 10000);
+    tick(episode, 10, 1);
+    tick(episode, 19, 1);
+    open_panel();
+    choose(MOST);
+    assert(panel.count == 1);
+    play_row(0, "/Music/0.mp3");
+    tick(0, 0, 1);
+    tick(episode, 0, 1);
+    assert(seeks == sent + 2 && sought_ms == 19000);
+    tick(episode, 19, 1);
+    tick(episode, 25, 1);
+    open_panel();
+    choose(OPTIONS);
+    choose(2);
+    choose(1);
+    choose(0);
+    tick(episode, 26, 1);
+    stop();
+
+    start(0, 0, 3);
+    assert(!saved_setting && access("history.bin", F_OK));
+    assert(progress_get(next).seconds == 54 && progress_get(episode).seconds == 26);
+    /* The clock can clear just before a stop. A deliberate seek to zero,
+     * even from the very end while paused, must instead clear the position. */
+    tick(next, 61, 1);
+    tick(next, 0, 1);
+    tick(-1, 0, 0);
+    assert(progress_get(next).seconds == 61);
+    tick(book, 119, 1);
+    tick(book, 119, 0);
+    assert(progress_get(book).played);
+    assert(player_seek_to(book, 0));
+    tick(book, 119, 0);
+    tick(book, 0, 0);
+    stop();
+
+    start(0, 0, 3);
+    assert(!progress_get(book).played && !progress_get(book).seconds);
+    stop();
+    assert(!unlink("progress.bin"));
+}
+
 int main(void)
 {
     int cwd = open(".", O_RDONLY);
@@ -309,6 +516,8 @@ int main(void)
     assert(cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
     marks_across_restart();
     history_across_restart();
+    spoken_across_restart();
+    spoken_interruptions();
     /* Exercise a path record split across two read buffers. */
     start(0, 0, 100);
     for (unsigned i = 1; i < 100; ++i) assert(listening_favorite(i));
@@ -320,6 +529,6 @@ int main(void)
     stop();
     assert(!unlink("marks.bin"));
     assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
-    puts("listening: restart, interrupted writes, privacy, and resume passed");
+    puts("listening: restart, interrupted writes, privacy, spoken queues and resume passed");
     return 0;
 }

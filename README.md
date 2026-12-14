@@ -46,6 +46,14 @@ RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch 
 - **Listening:** Favorites and bookmarks work without listening history. Turn history on in **Explore → Listening** for play counts, recent albums and resume positions. This is separate from scrobbling.
 - **Library Health:** Check how many Apple and shared songs were found, whether a scan was incomplete, and how much time went into reading the cache, walking folders and importing tracks.
 
+### Audiobooks and podcasts
+
+On first boot or upgrade, RenewOS creates missing `/Music`, `/Audiobooks`, `/Podcasts`, `/Playlists` and `/Recordings` folders at the root. Existing folders and files stay in place. Rockbox scan paths and ignore markers still apply.
+
+- **Audiobooks:** Try `/Audiobooks/Author/Book/01.mp3` or an unprotected M4B. Browse by author and book, then choose a file or embedded chapter. Press **Play** on a book to continue.
+- **Podcasts:** Put episodes in `/Podcasts/Show/`. Open a show to see episodes newest first when dates are available. Both libraries remember progress without listening history.
+- **Playback Speed:** Press **Center** twice in Now Playing, or open **Settings → Playback Speed**. Choose 0.5× to 2× in 0.25× steps. The choice applies to books and podcasts, not songs.
+
 ### Playback and queue
 
 - **Now Playing:** Album art, lossless badge, elapsed and remaining time. Turn the wheel for volume. Press **Center** first to seek.
@@ -76,6 +84,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 - **Language:** Set both interfaces together. Armenian (Հայերեն) changes only RenewOS.
 - **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
 - **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
+- **Fast browsing:** Hold **Previous** or **Next** in Cover Flow or a music list to jump by letter, year or date, depending on sort order. Keep holding to accelerate. Custom button shortcuts take priority. Tap to move one album in Cover Flow.
 - **Display and clock:** Brightness, backlight timeout, date, time zone, 24-hour clock and time in the title bar.
 - **Display & Motion:** Reduce animation, set an idle delay for returning to Now Playing, or schedule light and dark modes. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
 
@@ -85,7 +94,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 - **Volume Limit:** Set a cap, lock it with a combination or use the EU limit. A 0% cap mutes with RenewOS. Without the extension, the minimum is about 10%.
 - **EQ:** Choose a preset or tune five bands live with the Equalizer extension. Save different profiles for up to four pairs of headphones.
 - **Audio Processing:** ReplayGain is off by default. Choose Track or Album to use gain tags when available.
-- **Playback settings:** Sound Check, audiobook speed and radio region.
+- **Playback settings:** Sound Check, audiobook and podcast speed, and radio region.
 - **About:** Library and media counts, storage by category, device and accessory details. **CFW Info** shows firmware details.
 
 ### Logging, USB and extensions

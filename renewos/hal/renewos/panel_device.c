@@ -166,7 +166,7 @@ static void about(struct rv_panel *p, enum page next)
     page = next;
     *p = (struct rv_panel){.flags = RV_PANEL_READONLY, .meter = -1};
     static const uint8_t rows[] = {[STORAGE] = 6, [COUNTS] = 7, [BASIC] = 3,
-                                   [ACCESSORY] = 5, [LIBRARY] = 4};
+                                   [ACCESSORY] = 5, [LIBRARY] = 6};
     if (page == STORAGE) load_space();
     p->count = rows[page];
 }
@@ -181,7 +181,7 @@ static void about_row(struct rv_panel *p, int row)
     static const char *const basic[] = {"Serial Number", "Model", "Version"};
     static const uint16_t basic_ids[] = {0x6404, 0x6405, 0x6402};
     static const char *const accessory[] = {"Name", "Model", "Manufacturer", "Serial Number", "Version"};
-    static const char *const library[] = {"Songs", "Artists", "Albums", "Genres"};
+    static const char *const library[] = {"Songs", "Artists", "Albums", "Genres", "Audiobooks", "Podcasts"};
     static char number[12];
     switch (page) {
     case STORAGE:

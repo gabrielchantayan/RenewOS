@@ -71,6 +71,32 @@ static void test_fold_next(void)
     assert(!*s);
 }
 
+static void test_spoken_albums(void)
+{
+    struct test_alloc_ctx actx = {0};
+    struct rdb_allocator alloc = {test_alloc, test_free, &actx};
+    const struct rdb_track_input tracks[] = {
+        {.album = "Same", .artist = "Host", .bitrate_kbps = 320, .bit_depth = 24},
+        {.album = "Same", .artist = "Host", .flags = RDB_TRACK_FLAG_AUDIOBOOK},
+        {.album = "Same", .artist = "Host", .flags = RDB_TRACK_FLAG_PODCAST,
+         .published = 20240229},
+        {.album = "Same", .artist = "Host", .flags = RDB_TRACK_FLAG_AUDIOBOOK |
+                                                     RDB_TRACK_FLAG_LOSSLESS},
+    };
+    uint8_t *blob;
+    size_t size;
+    struct rdb db;
+    assert(renew_db_build(tracks, 4, &alloc, &blob, &size) == RDB_OK);
+    assert(renew_db_mount(&db, blob, size) == RDB_OK);
+    assert(db.album_count == 3 && db.tracks[1].album_id == db.tracks[3].album_id);
+    assert(db.tracks[1].album_id != db.tracks[2].album_id);
+    assert(db.tracks[0].bitrate_kbps == 320 && db.tracks[0].bit_depth == 24);
+    assert(!rdb_published(&db.tracks[0]) && !rdb_published(&db.tracks[1]));
+    assert(rdb_published(&db.tracks[2]) == 20240229);
+    test_free(&actx, blob);
+    assert(!actx.live_allocs);
+}
+
 static void test_empty_db(void)
 {
     struct test_alloc_ctx actx = {0};
@@ -912,6 +938,7 @@ int main(void)
 {
     test_fold_next();
     test_empty_db();
+    test_spoken_albums();
     test_rockbox_album_artist_and_compilation();
     test_mixed_index_ties();
     test_refresh_art_identity();

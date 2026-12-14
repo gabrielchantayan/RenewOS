@@ -13,7 +13,7 @@ int player_path(const void *record, char out[258]);
 
 /* The borrowed DB and display snapshot end at close. OSOS playback and
  * its one-shot occurrences live until the list changes or the module unloads. */
-void player_open(const struct rdb *db);
+void player_open(const struct rdb *db, const struct rdb *spoken);
 /* Resolve paths once, then read dates by UI track ID during one synchronous sort. */
 typedef uint32_t (*player_date_fn)(unsigned track);
 player_date_fn player_dates(void);
@@ -28,6 +28,7 @@ void player_modes(unsigned shuffle, unsigned repeat);
  * means consecutive indices. selected is relative. No order storage escapes.
  * Returns 1 when OSOS accepted the selected track, not a decoder result. */
 int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected);
+int player_start_spoken(const uint16_t *order, unsigned count, unsigned selected);
 int player_start_shuffled(const uint16_t *order, unsigned first, unsigned count,
                           unsigned selected, unsigned repeat);
 /* A saved playback order is exact: never reshuffle it or omit missing tracks. */
@@ -56,6 +57,7 @@ int player_track_shared(unsigned id);
 void player_step(int delta);
 void player_toggle(void);
 int player_seek(int seconds_delta); /* 1 when sent to a ready track; asynchronous */
+uint32_t player_seek_serial(void);
 int player_seek_to(unsigned id, uint32_t position_ms); /* matching ready track only */
 int player_volume(int steps); /* 1: native warning stopped an increase */
 void player_volume_acknowledge(void); /* explicit confirmation, no level change */

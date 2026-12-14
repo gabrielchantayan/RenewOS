@@ -5,6 +5,24 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
+### Added
+
+- Browse Audiobooks and Podcasts from Home as separate libraries with books by author and shows by date. Resume automatically, keep played state and save bookmarks without adding listening history.
+- Press Center twice during audiobook or podcast playback to choose 0.5× to 2× speed in 0.25× steps. Music keeps normal pitch and speed.
+- RenewOS creates missing Music, Audiobooks, Podcasts, Playlists and Recordings folders at the root on first boot or upgrade. Existing folders and files stay in place.
+- Hold Previous or Next in Cover Flow and music lists to jump to the next or previous letter, year or date at increasing speed.
+
+### Changed
+
+- Cover Flow responds to the wheel at half speed, with one album per tap and smooth reversal.
+- Fast wheel turns keep every step in a burst and skip intermediate animation frames.
+
+### Fixed
+
+- Audiobooks and podcasts no longer disturb music shuffle, repeat or the saved queue.
+
 ## [1.4] - 2026-12-14
 
 ### Changed

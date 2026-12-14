@@ -255,3 +255,5 @@
 #define RV_SITE_BitmapView_Draw_slot 0x7c93d4a1
 #define RV_SITE_USB_GetControlWriteBuffer_call 0x8d41a2b5
 #define RV_SITE_USB_ContinueControlWrite_call 0x9e52b3c6
+#define RV_SITE_MediaTrack_ApplyAudiobookSpeed_entry 0xdbe5fdb0
+#define RV_SITE_AudioOutputQueue_Write_call 0xcb502750

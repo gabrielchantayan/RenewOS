@@ -251,3 +251,5 @@
     {0x7c93d4a1, 0x08988974, 0x0810012c, VTABLE, 1, 3, 0x0}, /* BitmapView_Draw_slot */
     {0x8d41a2b5, 0x0828a434, 0xeb00012f, CALL, 1, 2, 0x0}, /* USB_GetControlWriteBuffer_call */
     {0x9e52b3c6, 0x0828b1e0, 0xebfffebb, CALL, 1, 2, 0x0}, /* USB_ContinueControlWrite_call */
+    {0xdbe5fdb0, 0x08173814, 0xe92d4010, ENTRY, 1, 1, 0}, /* MediaTrack_ApplyAudiobookSpeed_entry */
+    {0xcb502750, 0x0818cd98, 0xebfa8120, CALL, 0, 36, 0x40050}, /* AudioOutputQueue_Write_call */

@@ -4,6 +4,9 @@
 
 struct osos_path;
 
+/* Normal boot only, before USB handoff. Separate from the read-only walk. */
+void rvx_prepare_media_folders(void);
+
 enum rvx_music_tree_result {
     RVX_MUSIC_TREE_COMPLETE,
     RVX_MUSIC_TREE_CANCELLED,

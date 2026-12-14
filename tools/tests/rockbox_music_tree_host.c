@@ -7,6 +7,7 @@
 #undef _Static_assert
 #include "payload/rvx/directory.h"
 #include "payload/rvx/shared_path.h"
+#include "payload/usb_mode.h"
 #include "rvx-sdk/rv_libc.h"
 
 #include <assert.h>
@@ -45,6 +46,13 @@ static int fallback, stale;
 static unsigned stat_files, hints;
 static uint32_t now = UINT32_MAX - 1, timed_dirs, directory_us, timed_stats, stat_us;
 static int refuse_pages;
+static enum usb_active_mode usb_mode = USB_STORAGE;
+struct usb_mode_status cfw_usb_mode_status(void)
+{
+    return (struct usb_mode_status){.current = usb_mode};
+}
+static unsigned mkdir_calls, stat_calls, lose_disk;
+static const char *fail_create;
 
 static uint32_t clock_us(void) { return now; }
 #undef ADDR_Clock_GetMicroseconds
@@ -76,6 +84,8 @@ static int mock_stat(void *location, void *stat, uint16_t *unused)
     const struct osos_path *path = location;
     now += 13;
     assert(!path->volume && !unused);
+    if (++stat_calls == lose_disk)
+        usb_mode = USB_STORAGE;
     if (fail_stat && !strcmp(path->text, fail_stat))
         return -35;
     const char *slash = strrchr(path->text, '/');
@@ -222,6 +232,26 @@ static void mock_file_close(void *handle)
 #define osos_file_read mock_file_read
 #define osos_file_close mock_file_close
 
+static int mock_mkdir(const char *path, uint32_t volume)
+{
+    assert(!volume && usb_mode == USB_INACTIVE && fixture == bounds && !running);
+    assert(path[0] == '/' && !strchr(path + 1, '/'));
+    mkdir_calls++;
+    if (fail_create && !strcmp(fail_create, path))
+        return -34;
+    unsigned i = 0;
+    while (bounds[0].names[i]) {
+        assert(strcasecmp(bounds[0].names[i], path + 1));
+        i++;
+    }
+    static char names[9][32];
+    assert(i < 9 && strlen(path) <= sizeof names[i]);
+    bounds[0].names[i] = strcpy(names[i], path + 1);
+    bounds[0].directories |= 1u << i;
+    return 0;
+}
+#undef OSOS_DIRECTORY_CREATE_WITH_PARENTS
+#define OSOS_DIRECTORY_CREATE_WITH_PARENTS mock_mkdir
 #undef ADDR_File_GetStat
 #define ADDR_File_GetStat mock_stat
 #define osos_directory_init mock_directory_init
@@ -309,9 +339,45 @@ static int should_cancel(void *context)
     return next_calls >= ((struct expectation *)context)->cancel_after;
 }
 
+static void provision(void)
+{
+    fixture = bounds;
+    bounds[0] = (struct listing){"", {"mUsIc", "PODCASTS", ".rockbox", "iPod_Control"}, 13};
+    rvx_prepare_media_folders();
+    assert(!mkdir_calls && !stat_calls);
+    usb_mode = USB_INACTIVE;
+    lose_disk = 2;
+    rvx_prepare_media_folders();
+    assert(!mkdir_calls && stat_calls == 2);
+    usb_mode = USB_INACTIVE;
+    fail_stat = "/Audiobooks";
+    fail_create = "/Playlists";
+    rvx_prepare_media_folders();
+    assert(mkdir_calls == 2 && !strcmp(bounds[0].names[4], "Recordings"));
+    fail_stat = fail_create = NULL;
+    rvx_prepare_media_folders();
+    assert(mkdir_calls == 4 && !strcmp(bounds[0].names[5], "Audiobooks") &&
+           !strcmp(bounds[0].names[6], "Playlists"));
+    rvx_prepare_media_folders();
+    assert(mkdir_calls == 4 && !strcmp(bounds[0].names[0], "mUsIc") &&
+           !strcmp(bounds[0].names[1], "PODCASTS") && !(bounds[0].directories & 2));
+    bounds[0] = (struct listing){"", {NULL}, 0};
+    rvx_prepare_media_folders();
+    static const char *const expected[] = {
+        "Music", "Audiobooks", "Podcasts", "Playlists", "Recordings",
+    };
+    assert(mkdir_calls == 9 && bounds[0].directories == 31);
+    for (unsigned i = 0; i < 5; i++)
+        assert(!strcmp(bounds[0].names[i], expected[i]));
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    if (!strcmp(argv[1], "provision")) {
+        provision();
+        return 0;
+    }
     const char *const visible[] = {
         "/Music/Both/Visible/雪.Été.MP3", "/Music/Open/mix.m4a", "/Music/Open/README", NULL,
     };

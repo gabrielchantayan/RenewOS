@@ -3,17 +3,20 @@
 #include "browse.h"
 #include "player.h"
 #include "prefs.h"
+#include "progress.h"
 #include "rv_libc.h"
+#include "spoken.h"
 #include "ui_locale.h"
 #include "../../../payload/usb_mode.h"
 
-/* Two independent files. A manual mark never reads, writes or enables the
- * history. Keys on disk are whole paths, never RDB offsets, ranks or hashes.
- * Keep missing songs on disk so restoring a folder also restores its marks. */
-enum { MARKS, HISTORY, PAGE = 32, READ_BYTES = 4096 };
-static const char *const names[] = {"marks.bin", "history.bin"};
+/* Manual marks, opt-in music history and automatic spoken positions have
+ * independent lifetimes. Keys are whole paths, never RDB offsets or ranks.
+ * Keep absent files on disk so restoring a folder restores its marks. */
+enum { MARKS, HISTORY, PROGRESS, STORES, PAGE = 32, READ_BYTES = 4096 };
+static const char *const names[] = {"marks.bin", "history.bin", "progress.bin"};
 struct detail {
-    uint32_t serial, count, seconds; /* marks: favorite bit and bookmark + 1 */
+    /* Marks: favorite bit and bookmark + 1. Progress: played bit and position. */
+    uint32_t serial, count, seconds;
 };
 struct slot {
     struct detail data;
@@ -32,14 +35,22 @@ static struct store {
     struct entry **pages;
     unsigned capacity, serial, end, tail;
     int loaded;
-} stores[2];
+} stores[STORES];
+
+static int is_spoken(int id)
+{
+    return id >= 0 && (unsigned)id >= music_count();
+}
 
 static struct entry *entry(unsigned file, unsigned id, int create)
 {
     struct store *s = &stores[file];
+    if (file == PROGRESS) id -= music_count();
     if (!s->pages) {
         if (!create) return NULL;
-        s->capacity = (music_shell()->lib->track_count + PAGE - 1) / PAGE;
+        unsigned n = file == HISTORY ? music_count() : media_count();
+        if (file == PROGRESS) n -= music_count();
+        s->capacity = (n + PAGE - 1) / PAGE;
         s->pages = rv_alloc(g_self, s->capacity * sizeof(*s->pages));
         if (!s->pages) return NULL;
     }
@@ -80,6 +91,8 @@ static int restore(unsigned file, const struct record *r)
     if (d->serial > s->serial) s->serial = d->serial;
     int id = browse_track_path(r->path);
     if (id < 0) return id == -1;
+    /* A rebuild may reclassify a path. Only manual marks cross libraries. */
+    if (file != MARKS && is_spoken(id) != (file == PROGRESS)) return 1;
     struct entry *e = entry(file, id, 1);
     if (!e) return 0;
     if (d->serial > e->data.serial) {
@@ -190,19 +203,20 @@ static int save(unsigned file, unsigned id, struct entry *e, unsigned count, uns
 
 static struct entry *mark(unsigned id)
 {
-    if (id >= music_shell()->lib->track_count || !load(MARKS)) return NULL;
+    if (id >= media_count() || !load(MARKS)) return NULL;
     return entry(MARKS, id, 1);
 }
 
 int listening_is_favorite(unsigned id)
 {
-    if (id >= music_shell()->lib->track_count || !load(MARKS)) return -1;
+    if (id >= music_count() || !load(MARKS)) return -1;
     const struct entry *e = entry(MARKS, id, 0);
     return e && e->data.count;
 }
 
 int listening_favorite(unsigned id)
 {
+    if (id >= music_count()) return 0;
     struct entry *e = mark(id);
     return e && save(MARKS, id, e, !e->data.count, e->data.seconds);
 }
@@ -216,26 +230,51 @@ int listening_bookmark(unsigned id, unsigned seconds)
 
 static int enabled, unsaved;
 static struct progress {
-    int id, playing, counted, dirty;
+    int id, playing, counted, dirty, seeking;
     unsigned elapsed, checkpoint;
 } current;
 static struct {
-    unsigned id, ms, started;
+    enum { NO_SEEK, WAIT_READY, WAIT_POSITION } state;
+    unsigned id, ms, started, serial;
 } resume;
+
+static int finished(unsigned id, unsigned elapsed)
+{
+    unsigned length = music_shell()->lib->tracks[id].duration_sec;
+    return length && elapsed >= length - (length > 2 ? 2 : 0);
+}
+
+struct spoken_progress progress_get(unsigned id)
+{
+    if (id < music_count() || id >= media_count() || !load(PROGRESS))
+        return (struct spoken_progress){0};
+    /* The browser can open between timer checkpoints. Do not write on scroll. */
+    if (current.id == (int)id && current.dirty) {
+        int done = finished(id, current.elapsed);
+        return (struct spoken_progress){stores[PROGRESS].serial + 1,
+                                        done ? 0 : current.elapsed, done};
+    }
+    const struct entry *e = entry(PROGRESS, id, 0);
+    if (!e) return (struct spoken_progress){0};
+    unsigned seconds = e->data.seconds;
+    int done = e->data.count || finished(id, seconds);
+    return (struct spoken_progress){e->data.serial, done ? 0 : seconds, done};
+}
 
 static void checkpoint(void)
 {
     if (!current.dirty) return;
     unsigned id = current.id;
-    struct entry *e = load(HISTORY) ? entry(HISTORY, id, 1) : NULL;
+    int spoken = is_spoken(id);
+    unsigned file = spoken ? PROGRESS : HISTORY;
+    struct entry *e = load(file) ? entry(file, id, 1) : NULL;
     current.checkpoint = Clock_GetMicroseconds();
     unsigned count = e ? e->data.count : 0;
-    if (!current.counted && count < UINT32_MAX) ++count;
-    unsaved = !e || !save(HISTORY, id, e, count, current.elapsed);
-    if (!unsaved) {
-        current.counted = 1;
-        current.dirty = 0;
-    }
+    if (spoken) count = finished(id, current.elapsed);
+    else if (!current.counted && count < UINT32_MAX) ++count;
+    current.dirty = !e || !save(file, id, e, count, current.elapsed);
+    if (!spoken) unsaved = current.dirty;
+    if (!current.dirty) current.counted = 1;
 }
 
 static void end_play(void)
@@ -244,42 +283,104 @@ static void end_play(void)
     current = (struct progress){.id = -1};
 }
 
-static int finished(unsigned id, unsigned elapsed)
+static void request_seek(unsigned id, uint32_t ms, uint32_t now)
 {
-    unsigned length = music_shell()->lib->tracks[id].duration_sec;
-    return length && elapsed >= length - (length > 2 ? 2 : 0);
+    resume.state = WAIT_READY;
+    resume.id = id;
+    resume.ms = ms;
+    resume.started = now;
+}
+
+void progress_start(unsigned id, uint32_t ms)
+{
+    end_play();
+    request_seek(id, ms, Clock_GetMicroseconds());
+    resume.serial = player_seek_serial();
+}
+
+/* Track selection, decoder readiness and the first post-seek position can
+ * arrive on separate ticks. Never replace a saved position with startup audio.
+ * A later user seek takes precedence, even before the first decoder tick. */
+static int seek_pending(unsigned elapsed, uint32_t now)
+{
+    if (resume.state == WAIT_READY) {
+        if (resume.ms == UINT32_MAX) {
+            unsigned seconds = progress_get(resume.id).seconds;
+            if (!seconds || seconds > UINT32_MAX / 1000u) {
+                resume.state = NO_SEEK;
+                return 0;
+            }
+            resume.ms = seconds * 1000u;
+        }
+        if (player_seek_to(resume.id, resume.ms)) {
+            resume.serial = player_seek_serial();
+            resume.state = WAIT_POSITION;
+            resume.started = now;
+        }
+        return 1;
+    }
+    if (resume.state == WAIT_POSITION) {
+        /* Up to 2x playback speed, with one second of clock rounding. */
+        unsigned position = resume.ms / 1000u;
+        if (elapsed + 1 < position || elapsed > position + 1 + (now - resume.started) / 500000u)
+            return 1;
+        resume.state = NO_SEEK;
+    }
+    return 0;
 }
 
 void listening_update(void)
 {
-    if (!enabled && !resume.ms) return;
     const ui_shell_t *sh = music_shell();
     int id = sh->playback.track_index;
+    int spoken = is_spoken(id);
+    if (!cfw_disk_idle()) return;
+    unsigned serial = player_seek_serial();
+    int manual = resume.serial != serial;
+    resume.serial = serial;
+    if (!enabled && !spoken && current.id < 0 && !resume.state) return;
     unsigned elapsed = sh->playback.elapsed_sec;
     uint32_t now = Clock_GetMicroseconds();
-    if (resume.ms) {
-        /* A start can precede decoder readiness by several status ticks.
-         * player_seek_to rechecks the identity under the player lock. */
-        if (now - resume.started < 10000000u && (id < 0 || (unsigned)id == resume.id)) {
-            if (id >= 0 && player_seek_to(resume.id, resume.ms)) resume.ms = 0;
-            return;
-        }
-        resume.ms = 0;
-    }
-    if (!enabled || !cfw_disk_idle()) return;
+    if (manual || (id >= 0 && (unsigned)id != resume.id) || now - resume.started >= 10000000u)
+        resume.state = NO_SEEK;
     int playing = sh->status.is_playing;
-    if (current.id != id || (id >= 0 && elapsed < current.elapsed && elapsed <= 1 &&
+    if (current.id != id || (id >= 0 && !manual && !current.seeking &&
+                             elapsed < current.elapsed && elapsed <= 1 &&
                              finished(id, current.elapsed))) {
         end_play();
+        if (id < 0 || (!spoken && !enabled && !resume.state)) return;
+        /* Queue advances have no panel callback. Adopt native playback already
+         * in progress rather than jumping back when reopening the shell. */
+        if (spoken && !resume.state && !manual && elapsed <= 1)
+            request_seek(id, UINT32_MAX, now);
         current.id = id;
         current.checkpoint = now;
     }
-    if (id < 0) return;
-    /* Seeing a paused selection is not a play. Credit once when the clock
-     * advances, not on every sync, pause/resume, or manual seek. */
-    if (current.playing && elapsed && elapsed != current.elapsed) current.dirty = 1;
-    if (playing || elapsed) current.elapsed = elapsed;
-    if ((current.playing && !playing) || (current.dirty && now - current.checkpoint >= 60000000u))
+    int landed = resume.state == WAIT_POSITION;
+    if (id < 0 || seek_pending(elapsed, now)) return;
+    if (!enabled && !spoken) {
+        current.id = -1;
+        return;
+    }
+    int changed = elapsed != current.elapsed;
+    if (spoken) {
+        /* A paused seek, including a return to chapter one, is intentional.
+         * It can take another tick to appear on the native clock. A stop
+         * that clears that same clock isn't a seek. */
+        if (manual) current.seeking = 1;
+        if (changed && current.seeking) {
+            current.seeking = 0;
+            landed = 1;
+        }
+        if (landed || (changed && elapsed && (playing || current.playing)))
+            current.dirty = 1;
+    } else if (current.playing && elapsed && changed) {
+        /* Credit music once the clock advances, never for a paused selection. */
+        current.dirty = 1;
+    }
+    if (elapsed || landed || (!spoken && playing)) current.elapsed = elapsed;
+    if ((!playing && (current.playing || landed)) ||
+        (current.dirty && now - current.checkpoint >= 60000000u))
         checkpoint();
     current.playing = playing;
 }
@@ -295,15 +396,19 @@ void listening_open(void)
 {
     enabled = rv_setting_get_int(g_self, KEY_HISTORY) == 1;
     current.id = -1;
+    resume.serial = player_seek_serial();
 }
 
 void listening_close(void)
 {
     /* Live settings reset can revoke consent before the shell closes. */
-    if (current.dirty && rv_setting_get_int(g_self, KEY_HISTORY) != 1) current.dirty = 0;
+    if (current.dirty && !is_spoken(current.id) && rv_setting_get_int(g_self, KEY_HISTORY) != 1)
+        current.dirty = 0;
     end_play();
-    resume.ms = enabled = unsaved = 0;
+    resume.state = NO_SEEK;
+    enabled = unsaved = 0;
     release_rows();
+    discard(PROGRESS);
     discard(HISTORY);
     discard(MARKS);
 }
@@ -370,7 +475,8 @@ static unsigned collect(enum page list, uint16_t *out)
         return n;
     }
     unsigned file = list <= BOOKMARKS ? MARKS : HISTORY;
-    for (unsigned i = 0; i < lib->track_count; ++i) {
+    unsigned limit = list == BOOKMARKS ? media_count() : music_count();
+    for (unsigned i = 0; i < limit; ++i) {
         unsigned id = (list == FAVORITES || list == NEVER) && lib->title_order ? lib->title_order[i] : i;
         const struct entry *e = entry(file, id, 0);
         if (list == BOOKMARKS) {
@@ -390,7 +496,9 @@ static unsigned collect(enum page list, uint16_t *out)
 static int play(unsigned id, unsigned seconds, int selected)
 {
     int ok;
-    if (selected < 0) {
+    if (is_spoken(id)) {
+        ok = spoken_play_from(id);
+    } else if (selected < 0) {
         const ui_library_t *lib = music_shell()->lib;
         const ui_album_t *a = &lib->albums[lib->tracks[id].album_index];
         if (page == ALBUMS && finished(id, seconds)) {
@@ -402,10 +510,12 @@ static int play(unsigned id, unsigned seconds, int selected)
         ok = player_start(rows, 0, count, selected);
     }
     if (!ok) return RV_PANEL_UNAVAILABLE;
-    end_play();
-    resume.id = id;
-    resume.ms = seconds <= UINT32_MAX / 1000u ? seconds * 1000u : 0;
-    resume.started = Clock_GetMicroseconds();
+    if ((seconds || is_spoken(id)) && seconds <= UINT32_MAX / 1000u)
+        progress_start(id, seconds * 1000u);
+    else {
+        end_play();
+        resume.state = NO_SEEK;
+    }
     release_rows();
     music_show_player();
     return RV_PANEL_CLOSE;
@@ -500,7 +610,7 @@ static int confirm(struct rv_panel *p, int yes)
                 if (rv_file_delete(g_self, names[HISTORY]) != RV_OK) return RV_PANEL_UNAVAILABLE;
             } else if (status != RV_NOT_FOUND) return RV_PANEL_UNAVAILABLE;
             discard(HISTORY);
-            current = (struct progress){.id = -1};
+            if (!is_spoken(current.id)) current = (struct progress){.id = -1};
             unsaved = 0;
         }
         options(p);
@@ -545,9 +655,9 @@ int panel_listening(struct rv_panel *p, int event, int arg)
             }
             if (enabled != arg) {
                 if (!cfw_disk_idle()) return RV_PANEL_UNAVAILABLE;
-                checkpoint();
+                if (!is_spoken(current.id)) checkpoint();
                 if (rv_setting_set_int(g_self, KEY_HISTORY, arg) != RV_OK) return RV_PANEL_UNAVAILABLE;
-                current = (struct progress){.id = -1};
+                if (!is_spoken(current.id)) current = (struct progress){.id = -1};
                 enabled = arg;
                 unsaved = 0;
                 rv_setting_flush();

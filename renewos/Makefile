@@ -65,7 +65,7 @@ $(OUT)/host/test_usb: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb.c \
 FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h ui/ui_font.h ui/ui_font_cjk.h
 
 TAG_TESTS := $(OUT)/host/test_words $(OUT)/host/test_chapters $(OUT)/host/sound_host
-BROWSE_TESTS := $(OUT)/host/test_search $(OUT)/host/test_listening
+BROWSE_TESTS := $(OUT)/host/test_search $(OUT)/host/test_listening $(OUT)/host/test_spoken
 MUSIC_TESTS := $(TAG_TESTS) $(BROWSE_TESTS)
 $(MUSIC_TESTS): HOST_CFLAGS += -Iui -Ilib -Ihal/renewos -Igenerated
 $(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h ui/ui_shell.h | $(OUT)/host
@@ -74,13 +74,17 @@ $(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h ui/ui_shell.h | $
 $(TAG_TESTS): hal/renewos/tag_reader.c hal/renewos/tag_reader.h
 $(BROWSE_TESTS): hal/renewos/browse.c lib/renew_db.c lib/art_worker.c generated/path_pairs.inc
 $(OUT)/host/test_words: tests/test_words.c hal/renewos/words.c ui/ui_font.c $(FONT_INPUTS)
-$(OUT)/host/test_chapters: tests/test_chapters.c hal/renewos/chapters.c
+$(OUT)/host/test_chapters: tests/test_chapters.c hal/renewos/chapters.c hal/renewos/spoken.h
+$(OUT)/host/test_spoken: tests/test_spoken.c hal/renewos/spoken.c hal/renewos/spoken.h \
+	hal/renewos/progress.h hal/renewos/chapters.c hal/renewos/tag_reader.c hal/renewos/tag_reader.h \
+	../rvx-sdk/rv_libc.c
+$(OUT)/host/test_spoken: HOST_CFLAGS += -fno-builtin
 $(OUT)/host/test_search: tests/test_search.c hal/renewos/search.c
 $(OUT)/host/test_search $(OUT)/host/test_chapters: ../rvx-sdk/rv_libc.c
 $(OUT)/host/test_search $(OUT)/host/test_chapters: HOST_CFLAGS += -fno-builtin
-$(OUT)/host/sound_host: tests/sound_host.c hal/renewos/sound.c
-$(OUT)/host/sound_host: INCLUDED := hal/renewos/sound.c
-$(OUT)/host/test_listening: tests/test_listening.c hal/renewos/listening.c
+$(OUT)/host/sound_host: tests/sound_host.c hal/renewos/sound.c hal/renewos/rate.c hal/renewos/rate.h
+$(OUT)/host/sound_host: INCLUDED := hal/renewos/sound.c hal/renewos/rate.c
+$(OUT)/host/test_listening: tests/test_listening.c hal/renewos/listening.c hal/renewos/progress.h hal/renewos/spoken.h
 $(OUT)/host/test_listening: INCLUDED := hal/renewos/listening.c
 
 $(OUT)/host/test_ui_font_module: HOST_CFLAGS += -DRENEW_RVX
@@ -91,9 +95,18 @@ $(OUT)/host/ui_locale.inc: ui/gen_locale.py ui/native_strings.toml ../rvx-sdk/tr
 	$(wildcard hal/renewos/translations/*.toml) | $(OUT)/host
 	PYTHONPATH=$(ROOT)/rvx-sdk $(PYTHON) -B $< --host > $@.new && mv $@.new $@
 
-$(OUT)/host/test_integration $(OUT)/host/sim_main $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h ui/ui_locale.h
-$(OUT)/host/test_integration $(OUT)/host/sim_main: ui/ui_wheel.c ui/ui_locale.c $(OUT)/host/ui_locale.inc
-$(OUT)/host/test_integration $(OUT)/host/sim_main: HOST_CFLAGS += -I$(OUT)/host
+SHELL_TARGETS := $(OUT)/host/test_integration $(OUT)/host/test_jump $(OUT)/host/sim_main
+$(SHELL_TARGETS) $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h ui/ui_locale.h
+$(SHELL_TARGETS): ui/ui_wheel.c ui/ui_locale.c $(OUT)/host/ui_locale.inc
+$(SHELL_TARGETS): HOST_CFLAGS += -I$(OUT)/host
+
+$(OUT)/host/test_ui_wheel: tests/test_ui_wheel.c ui/ui_wheel.c ui/ui_wheel.h | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
+
+$(OUT)/host/test_jump: generated/path_pairs.inc $(FONT_INPUTS) hal/renewos/browse.h \
+	hal/renewos/jump.c hal/renewos/jump.h hal/renewos/browse.c tests/test_jump.c \
+	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c lib/renew_db.c lib/art_worker.c | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) -Iui -Ilib -Ihal/renewos $(filter %.c,$^) -o $@
 
 $(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) hal/renewos/display.h \
 	hal/renewos/browse.h hal/renewos/volume.h ../rvx-sdk/rv_library_sorting.h \
@@ -109,7 +122,9 @@ $(OUT)/host/sim_main: ui/ui_draw.c ui/ui_font.c ui/ui_shell.c sim/sim_main.c $(F
 
 test: $(OUT)/host/test_boot_diag $(OUT)/host/test_renew_db $(OUT)/host/test_art_worker \
       $(OUT)/host/test_usb $(OUT)/host/test_integration $(OUT)/host/test_ui_font \
-      $(OUT)/host/test_ui_font_module $(MUSIC_TESTS)
+      $(OUT)/host/test_ui_font_module $(OUT)/host/test_ui_wheel $(OUT)/host/test_jump $(MUSIC_TESTS)
+	./$(OUT)/host/test_ui_wheel
+	./$(OUT)/host/test_jump
 	@set -e; for t in $(MUSIC_TESTS); do ./$$t; done
 	./$(OUT)/host/test_ui_font
 	./$(OUT)/host/test_ui_font_module

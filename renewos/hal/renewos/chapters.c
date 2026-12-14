@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "music_tools.h"
 #include "player.h"
+#include "spoken.h"
 #include "tag_reader.h"
 #include "ui_locale.h"
 #include "rv_libc.h"
@@ -14,7 +15,12 @@
  * whole seconds at the right are only for display. */
 struct chapter {
     uint32_t ms;
-    char title[80];
+    union {
+        char title[80];
+        /* QuickTime sample tables are read once in order. Reuse this space
+         * until each final text sample replaces its offsets with a title. */
+        struct { uint32_t size, offset, chunk_count; } sample;
+    };
 };
 static struct {
     struct chapter *rows;
@@ -23,7 +29,7 @@ static struct {
     int track, failed;
 } chapters;
 
-static void release_chapters(void)
+void release_chapters(void)
 {
     if (chapters.rows) rv_free(g_self, chapters.rows);
     memset(&chapters, 0, sizeof chapters);
@@ -96,11 +102,10 @@ static uint64_t be64(const uint8_t *p)
     return (uint64_t)tag_be(p, 4) << 32 | tag_be(p + 4, 4);
 }
 
-static int mp4_chapters(struct tag_reader *r)
+static int nero_chapters(struct tag_reader *r, struct tag_span box)
 {
-    struct tag_span box = {0, r->size};
     uint8_t header[9], title[255];
-    if (!tag_box(r, box, "moov", &box) || !tag_box(r, box, "udta", &box) ||
+    if (!tag_box(r, box, "udta", &box) ||
         !tag_box(r, box, "chpl", &box) || box.end - box.at < 5 ||
         !tag_read(r, box.at, header, 5) || header[0] > 1) return 0;
     /* Nero version 1 inserts four reserved bytes after the full box flags. */
@@ -124,6 +129,150 @@ static int mp4_chapters(struct tag_reader *r)
         box.at += bytes;
     }
     return 1;
+}
+
+/* Apple M4B files often omit Nero chpl. An audio track's tref/chap points
+ * to the track ID of a timed text stream; do not treat unrelated captions
+ * as chapters. tkhd.track_ID and mdhd.timescale share a versioned offset. */
+static uint32_t track_field(struct tag_reader *r, struct tag_span box, const char name[4])
+{
+    uint8_t data[4];
+    if (!tag_box(r, box, name, &box) || box.at == box.end ||
+        !tag_read(r, box.at, data, 1) || data[0] > 1) return 0;
+    unsigned offset = data[0] ? 20 : 12;
+    if (box.end - box.at < offset + 4 || !tag_read(r, box.at + offset, data, 4)) return 0;
+    return tag_be(data, 4);
+}
+
+/* Full boxes with a count followed by fixed-size entries. */
+static unsigned table(struct tag_reader *r, struct tag_span stbl, const char name[4],
+                      unsigned stride, struct tag_span *box)
+{
+    uint8_t data[4];
+    if (!tag_box(r, stbl, name, box) || box->end - box->at < 8 ||
+        !tag_read(r, box->at + 4, data, 4)) return 0;
+    unsigned count = tag_be(data, 4);
+    box->at += 8;
+    return count <= (box->end - box->at) / stride ? count : 0;
+}
+
+static int qt_offsets(struct tag_reader *r, struct tag_span stbl, unsigned count)
+{
+    struct tag_span map, offsets;
+    uint8_t data[8];
+    unsigned stride = 4, chunks = table(r, stbl, "stco", 4, &offsets);
+    if (!chunks) {
+        stride = 8;
+        chunks = table(r, stbl, "co64", 8, &offsets);
+    }
+    unsigned runs = table(r, stbl, "stsc", 12, &map);
+    if (!runs || runs > chunks || chunks > count) return 0;
+    /* stsc entries start at one-based chunk indices, not sample indices. */
+    unsigned filled = 0, per = 0;
+    for (unsigned i = 0; i < runs; ++i) {
+        if (!tag_read(r, map.at + i * 12, data, 8)) return 0;
+        unsigned first = tag_be(data, 4);
+        if (first <= filled || first > chunks || (!i && first != 1)) return 0;
+        if (i && first == filled + 1) return 0;
+        while (filled < first - 1) chapters.rows[filled++].sample.chunk_count = per;
+        per = tag_be(data + 4, 4);
+        if (!per || per > count) return 0;
+    }
+    while (filled < chunks) chapters.rows[filled++].sample.chunk_count = per;
+    unsigned sample = 0;
+    for (unsigned i = 0; i < chunks; ++i) {
+        if (!tag_read(r, offsets.at + i * stride, data, stride)) return 0;
+        if (stride == 8 && tag_be(data, 4)) return 0;
+        uint32_t at = tag_be(data + stride - 4, 4);
+        per = chapters.rows[i].sample.chunk_count;
+        if (per > count - sample) return 0;
+        while (per--) {
+            struct chapter *row = chapters.rows + sample++;
+            if (at > r->size || row->sample.size > r->size - at) return 0;
+            row->sample.offset = at;
+            at += row->sample.size;
+        }
+    }
+    return sample == count;
+}
+
+static int qt_samples(struct tag_reader *r, struct tag_span stbl, unsigned scale)
+{
+    struct tag_span sizes, times;
+    uint8_t data[256];
+    if (!tag_box(r, stbl, "stsz", &sizes) || sizes.end - sizes.at < 12 ||
+        !tag_read(r, sizes.at + 4, data, 8)) return 0;
+    unsigned size = tag_be(data, 4), count = tag_be(data + 4, 4);
+    sizes.at += 12;
+    if (!count || (!size && count > (sizes.end - sizes.at) / 4) || !reserve(count)) return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!size && !tag_read(r, sizes.at + i * 4, data, 4)) return 0;
+        chapters.rows[i].sample.size = size ? size : tag_be(data, 4);
+    }
+    if (!qt_offsets(r, stbl, count)) return 0;
+    unsigned runs = table(r, stbl, "stts", 8, &times), sample = 0;
+    uint64_t ticks = 0;
+    if (runs > count) return 0;
+    for (unsigned i = 0; i < runs; ++i) {
+        if (!tag_read(r, times.at + i * 8, data, 8)) return 0;
+        unsigned n = tag_be(data, 4), delta = tag_be(data + 4, 4);
+        if (!n || n > count - sample) return 0;
+        while (n--) {
+            uint64_t ms = ticks * 1000 / scale;
+            if (ms >= UINT32_MAX) return 0;
+            chapters.rows[sample++].ms = ms;
+            ticks += delta;
+        }
+    }
+    if (sample != count) return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        struct chapter *row = chapters.rows + i;
+        uint32_t at = row->sample.offset, bytes = row->sample.size;
+        if (bytes < 2 || !tag_read(r, at, data, 2)) return 0;
+        unsigned n = tag_be(data, 2);
+        if (n > bytes - 2) return 0;
+        if (n > sizeof data) n = sizeof data;
+        if (!tag_read(r, at + 2, data, n)) return 0;
+        unsigned bom = n >= 2 ? tag_be(data, 2) : 0;
+        unsigned enc = bom == 0xfeff || bom == 0xfffe ? TAG_UTF16 : TAG_UTF8;
+        /* Some chapter tracks end with an empty sample at media end. */
+        if (chapters.duration && row->ms >= chapters.duration) continue;
+        if (chapters.count && row->ms == chapters.rows[chapters.count - 1].ms) continue;
+        struct chapter *dst = chapters.rows + chapters.count++;
+        dst->ms = row->ms;
+        tag_text(dst->title, sizeof dst->title, data, n, enc);
+    }
+    return chapters.count != 0;
+}
+
+static int mp4_chapters(struct tag_reader *r)
+{
+    struct tag_span movie = {0, r->size}, rest, track, ref;
+    if (!tag_box(r, movie, "moov", &movie)) return 0;
+    if (nero_chapters(r, movie) && chapters.count) return 1;
+    chapters.count = 0;
+    rest = movie;
+    unsigned id = 0;
+    while (tag_box(r, rest, "trak", &track)) {
+        uint8_t data[4];
+        rest.at = track.end;
+        if (tag_box(r, track, "tref", &ref) && tag_box(r, ref, "chap", &ref) &&
+            ref.end - ref.at >= 4 && tag_read(r, ref.at, data, 4)) {
+            id = tag_be(data, 4);
+            if (id) break;
+        }
+    }
+    if (!id) return 0;
+    rest = movie;
+    while (tag_box(r, rest, "trak", &track)) {
+        rest.at = track.end;
+        if (track_field(r, track, "tkhd") != id) continue;
+        if (!tag_box(r, track, "mdia", &track)) return 0;
+        unsigned scale = track_field(r, track, "mdhd");
+        return scale && tag_box(r, track, "minf", &track) &&
+               tag_box(r, track, "stbl", &track) && qt_samples(r, track, scale);
+    }
+    return 0;
 }
 
 static int flac_chapters(struct tag_reader *r)
@@ -202,11 +351,10 @@ static RV_ARM void native_chapters(const char *path)
 }
 #endif
 
-static int open_chapters(struct rv_panel *p, int id)
+int read_chapters(int id)
 {
     release_chapters();
-    const ui_playback_t *now = &music_shell()->playback;
-    const struct rdb_track *track = id >= 0 && id == now->track_index ? music_track(id) : NULL;
+    const struct rdb_track *track = id >= 0 ? music_track(id) : NULL;
     chapters.track = track ? id : -1;
     if (track) {
         chapters.duration = track->duration_ms;
@@ -217,14 +365,22 @@ static int open_chapters(struct rv_panel *p, int id)
             tag_close(reader);
         }
 #ifdef __arm__
-        if (path && !chapters.count && !chapters.failed && !player_track_shared(id))
+        if (path && !chapters.count && !chapters.failed &&
+            id == music_shell()->playback.track_index && !player_track_shared(id))
             native_chapters(path);
 #endif
         if (chapters.failed) {
             release_chapters();
-            return RV_PANEL_UNAVAILABLE;
+            return -1;
         }
     }
+    return chapters.count;
+}
+
+static int open_chapters(struct rv_panel *p, int id)
+{
+    if (read_chapters(id == music_shell()->playback.track_index ? id : -1) < 0)
+        return RV_PANEL_UNAVAILABLE;
     p->flags = chapters.count ? 0 : RV_PANEL_READONLY;
     p->count = chapters.count ? chapters.count : 1;
     p->selected = 0;
@@ -234,9 +390,24 @@ static int open_chapters(struct rv_panel *p, int id)
     return RV_PANEL_OK;
 }
 
-int panel_chapters(struct rv_panel *p, int event, int arg)
+uint32_t chapter_row(struct rv_panel *p, unsigned index)
 {
     static char label[48], time[16];
+    const struct chapter *row = chapters.rows + index;
+    if (p) {
+        p->label = row->title;
+        if (!*row->title) {
+            rv_format(label, sizeof label, "%s %u", ui_tr("Chapter"), index + 1);
+            p->label = label;
+        }
+        rv_format_duration(time, sizeof time, row->ms / 1000);
+        p->value = time;
+    }
+    return row->ms;
+}
+
+int panel_chapters(struct rv_panel *p, int event, int arg)
+{
     if (event == RV_PANEL_OPEN) return open_chapters(p, arg);
     if (event == RV_PANEL_BACK || event == RV_PANEL_DISPOSE) {
         release_chapters();
@@ -248,19 +419,12 @@ int panel_chapters(struct rv_panel *p, int event, int arg)
         return RV_PANEL_OK;
     }
     if ((unsigned)arg >= chapters.count) return RV_PANEL_UNAVAILABLE;
-    const struct chapter *row = chapters.rows + arg;
     if (event == RV_PANEL_ROW) {
-        p->label = row->title;
-        if (!*row->title) {
-            rv_format(label, sizeof label, "%s %d", ui_tr("Chapter"), arg + 1);
-            p->label = label;
-        }
-        rv_format_duration(time, sizeof time, row->ms / 1000);
-        p->value = time;
+        chapter_row(p, arg);
     } else if (event == RV_PANEL_SELECT || event == RV_PANEL_PLAY) {
         /* player_seek_to also checks the live item under the player mutex. */
         if (music_shell()->playback.track_index != chapters.track ||
-            !player_seek_to(chapters.track, row->ms)) return RV_PANEL_UNAVAILABLE;
+            !player_seek_to(chapters.track, chapter_row(NULL, arg))) return RV_PANEL_UNAVAILABLE;
         release_chapters();
         return RV_PANEL_CLOSE;
     }

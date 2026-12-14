@@ -99,6 +99,7 @@ struct song {
     unsigned revision;
     int compilation;
     int result;
+    unsigned kind;
 };
 static const struct song *songs, *current;
 static unsigned song_count;
@@ -160,7 +161,11 @@ int StringCache_Insert(void *cache, const void *text, uint32_t n, uint32_t *toke
 }
 int rvx_shared_path_set(void *r, const char *name, unsigned length, int lossless)
 {
-    assert(r == record && !lossless && !strncmp(name, "/Music/", 7));
+    assert(r == record && !lossless);
+    if (current && current->name[0] == '/')
+        assert(!strcmp(name, current->name));
+    else
+        assert(!strncmp(name, "/Music/", 7));
     assert(length == strlen(name));
     return 1;
 }
@@ -177,7 +182,11 @@ struct MediaEntry *MediaList_AddRecordEntry(struct MediaList *list, void *r, voi
         unsigned artist = current->name[0] == 'b' ? 2 : 1;
         assert(RV_FIELD(r, MediaRecord_artist, uint32_t) == artist);
         assert(RV_FIELD(r, MediaRecord_display_artist, uint32_t) == artist);
-        int aac = strstr(current->name, ".m4a") != NULL;
+        unsigned kind = current->kind ? current->kind : MediaKind_Music;
+        assert(RV_FIELD(r, MediaRecord_media_kind, uint32_t) == kind);
+        assert(RV_FIELD(r, MediaRecord_date_modified, uint32_t) ==
+               (kind == MediaKind_Music ? 0 : 3792009600u));
+        int aac = !strstr(current->name, ".mp3");
         assert(RV_FIELD(r, 0xf8, uint32_t) == (aac ? 2112 : 576));
         assert(RV_FIELD(r, 0xfc, uint32_t) == (aac ? 0 : 100));
         assert(RV_FIELD(r, 0x100, uint64_t) == 5292000 && !RV_FIELD(r, 0x108, uint32_t));
@@ -188,7 +197,7 @@ struct MediaEntry *MediaList_AddRecordEntry(struct MediaList *list, void *r, voi
 int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int codecs,
                           struct shared_track *t)
 {
-    int aac = !strcmp(path->text + extension, "m4a");
+    int aac = shared_audio_type(path->text + extension, 3, codecs) == SHARED_AAC;
     assert((aac || !strcmp(path->text + extension, "mp3")) && !codecs);
     audio_opens++;
     if (!current)
@@ -197,6 +206,7 @@ int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int 
         .title = "Warm", .artist = "A\xf0\x9d\x84\x9e", .album = "Shared", .genre = "Jazz",
         .size = 1032014, .duration_ms = 120000, .sample_rate = 44100,
         .compilation = current->compilation, .format = aac ? SHARED_AAC : SHARED_MP3,
+        .year = 2024, .month = 2, .day = 29,
         .pregap = aac ? 2112 : 576, .postgap = aac ? 0 : 100, .sample_count = 5292000,
     };
     if (current->name[0] == 'b')
@@ -209,7 +219,8 @@ enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
                                               void *context, rvx_music_tree_filter_fn filter)
 {
     (void)cancelled;
-    const char *excluded[] = {"cover.jpg", "skip.flac", "off.ogg", "off.opus", "._song.mp3"};
+    const char *excluded[] = {"cover.jpg", "skip.flac", "off.ogg", "off.opus", "._song.mp3",
+                              "._book.m4b", "protected.m4p", "movie.m4v"};
     for (unsigned i = 0; i < sizeof excluded / sizeof *excluded; i++) {
         const char *s = excluded[i];
         assert(!filter(context, s, strlen(s), strrchr(s, '.') + 1 - s));
@@ -217,11 +228,12 @@ enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
     for (unsigned i = 0; i < song_count; i++) {
         current = &songs[i];
         struct osos_path path = {0};
-        snprintf(path.text, sizeof path.text, "/Music/%s", current->name);
-        unsigned n = strlen(path.text);
+        snprintf(path.text, sizeof path.text, "%s%s",
+                 current->name[0] == '/' ? "" : "/Music/", current->name);
+        unsigned n = strlen(path.text), name = strrchr(path.text, '/') + 1 - path.text;
         uint32_t meta[] = {1032014, current->revision, 10};
-        if (filter(context, path.text + 7, n - 7, n - 10) &&
-            visit(context, &path, n, 7, n - 3, meta))
+        if (filter(context, path.text + name, n - name, n - name - 3) &&
+            visit(context, &path, n, name, n - 3, meta))
             return RVX_MUSIC_TREE_CANCELLED;
     }
     current = NULL;
@@ -371,6 +383,75 @@ static void import_history(void)
     assert(!writes && !audio_opens && s.hits == 4 && !s.partial);
 }
 
+static void expect_tag(const struct row *r, enum tag tag, const char *value)
+{
+    assert(r->entry.lengths[tag] == strlen(value));
+    assert(!memcmp(r->text[tag], value, strlen(value)));
+}
+
+static struct row parse_path(const char *path, const struct shared_track *track)
+{
+    struct row row;
+    unsigned n = strlen(path), ext = strrchr(path, '.') + 1 - path;
+    parsed_row(&row, track, path, n, strrchr(path, '/') + 1 - path, ext,
+               0, 42, media_kind(path, n, ext));
+    return row;
+}
+
+static void spoken_import(void)
+{
+    struct shared_track track = {0};
+    struct row r = parse_path("/Audiobook/Zoë/Book/01. Arrival.mp3", &track);
+    expect_tag(&r, ALBUM, "Book");
+    expect_tag(&r, ARTIST, "Zoë");
+    expect_tag(&r, TITLE, "01. Arrival");
+    r = parse_path("/Audiobooks/Part One.m4b", &track);
+    expect_tag(&r, ALBUM, "Part One");
+    expect_tag(&r, ARTIST, "");
+    r = parse_path("/Loose.m4b", &track);
+    expect_tag(&r, ALBUM, "Loose");
+    r = parse_path("/Podcasts/Show/Season 1/Intro.mp3", &track);
+    expect_tag(&r, ALBUM, "Show");
+    expect_tag(&r, TITLE, "Intro");
+    strcpy(track.artist, "Host");
+    r = parse_path("/Podcasts/Intro.mp3", &track);
+    expect_tag(&r, ALBUM, "Host");
+    strcpy(track.album, "Tagged");
+    r = parse_path("/Audiobooks/Author/Book/Chapter.mp3", &track);
+    expect_tag(&r, ARTIST, "Host");
+    expect_tag(&r, ALBUM, "Tagged");
+
+    struct song files[] = {
+        {"/Podcasts/News/today.mp3", 42, 1, 0, 1, MediaKind_Podcast},
+        {"/pODcaSt/mixed.M4b", 0, 1, 1, 1, MediaKind_Podcast},
+        {"/AudioBOOK/a.mp3", 0, 1, 0, 1, MediaKind_Audiobook},
+        {"/audiobooks/author/book/01.MP4", 0, 1, 0, 1, MediaKind_Audiobook},
+        {"/Music/Elsewhere.M4B", 0, 1, 0, 1, MediaKind_Audiobook},
+        {"/file.m4b", 0, 1, 0, 1, MediaKind_Audiobook},
+        {"/Audiobookshelf/a.mp3", 0, 1, 0, 1, MediaKind_Music},
+        {"/Podcasting/news.mp3", 0, 1, 0, 1, MediaKind_Music},
+        {"/Music/Podcasts/song.mp3", 0, 1, 0, 1, MediaKind_Music},
+        {"/Music/Audiobook/song.mp4", 0, 1, 0, 1, MediaKind_Music},
+    };
+    unsigned n = sizeof files / sizeof *files;
+    for (unsigned i = 1; i < n; i++)
+        files[i].date = 42 + clock_reads;
+    /* Upgrade: retain v4 first-seen history but refresh spoken metadata. */
+    assert(!remove("shared_catalog.idx") && !remove("shared_catalog.bak"));
+    struct cache old = {0};
+    append(&old, files[0].name, "Old title", (uint32_t[]){1032014, 1, 10});
+    struct cache_header h = {CACHE_MAGIC, 4, 0, 0, 1};
+    h.digest = digest(cache_seed(&h), old.pages->buf, old.pages->used);
+    FILE *f = fopen("shared_catalog.idx", "wb");
+    assert(f && fwrite(&h, sizeof h, 1, f) == 1);
+    assert(fwrite(old.pages->buf, old.pages->used, 1, f) == 1 && !fclose(f));
+    cache_free(&old);
+    struct rv_shared_stats s = run_import(files, n);
+    assert(!s.partial && s.added == n && s.parsed == n && writes);
+    s = run_import(files, n);
+    assert(!s.partial && s.hits == n && !audio_opens && !writes);
+}
+
 int main(void)
 {
     const uint32_t old[] = {1032014, 45, 10}, newer[] = {1032014, 55, 10};
@@ -467,5 +548,6 @@ int main(void)
     import_history();
     assert(!remove("shared_catalog.idx"));
     warm_cache(old);
+    spoken_import();
     return 0;
 }

@@ -917,13 +917,14 @@ static enum rdb_status builder_intern_genre(struct rdb_builder *b,
 }
 
 static uint32_t builder_album_slot(const struct rdb_builder *b, const char *name,
-                                   uint32_t raw_aa_id)
+                                   uint32_t raw_aa_id, uint8_t kind)
 {
     uint32_t mask = b->al_ht.cap - 1u;
     uint32_t slot = rdb_hash_mix_u32(rdb_fnv1a_ci_utf8(name), raw_aa_id) & mask;
     while (b->al_ht.slots[slot] != RDB_INVALID_ID) {
         uint32_t id = b->al_ht.slots[slot];
         if (b->al[id].album_artist_id == raw_aa_id &&
+            (b->al[id].flags & RDB_TRACK_FLAG_SPOKEN) == kind &&
             rdb_strcasecmp_utf8(b->pool.buf + b->al[id].name_off, name) == 0) {
             break;
         }
@@ -934,11 +935,11 @@ static uint32_t builder_album_slot(const struct rdb_builder *b, const char *name
 
 static enum rdb_status builder_intern_album(struct rdb_builder *b,
                                             uint32_t album_name_off,
-                                            uint32_t raw_aa_id,
+                                            uint32_t raw_aa_id, uint8_t kind,
                                             uint32_t *out_id)
 {
     const char *name = b->pool.buf + album_name_off;
-    uint32_t slot = builder_album_slot(b, name, raw_aa_id);
+    uint32_t slot = builder_album_slot(b, name, raw_aa_id, kind);
     if (b->al_ht.slots[slot] != RDB_INVALID_ID) {
         *out_id = b->al_ht.slots[slot];
         return RDB_OK;
@@ -972,7 +973,7 @@ static enum rdb_status builder_intern_album(struct rdb_builder *b,
         rdb_free(b->alloc, b->al_ht.slots);
         b->al_ht.slots = new_slots;
         b->al_ht.cap = new_cap;
-        slot = builder_album_slot(b, name, raw_aa_id);
+        slot = builder_album_slot(b, name, raw_aa_id, kind);
     }
 
     enum rdb_status st = builder_grow_array(
@@ -984,6 +985,7 @@ static enum rdb_status builder_intern_album(struct rdb_builder *b,
     rdb_memset(&b->al[id], 0u, sizeof(b->al[id]));
     b->al[id].name_off = album_name_off;
     b->al[id].album_artist_id = raw_aa_id;
+    b->al[id].flags = kind;
     b->al_ht.slots[slot] = id;
     b->al_ht.count++;
     *out_id = id;
@@ -1189,7 +1191,8 @@ static void inherit_art(struct rdb_builder *b, const struct rdb *seed)
             continue;
         }
         const char *title = rdb_str(seed, old->name_off);
-        uint32_t id = b->al_ht.slots[builder_album_slot(b, title, aa_id)];
+        uint8_t kind = old->flags & RDB_TRACK_FLAG_SPOKEN;
+        uint32_t id = b->al_ht.slots[builder_album_slot(b, title, aa_id, kind)];
         if (id != RDB_INVALID_ID && b->al[id].art_kind == RDB_ART_NONE) {
             b->al[id].art_kind = RDB_ART_CACHE;
             b->al[id].art_offset = old->art_offset;
@@ -1457,7 +1460,8 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
             if (st != RDB_OK) {
                 goto cleanup;
             }
-            st = builder_intern_album(&b, tr->album_off, raw_aa, &raw_al);
+            uint8_t kind = in->flags & RDB_TRACK_FLAG_SPOKEN;
+            st = builder_intern_album(&b, tr->album_off, raw_aa, kind, &raw_al);
             if (st != RDB_OK) {
                 goto cleanup;
             }
@@ -1476,11 +1480,11 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
             tr->disc_number = in->disc_number;
             tr->track_number = in->track_number;
             tr->year = in->year;
-            tr->bitrate_kbps = in->bitrate_kbps;
-            tr->bit_depth = in->bit_depth;
+            tr->bitrate_kbps = kind ? (uint16_t)in->published : in->bitrate_kbps;
+            tr->bit_depth = kind ? (uint8_t)(in->published >> 16) : in->bit_depth;
             tr->codec = in->codec;
             tr->flags = in->flags;
-            tr->reserved = 0u;
+            tr->reserved = kind ? (uint8_t)(in->published >> 24) : 0u;
 
             b.aa[raw_aa].track_count++;
             b.ar[raw_ar].track_count++;
