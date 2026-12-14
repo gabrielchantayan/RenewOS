@@ -5,7 +5,7 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-14
+## [2.0] - 2026-12-14
 
 ### Added
 
