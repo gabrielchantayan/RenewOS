@@ -5,6 +5,17 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [1.4] - 2026-12-14
+
+### Changed
+
+- RenewOS prepares the first covers for Albums and Cover Flow at startup, then loads the rest in the background. Press Menu to go straight to Home. Background preparation pauses during playback.
+
+### Fixed
+
+- Albums and Cover Flow now reuse saved previews when you scroll or jump ahead. The selected cover sharpens as its full-size image loads.
+- Large JPEG covers take less time to prepare. RenewOS checks saved artwork against the original music and rebuilds damaged previews without modifying your songs.
+
 ## [1.3] - 2026-12-14
 
 ### Added
@@ -58,7 +69,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.4...HEAD
+[1.4]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...v1.4
 [1.3]: https://github.com/gabrielchantayan/RenewOS/compare/v1.2...v1.3
 [1.2]: https://github.com/gabrielchantayan/RenewOS/compare/v1.1...v1.2
 [1.1]: https://github.com/gabrielchantayan/RenewOS/compare/v1.0...v1.1
