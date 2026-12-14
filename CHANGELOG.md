@@ -5,6 +5,27 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [1.3] - 2026-12-14
+
+### Added
+
+- Music → Explore brings together search, folders, listening history, saved playlists, song options and library health. History is optional.
+- Save a queue, bookmark a position, jump by letter, view lyrics and chapters, or set a sleep timer.
+- Play Opus and Ogg Vorbis files directly. Use Track or Album ReplayGain for music with gain tags, or leave it off to keep the original levels.
+- Choose reduced motion, scheduled light and dark modes, automatic return to Now Playing, custom palettes and fonts, and headphone EQ profiles.
+
+### Changed
+
+- Reuse unchanged music metadata and artwork during scans. Show when a scan was incomplete instead of presenting it as an empty library.
+- Preserve the active Classic playback mode when opening RenewOS and keep the previous queue if a replacement cannot be prepared.
+- USB Debug reports transfer progress and identifies screenshots that did not settle.
+- Update with the RenewOS Installer to get the matching firmware, interface and playback extensions. Your music stays in place; no conversion or library rebuild on the computer is needed.
+
+### Fixed
+
+- Keep high-resolution FLAC files in the library when their frame sizes exceed the previous read limit.
+- Return to Classic instead of crashing or repeatedly reopening RenewOS if its font module is unavailable after a USB update.
+
 ## [1.2] - 2026-12-13
 
 ### Fixed
@@ -37,7 +58,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.2...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...HEAD
+[1.3]: https://github.com/gabrielchantayan/RenewOS/compare/v1.2...v1.3
 [1.2]: https://github.com/gabrielchantayan/RenewOS/compare/v1.1...v1.2
 [1.1]: https://github.com/gabrielchantayan/RenewOS/compare/v1.0...v1.1
 [1.0]: https://github.com/gabrielchantayan/RenewOS/releases/tag/v1.0
