@@ -33,3 +33,21 @@ enum usb_debug_mode {
 };
 void cfw_usb_mode_set_debug_override(enum usb_debug_mode (*mode)(void));
 int cfw_usb_mode_use_msc(void);
+
+/* The current policy governs new requests, not ownership or safe removal. */
+enum usb_active_mode {
+    USB_INACTIVE,
+    USB_STORAGE,
+    USB_CHARGE,
+    USB_DEBUGGING,
+    USB_DEBUGGING_STORAGE,
+};
+
+struct usb_mode_status {
+    uint8_t saved;
+    enum usb_active_mode current;
+};
+struct usb_mode_status cfw_usb_mode_status(void);
+
+/* RVX publishes these only after installing the replacement layouts. */
+extern volatile uint8_t cfw_usb_screen_bound, cfw_power_screen_bound;

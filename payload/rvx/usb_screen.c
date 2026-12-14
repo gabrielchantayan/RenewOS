@@ -2,6 +2,8 @@
 #include "native_ui.h"
 #include "cfw.h"
 #include "patch.h"
+#include "usb_mode.h"
+#include "../../rvx-sdk/rv_libc.h"
 #include "../../rvx-sdk/rv_sites.h"
 
 enum { USB_VIEW = 0x72767875, CAPTION_W = 304, CAPTION_H = 26 };
@@ -72,8 +74,7 @@ static void warm_font(uint32_t font[2], const char *text)
 
 /* Take masks only for translations, while the player still owns the disk.
  * The English masks and symbols are already resident. */
-static struct bitmap_header *render_caption(struct bitmap_header *scratch,
-                                             const char *text)
+static void render_caption(struct caption *c, struct bitmap_header *scratch, const char *text)
 {
     *scratch = (struct bitmap_header){.format = BMapFormat_BGRA8888,
                                      .stride = CAPTION_W * 4,
@@ -81,38 +82,46 @@ static struct bitmap_header *render_caption(struct bitmap_header *scratch,
                                      .bounds = {0, 0, CAPTION_H, CAPTION_W},
                                      .bytes = CAPTION_W * CAPTION_H * 4};
     uint32_t *pixels = (uint32_t *)(scratch + 1);
-    for (unsigned i = 0; i < CAPTION_W * CAPTION_H; i++)
-        pixels[i] = 0xffffffff;
     uint32_t bitmap[Bitmap_bytes / 4], gc[GraphicsContext_bytes / 4], font[2];
     NATIVE_CALL(Bitmap_Construct)(bitmap);
     NATIVE_CALL(GraphicsContext_InitFromBitmapResource)(gc, bitmap, scratch);
     osos_font_construct(font, "Helvetica", 0x4b, 1);
     warm_font(font, text);
     osos_graphics_set_font(gc, font);
-    int width = osos_graphics_text_width(gc, text) + 4;
-    if (width > CAPTION_W) {
+    int width = osos_graphics_text_width(gc, text);
+    if (width > CAPTION_W - 4) {
         osos_font_construct(font, "Helvetica", 0x30, 0);
         warm_font(font, text);
         osos_graphics_set_font(gc, font);
-        width = osos_graphics_text_width(gc, text) + 4;
+        width = osos_graphics_text_width(gc, text);
     }
-    static const uint8_t black[] = {0, 0, 0, 255};
-    osos_graphics_set_color(gc, black);
-    osos_graphics_set_mode(gc, GraphicsDrawMode_Text);
-    int ascent = osos_graphics_font_ascent(gc);
-    int descent = osos_graphics_font_descent(gc);
-    osos_graphics_set_pen(gc, 2, (CAPTION_H + ascent - descent) / 2);
-    osos_graphics_draw_text(gc, text);
+
+    /* A translation too wide even at the smaller size always falls back.
+     * A failed measurement or allocation should retry on the next attach. */
+    int stride = 0;
+    if (width > CAPTION_W - 4) {
+        c->text = text;
+    } else if (width > 0) {
+        width += 4;
+        stride = (width + 3) & ~3;
+        c->mask = osos_import_alloc(BMap_payload + stride * CAPTION_H);
+    }
+    struct bitmap_header *mask = c->mask;
+    if (mask) {
+        for (unsigned i = 0; i < CAPTION_W * CAPTION_H; i++)
+            pixels[i] = 0xffffffff;
+        static const uint8_t black[] = {0, 0, 0, 255};
+        osos_graphics_set_color(gc, black);
+        osos_graphics_set_mode(gc, GraphicsDrawMode_Text);
+        int ascent = osos_graphics_font_ascent(gc);
+        int descent = osos_graphics_font_descent(gc);
+        osos_graphics_set_pen(gc, 2, (CAPTION_H + ascent - descent) / 2);
+        osos_graphics_draw_text(gc, text);
+    }
     NATIVE_CALL(GraphicsContext_Destroy)(gc);
     NATIVE_CALL(Bitmap_Destroy)(bitmap);
-
-    /* Never truncate an instruction about whether to disconnect. */
-    if (width <= 4 || width > CAPTION_W)
-        return NULL;
-    int stride = (width + 3) & ~3;
-    struct bitmap_header *mask = osos_import_alloc(BMap_payload + stride * CAPTION_H);
     if (!mask)
-        return NULL;
+        return;
     *mask = (struct bitmap_header){.format = BMapFormat_Mask8,
                                    .stride = stride,
                                    .depth = 8,
@@ -122,7 +131,7 @@ static struct bitmap_header *render_caption(struct bitmap_header *scratch,
     for (int y = 0; y < CAPTION_H; y++)
         for (int x = 0; x < width; x++)
             out[y * stride + x] = 255 - (pixels[y * CAPTION_W + x] & 255);
-    return mask;
+    c->text = text;
 }
 
 static const char *translation(const struct label *label)
@@ -143,18 +152,30 @@ static uint32_t show(uint32_t app, const void *next)
     if (!RV_FIELD((void *)app, App_in_disk_mode, uint8_t) &&
         RV_FIELD((void *)ADDR_StorageArbiter, StorageArbiter_owner, void *) ==
             (void *)ADDR_DiskClient) {
+        /* A native language bank can reuse an address for different text. */
+        static char locale[8];
+        const char *language = rvx_text_locale();
+        int changed = !cfw_string_equal(locale, language);
+        if (changed)
+            core_put_text(locale, locale + sizeof locale, language);
         struct bitmap_header *scratch = NULL;
+        int attempted = 0;
         for (unsigned i = 0; i < SCREEN_COUNT; i++) {
             struct caption *c = &titles[i];
             const char *text = translation(&screens[i].title);
-            if (text == c->text)
+            if (!changed && text == c->text)
                 continue;
             if (c->mask)
                 osos_import_free(c->mask);
-            if (text && !scratch)
+            *c = (struct caption){0};
+            if (!text)
+                continue;
+            if (!attempted) {
+                attempted = 1;
                 scratch = osos_import_alloc(BMap_payload + CAPTION_W * CAPTION_H * 4);
-            c->mask = text && scratch ? render_caption(scratch, text) : NULL;
-            c->text = c->mask ? text : NULL;
+            }
+            if (scratch)
+                render_caption(c, scratch, text);
         }
         if (scratch)
             osos_import_free(scratch);
@@ -219,8 +240,19 @@ uint32_t rvx_usb_progress_base(void)
 static const struct rvx_hook show_hook = {RV_SITE_App_ShowDiskModeScreen_entry,
                                           (uint32_t)show, 0, RV_HOOK_MODE_FILTER, 0};
 
+/* SetResource returns void. Verify that all disk layouts hide Apple's
+ * arrows before suppressing even the disk controller's own timer tick. */
+static int install_views(uint32_t type, uint32_t id, const struct core_writer *w)
+{
+    native_set(type, id, w->out, w->at);
+    uint32_t bytes;
+    const void *installed = osos_resource_get(rvx_bank, type, id, &bytes);
+    return installed && bytes == w->at && !memcmp(installed, w->out, bytes);
+}
+
 void rvx_usb_screen_bind(void)
 {
+    cfw_usb_screen_bound = 0;
     uint32_t bytes, view_bytes, loading_bytes, layout_bytes;
     const void *views =
         osos_resource_get(rvx_bank, Resource_View, RES_DiskMode_View, &view_bytes);
@@ -264,11 +296,12 @@ void rvx_usb_screen_bind(void)
     for (unsigned v = 0; core_block_at(views, v, &view); v++)
         visible(&w, core_word_at(view.data, ViewDescriptor_id), 0);
     uint32_t canvases = w.at;
+    int replaced = 1;
     for (unsigned i = 0; i < SCREEN_COUNT; i++) {
         w.at = canvases;
         for (unsigned v = 0; v < SCREEN_COUNT; v++)
             visible(&w, base + v, v == i);
-        native_set(Resource_VLyt, screens[i].views, w.out, w.at);
+        replaced &= install_views(Resource_VLyt, screens[i].views, &w);
     }
 
     w.at = 0;
@@ -282,7 +315,7 @@ void rvx_usb_screen_bind(void)
         core_write_copy(&w, canvas.data, ViewOptions_bytes, fields, 3);
         core_write_block_end(&w, b);
     }
-    native_set(Resource_View, RES_DiskMode_View, w.out, w.at);
+    replaced &= install_views(Resource_View, RES_DiskMode_View, &w);
     for (unsigned i = 0; i < SCREEN_COUNT; i++) {
         uint32_t list = screens[i].layout == RES_DiskMode_ScreenLayout_Loading
                             ? base
@@ -290,4 +323,5 @@ void rvx_usb_screen_bind(void)
         core_strip_status_bar(screens[i].layout, list, w.out);
     }
     osos_import_free(w.out);
+    cfw_usb_screen_bound = replaced;
 }

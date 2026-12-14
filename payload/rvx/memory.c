@@ -262,7 +262,10 @@ static u32 entry_position(u32 entry, u32 order, u32 reverse_arg, const void *nex
 {
     (void)next;
     uint8_t *list = entry ? RV_FIELD((uint8_t *)entry, MediaEntry_list, uint8_t *) : 0;
-    if (!list || !RV_FIELD((uint8_t *)entry, MediaEntry_parent, void *) || !order)
+    if (!list || !order)
+        return UINT32_MAX;
+    uint8_t *parent = RV_FIELD((uint8_t *)entry, MediaEntry_parent, uint8_t *);
+    if (!parent)
         return UINT32_MAX;
     uint8_t reverse = (uint8_t)reverse_arg;
     NATIVE_CALL(MediaList_ResolveOrderMode)((struct MediaList *)list, &order, &reverse);
@@ -270,12 +273,27 @@ static u32 entry_position(u32 entry, u32 order, u32 reverse_arg, const void *nex
         NATIVE_CALL(MediaList_BuildOrderIndex)((struct MediaList *)list, order))
         return UINT32_MAX;
     uint8_t *entries = RV_FIELD(list, MediaList_order_index + order * 4, uint8_t *);
+    if (!entries)
+        return UINT32_MAX;
     u32 count = RV_FIELD(entries, MediaOrder_count, u32);
-    u32 *items = (u32 *)(entries + MediaOrder_entries);
-    for (u32 i = 0; i < count; i++)
-        if (items[i] == entry)
-            return reverse ? count - i - 1 : i;
-    return UINT32_MAX;
+    if (count > RV_FIELD(entries, MediaOrder_capacity, u32))
+        return UINT32_MAX;
+    /* OSOS 2.0.5, 0x0805cfc0: ranks are zero-based in the forward order.
+     * A group's +0x24 is its last child, not a rank. */
+    u32 rank = UINT32_MAX;
+    if (order == MediaOrderMode_Shuffle &&
+        !(RV_FIELD((uint8_t *)entry, MediaEntry_flags, uint16_t) & MediaEntryFlags_Group))
+        rank = RV_FIELD((uint8_t *)entry, MediaEntry_song_shuffle_rank, u32);
+    else if (order == MediaOrderMode_Database &&
+             parent == RV_FIELD(list, MediaList_root, uint8_t *)) {
+        /* Fresh flat lists allocate the root and one more group before
+         * appending songs (0x080c03e0/420). IDs are a global counter, not
+         * an invariant: interleaved allocations and edits fall back below. */
+        rank = RV_FIELD((uint8_t *)entry, MediaEntry_id, u32) -
+               RV_FIELD(parent, MediaEntry_id, u32) - 2;
+    }
+    return rvx_entry_position((const u32 *)(entries + MediaOrder_entries), count,
+                              entry, rank, reverse);
 }
 
 static const struct rvx_hook position_hook = {

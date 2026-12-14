@@ -28,9 +28,13 @@ enum { SHARED_MAX_DIRECTORIES = 16 };
 struct shared_scan {
     unsigned depth, seeded, stale;
     struct shared_hint path[SHARED_MAX_DIRECTORIES];
+    /* Timed seeded lookups only, not the unhinted retries or unrelated files. */
+    uint32_t missed, seeded_us, missed_us;
 };
 
 void cfw_reprise_scan(struct shared_scan *scan, int enable);
+/* Changes across each volume invalidation and database remount. */
+uint32_t cfw_reprise_generation(void);
 
 static inline unsigned shared_ascii_lower(unsigned c)
 {
@@ -95,9 +99,9 @@ static inline int shared_utf8(const uint8_t *p, unsigned bytes)
     return 1;
 }
 
-static inline int shared_path_valid(const uint8_t *p, unsigned bytes)
+static inline int shared_path_syntax(const uint8_t *p, unsigned bytes)
 {
-    if (bytes <= 1 || bytes > SHARED_PATH_MAX || p[0] != '/' || shared_reserved_root(p, bytes))
+    if (bytes <= 1 || bytes > SHARED_PATH_MAX || p[0] != '/')
         return 0;
     const unsigned first = 1;
     unsigned start = first;
@@ -114,5 +118,10 @@ static inline int shared_path_valid(const uint8_t *p, unsigned bytes)
         start = i + 1;
     }
     return shared_utf8(p + first, bytes - first);
+}
+
+static inline int shared_path_valid(const uint8_t *p, unsigned bytes)
+{
+    return shared_path_syntax(p, bytes) && !shared_reserved_root(p, bytes);
 }
 

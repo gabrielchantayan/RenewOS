@@ -306,8 +306,16 @@ fn local_distribution_replays_from_saved_inputs() {
     let ipsw = crate::preparation::Ipsw::load(&path("REPRISE_TEST_IPSW")).unwrap();
     let osos = fs::read(root.join("inputs/firmware-2.0.5/osos.bin")).unwrap();
     let aupd = fs::read(root.join("inputs/firmware-2.0.5/aupd.decrypted.body.bin")).unwrap();
-    let prepared = crate::preparation::PreparedInputs::from_plaintext(&ipsw, &osos, &aupd).unwrap();
-    let artifacts = assemble(&bundle, &prepared.apple_inputs().unwrap(), &nor).unwrap();
+    let osos_ptr = osos.as_ptr();
+    let inputs = crate::preparation::PreparedInputs::from_plaintext(
+        ipsw.validate_plaintext(osos).unwrap(),
+        ipsw.validate_aupd_plaintext(aupd).unwrap(),
+    )
+    .unwrap()
+    .into_apple_inputs()
+    .unwrap();
+    assert_eq!(inputs.0["osos"].as_ptr(), osos_ptr);
+    let artifacts = assemble(&bundle, &inputs, &nor).unwrap();
     let local_companion = assemble_local_companion(
         bundle.file("companion", "recipe").unwrap(),
         bundle.file("companion", "data").unwrap(),
@@ -326,10 +334,10 @@ fn local_distribution_replays_from_saved_inputs() {
         let mut unknown_nor = nor.clone();
         unknown_nor[24 + record * 20 + 8..24 + record * 20 + 12]
             .copy_from_slice(&hardware.to_le_bytes());
-        assert!(assemble(&bundle, &prepared.apple_inputs().unwrap(), &unknown_nor).is_err());
+        assert!(assemble(&bundle, &inputs, &unknown_nor).is_err());
         let experimental = assemble_with_hardware_policy(
             &bundle,
-            &prepared.apple_inputs().unwrap(),
+            &inputs,
             &unknown_nor,
             firmware::HardwarePolicy::AllowUnknown,
         )

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod library;
+
 use super::{
     ensure_new_output, parse_selector, print_json, read_bounded, write_new_output, CliResult,
 };
@@ -72,6 +74,7 @@ enum Action {
     Goto(String),
     Clock,
     Boot,
+    LibraryTiming(library::Options),
     HeapWatch {
         period_ms: u16,
         seconds: u32,
@@ -169,6 +172,12 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
         "flush" => &["--reset-after"],
         "time-site" => &["--seconds"],
         "events" => &["--seconds", "--entries"],
+        "library-timing" => &[
+            "--baseline",
+            "--boot-json",
+            "--budget-ms",
+            "--menu-budget-ms",
+        ],
         _ => &[],
     };
     if let Some(option) = options
@@ -262,6 +271,29 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
         },
         ("clock", []) => Action::Clock,
         ("boot", []) => Action::Boot,
+        ("library-timing", logs) if logs.len() <= 1 => {
+            let log = logs.first().map(|path| path.to_string());
+            if log.is_some() && options.contains_key("--device") {
+                return Err("A saved log cannot be used with --device".into());
+            }
+            if log.is_none() && options.contains_key("--boot-json") {
+                return Err("--boot-json requires a saved boot stage log".into());
+            }
+            if log.is_some()
+                && options.contains_key("--menu-budget-ms")
+                && !options.contains_key("--boot-json")
+            {
+                return Err("--menu-budget-ms needs --boot-json for offline analysis".into());
+            }
+            let budget = |key: &str| options.get(key).map(|_| positive(key, 1)).transpose();
+            Action::LibraryTiming(library::Options {
+                log,
+                baseline: options.get("--baseline").map(|s| s.to_string()),
+                boot_json: options.get("--boot-json").map(|s| s.to_string()),
+                budget_ms: budget("--budget-ms")?,
+                menu_budget_ms: budget("--menu-budget-ms")?,
+            })
+        }
         ("heap-watch", []) => Action::HeapWatch {
             period_ms: u16::try_from(positive("--period", 50)?)
                 .map_err(|_| "--period is at most 65535")?,
@@ -533,6 +565,11 @@ fn print_screen(screen: &Screen, json: bool) -> CliResult<()> {
 }
 
 pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
+    if let Action::LibraryTiming(options) = &args.action {
+        if let Some(path) = &options.log {
+            return options.saved(path, json);
+        }
+    }
     let symbols = load_symbols(&args.symbols)?;
     if let Action::Screenshot { output }
     | Action::Get { local: output, .. }
@@ -565,6 +602,15 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                     info.heap_total,
                     if info.disk_mode { "on" } else { "off" },
                     if info.file_readback { "supported" } else { "unavailable" }
+                )?;
+                writeln!(
+                    out,
+                    "Commit progress: {}",
+                    if info.commit_progress {
+                        "supported"
+                    } else {
+                        "unavailable"
+                    }
                 )?;
             }
         }
@@ -742,13 +788,14 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
                     let changed = after != before;
                     (after, changed)
                 }
-                Until::Stable => (debugger.wait_stable(timeout)?, true),
+                Until::Stable => debugger.wait_stable(timeout)?,
             };
             print_screen(&screen, json)?;
             if !met {
                 return Ok(2);
             }
         }
+        Action::LibraryTiming(options) => return options.live(&mut debugger, json),
         Action::Clock => {
             let now = debugger.clock()?;
             let hz = debugger.info().clock_hz;
@@ -902,28 +949,9 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
             }
         }
         Action::Events { seconds, entries } => {
-            debugger.events(entries)?;
-            let start = debugger.clock()?;
+            let (start, all, dropped) =
+                debugger.record_events(entries, Duration::from_secs(seconds.into()))?;
             let hz = debugger.info().clock_hz;
-            let deadline = Instant::now() + Duration::from_secs(seconds.into());
-            let mut dropped = 0u32;
-            let mut all = Vec::new();
-            let result = loop {
-                sleep(Duration::from_millis(250));
-                match debugger.event_log() {
-                    Ok((events, lost)) => {
-                        dropped = dropped.saturating_add(lost);
-                        all.extend(events);
-                    }
-                    Err(e) => break Err(e),
-                }
-                if Instant::now() > deadline {
-                    break Ok(());
-                }
-            };
-            let stopped = debugger.events(0);
-            result?;
-            stopped?;
             if json {
                 print_json(
                     &serde_json::json!({"hz": hz, "start": start, "dropped": dropped, "events": all}),
@@ -996,10 +1024,22 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
         } => {
             let data = read_bounded(&local, Debugger::MAX_FILE_BYTES)?;
             let verified = debugger.info().file_readback;
+            let mut progress = super::Progress::default();
+            let report = |p: reprise_device::UploadProgress| {
+                if !json {
+                    let _ = progress.write(
+                        p.stage,
+                        p.completed,
+                        p.total,
+                        json,
+                        &mut io::stderr().lock(),
+                    );
+                }
+            };
             let wrote = if install {
-                debugger.install_file(&remote, &data)?
+                debugger.install_file(&remote, &data, report)?
             } else {
-                debugger.put_file(&remote, &data)?
+                debugger.put_file(&remote, &data, report)?
             };
             let sha256 = reprise_bundle::sha256(&data);
             if !json {
@@ -1072,6 +1112,29 @@ mod tests {
                 install: true,
                 reset: true,
             }
+        );
+    }
+
+    #[test]
+    fn saved_library_timings_cannot_silently_mix_with_live_device_data() {
+        for line in [
+            "library-timing stage.txt --device 1:2",
+            "library-timing --boot-json boot.json",
+            "library-timing stage.txt --menu-budget-ms 70000",
+            "library-timing stage.txt other.txt",
+            "library-timing --budget-ms 0",
+        ] {
+            assert!(parse_line(line).is_err(), "{line}");
+        }
+        assert_eq!(
+            parse_line("library-timing stage.txt --baseline old.txt --budget-ms 30000 --menu-budget-ms 70000 --boot-json boot.json").unwrap().action,
+            Action::LibraryTiming(library::Options {
+                log: Some("stage.txt".into()),
+                baseline: Some("old.txt".into()),
+                boot_json: Some("boot.json".into()),
+                budget_ms: Some(30_000),
+                menu_budget_ms: Some(70_000),
+            })
         );
     }
 

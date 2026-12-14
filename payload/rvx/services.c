@@ -6,6 +6,7 @@
 #include "patch.h"
 #include "../../rvx-sdk/rv_debug.h"
 #include "runtime.h"
+#include "usb_mode.h"
 
 /* A block an extension holds: linked both ways on its owner's list, so a free
  * unlinks it without a walk, 16 bytes so the data stays 8-byte aligned. */
@@ -502,6 +503,19 @@ int rv_setting_write(rv_extension_handle self, uint16_t key, uint8_t type,
 void rv_setting_flush(void)
 {
     cfw_rvx_flush();
+}
+
+int rv_setting_commit(rv_extension_handle self)
+{
+    return rvx_commit(PKG);
+}
+
+int rv_settings_reset_all(void)
+{
+    if (!cfw_disk_idle())
+        return RV_CONFLICT;
+    cfw_settings_reset(NATIVE_CALL(SettingsModel_GetInstance)());
+    return RV_OK;
 }
 
 void *rv_alloc(rv_extension_handle self, uint32_t bytes)

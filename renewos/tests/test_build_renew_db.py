@@ -41,6 +41,10 @@ FAKE_JPEG_FOLDER = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01FOLDER_COVER_JPG_BYTES\
 FAKE_JPEG_FOLDER_LOW = (
     b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01LOWER_PRIORITY_FOLDER_JPG\xff\xd9"
 )
+BLUE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAQMAAACTPww9AAAABlBMVEUAAAAAAP+IZVZC"
+    "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg=="
+)
 
 
 def _syncsafe_encode(val: int) -> bytes:
@@ -1096,6 +1100,94 @@ class BuildRenewDbTests(unittest.TestCase):
             with self.assertRaises(IsADirectoryError):
                 rdb.scan_library(volume=volume)
 
+    def test_scan_config_never_broadens_malformed_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.cfg"
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/"])
+            cfg.write_bytes(b"# database scan paths: /ignored\rvolume: -10")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/"])
+            header = b"\xef\xbb\xbf\tDaTaBaSe scan PATHS \t: "
+            limit = "/" + "é" * 79 + "a"
+            cfg.write_bytes(header + limit.encode() + b"\t \r")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), [limit])
+            cfg.write_bytes(header + b" /Music/ : /iPod_Control :\t/Other \r")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/Music", "/Other"])
+            cfg.write_bytes(header + b"/Music:/mUSIC:/music/Live:/Musicals")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/Music", "/Musicals"])
+            cfg.write_bytes(header + b"/Music:/")
+            self.assertEqual(rdb.parse_rockbox_scan_paths(cfg), ["/"])
+            for value in (
+                b"",
+                b" ",
+                b"//",
+                b"/music//",
+                b"/Music::/More",
+                b"/Music:",
+                b":/",
+                b"/:relative",
+                b"/:/Music/../Other",
+                b"/Music/./Other",
+                b"/Music\\Other",
+                b"/Music\x7f",
+                b"/Music\x00",
+                b"/Music\xff",
+                b"/Music\tOther",
+                b"/.rockbox:/iPod_Control",
+                b"/Music\rdatabase scan paths: /",
+                b":".join([b"/a"] * 13),
+                limit.encode() + b"a",
+            ):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    cfg.write_bytes(header + value)
+                    rdb.parse_rockbox_scan_paths(cfg)
+            for invalid in (b"database scan paths /Music", b"#" * 65537):
+                cfg.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    rdb.parse_rockbox_scan_paths(cfg)
+
+    def test_device_preflight_fails_before_publication(self) -> None:
+        path = "/" + "é" * 126 + ".mp3"
+        track = rdb.TrackInput(path=path)
+        self.assertEqual(rdb._HEADER_STRUCT.unpack_from(rdb.build_rdb([track]))[6], 1)
+        with self.assertRaisesRegex(ValueError, "257-byte"):
+            rdb.build_rdb([rdb.TrackInput(path=path + "a")])
+        with self.assertRaisesRegex(ValueError, "65,535"):
+            rdb.build_rdb([track] * 65536)
+        # Each 4 KiB path page fits only fifteen 258-byte strings.
+        with self.assertRaisesRegex(ValueError, "8 MiB"):
+            rdb.build_rdb([track] * (2048 * 15 + 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            volume = Path(tmp) / "volume"
+            deep = volume.joinpath(*["d"] * 16)
+            deep.mkdir(parents=True)
+            (deep / "song.mp3").write_bytes(make_mp3(frames=[]))
+            with self.assertRaisesRegex(ValueError, "16 directory"):
+                rdb.scan_library(volume=volume)
+            (volume / ".rockbox").mkdir()
+            (volume / ".rockbox/config.cfg").write_text("database scan paths: /d")
+            self.assertEqual(len(rdb.scan_library(volume=volume)), 1)
+            seed = Path(tmp) / "seed.db"
+            with seed.open("wb") as f:
+                f.truncate(16 * 1024 * 1024 + 1)
+            out = Path(tmp) / "out.db"
+            out.write_bytes(rdb.build_rdb([]))
+            art = Path(tmp) / "art"
+            with self.assertRaises(SystemExit):
+                rdb.main(
+                    [
+                        "--volume",
+                        str(volume),
+                        "--fill-missing-art",
+                        str(seed),
+                        "-o",
+                        str(out),
+                        "--art-dir",
+                        str(art),
+                    ]
+                )
+            self.assertEqual(out.read_bytes(), rdb.build_rdb([]))
+            self.assertFalse(art.exists())
+
     def test_opposing_markers_keep_inherited_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1158,6 +1250,9 @@ class BuildRenewDbTests(unittest.TestCase):
                 (directory / "01.mp3").write_bytes(make_mp3(frames=tags))
             old = rdb.build_rdb(records)
             seed.write_bytes(old)
+            art.mkdir()
+            (art / "np_0.565").write_bytes(b"\x1f\x00" * 128**2)
+            (art / "th_0.565").write_bytes(b"\x1f\x00" * 40**2)
             before = _snapshot_tree(root)
             self.assertEqual(
                 rdb.main(
@@ -1180,15 +1275,16 @@ class BuildRenewDbTests(unittest.TestCase):
             updated = target.read_bytes()
             hdr = rdb._HEADER_STRUCT.unpack_from(updated)
             self.assertEqual(hdr[4], rdb.rdb_compute_blob_crc(updated))
+            assigned = {}
             for i in range(5):
                 offset = hdr[15] + i * rdb._ALBUM_STRUCT.size
                 al = rdb._ALBUM_STRUCT.unpack_from(updated, offset)
                 if i in (1, 4):
                     self.assertEqual(al, rdb._ALBUM_STRUCT.unpack_from(old, offset))
-                    self.assertFalse((art / f"th_{i}.565").exists())
                 else:
                     self.assertEqual(al[8], rdb.RDB_ART_CACHE)
                     self.assertNotEqual(al[5], 0)
+                    assigned[i] = al[5]
                     for prefix, size in (("np", 128), ("th", 40)):
                         self.assertEqual(
                             (art / f"{prefix}_{al[5]}.565").read_bytes(),
@@ -1196,19 +1292,23 @@ class BuildRenewDbTests(unittest.TestCase):
                         )
             self.assertEqual((art / "np_0.565").read_bytes(), b"\x1f\x00" * 128**2)
             (art / "th_0.565").write_bytes(b"short")
-            intact = art / "th_2.565"
+            intact = art / f"th_{assigned[2]}.565"
             intact.write_bytes(b"\x07\x00" * 40**2)
-            repaired, exported, _ = rdb._fill_missing_art(updated, root, art)
-            self.assertEqual(exported, 1)
-            self.assertEqual(repaired, updated)
-            self.assertEqual((art / "th_0.565").read_bytes(), b"\x1f\x00" * 40**2)
+            repaired, exported, failed = rdb.export_rgb565_art_cache(updated, root, art)
+            self.assertEqual((exported, failed), (1, 1))
+            al = rdb._ALBUM_STRUCT.unpack_from(
+                repaired, hdr[15] + 4 * rdb._ALBUM_STRUCT.size
+            )
+            self.assertEqual(al[8], rdb.RDB_ART_CACHE)
+            self.assertNotIn(al[5], {0, *assigned.values()})
+            self.assertEqual((art / "th_0.565").read_bytes(), b"short")
+            self.assertEqual(
+                (art / f"th_{al[5]}.565").read_bytes(), b"\x1f\x00" * 40**2
+            )
             self.assertEqual(intact.read_bytes(), b"\x07\x00" * 40**2)
+            self.assertEqual(_snapshot_tree(root), before)
 
     def test_art_export_skips_undecodable_sources(self) -> None:
-        blue = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAQMAAACTPww9AAAABlBMVEUAAAAAAP+IZVZC"
-            "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg=="
-        )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "Album"
             root.mkdir()
@@ -1217,14 +1317,135 @@ class BuildRenewDbTests(unittest.TestCase):
             bad.write_bytes(FAKE_JPEG_FOLDER)
             (root / "01.flac").write_bytes(make_flac(comments=[("ALBUM", "A")]))
             good = root / "folder.JPEG"
-            good.write_bytes(blue)
+            good.write_bytes(BLUE_PNG)
             blob = rdb.build_rdb(rdb.scan_library(root=root))
-            self.assertEqual(rdb.export_rgb565_art_cache(blob, root, art), (1, 0))
-            self.assertEqual((art / "th_0.565").read_bytes(), b"\x1f\x00" * 1600)
+            exported, count, failed = rdb.export_rgb565_art_cache(blob, root, art)
+            self.assertEqual((count, failed), (1, 0))
+            album_off = rdb._HEADER_STRUCT.unpack_from(exported)[15]
+            album = rdb._ALBUM_STRUCT.unpack_from(exported, album_off)
+            self.assertEqual(album[8], rdb.RDB_ART_CACHE)
+            self.assertEqual(
+                (art / f"th_{album[5]}.565").read_bytes(), b"\x1f\x00" * 1600
+            )
+            before = _snapshot_tree(art)
             good.unlink()
-            self.assertEqual(rdb.export_rgb565_art_cache(blob, root, art), (0, 1))
-            self.assertFalse((art / "np_0.565").exists())
-            self.assertFalse((art / "th_0.565").exists())
+            missed, count, failed = rdb.export_rgb565_art_cache(blob, root, art)
+            self.assertEqual((count, failed), (0, 1))
+            self.assertEqual(missed, blob)  # original folder locator, not stale pixels
+            self.assertEqual(_snapshot_tree(art), before)
+
+    def test_seed_sources_respect_current_roots_markers_and_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vol = Path(tmp) / "volume"
+            music = vol / "Music"
+            disc = music / "Box/Disc 1"
+            disc.mkdir(parents=True)
+            (disc.parent / "cover.png").write_bytes(BLUE_PNG)
+            (disc / "one.flac").write_bytes(make_flac(comments=[("ALBUM", "Box")]))
+            for name in ("Embedded", "Ignored", "Outside", "Replaced"):
+                directory = (vol if name == "Outside" else music) / name
+                directory.mkdir()
+                (directory / "song.flac").write_bytes(
+                    make_flac(
+                        comments=[("ALBUM", name)],
+                        pictures=[(3, "image/png", BLUE_PNG)],
+                    )
+                )
+            seed = Path(tmp) / "seed.db"
+            original = rdb.build_rdb(rdb.scan_library(root=vol))
+            seed.write_bytes(original)
+            (vol / ".rockbox").mkdir()
+            (vol / ".rockbox/config.cfg").write_text("database scan paths: /Music")
+            (music / "Ignored/.database.ignore").touch()
+            (music / "Replaced/song.flac").write_bytes(
+                make_flac(
+                    comments=[("ALBUM", "Different")],
+                    pictures=[(3, "image/png", BLUE_PNG)],
+                )
+            )
+            before = _snapshot_tree(vol)
+            out = Path(tmp) / "new.db"
+            art = Path(tmp) / "art"
+            rdb.main(
+                [
+                    "--volume",
+                    str(vol),
+                    "--art-dir",
+                    str(art),
+                    "--fill-missing-art",
+                    str(seed),
+                    "-o",
+                    str(out),
+                    "-q",
+                ]
+            )
+            updated = out.read_bytes()
+            header = rdb._HEADER_STRUCT.unpack_from(updated)
+            for i in range(header[9]):
+                off = header[15] + i * rdb._ALBUM_STRUCT.size
+                al = rdb._ALBUM_STRUCT.unpack_from(updated, off)
+                name = rdb._blob_cstr(updated, header[22], al[0])
+                if name in ("Box", "Embedded"):
+                    self.assertEqual(al[8], rdb.RDB_ART_CACHE, name)
+                    self.assertEqual(
+                        (art / f"th_{al[5]}.565").read_bytes(), b"\x1f\x00" * 1600
+                    )
+                else:
+                    self.assertEqual(al, rdb._ALBUM_STRUCT.unpack_from(original, off))
+            self.assertEqual(_snapshot_tree(vol), before)
+            self.assertEqual(seed.read_bytes(), original)
+
+    def test_interrupted_cover_publication_never_reuses_orphans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "music"
+            root.mkdir()
+            (root / "song.flac").write_bytes(
+                make_flac(
+                    comments=[("ALBUM", "New")], pictures=[(3, "image/png", BLUE_PNG)]
+                )
+            )
+            source = _snapshot_tree(root)
+            art = Path(tmp) / "art"
+            out = Path(tmp) / "library.db"
+            args = ["--root", str(root), "--art-dir", str(art), "-o", str(out), "-q"]
+            rdb.main(args)
+            old_db = out.read_bytes()
+            header = rdb._HEADER_STRUCT.unpack_from(old_db)
+            first = rdb._ALBUM_STRUCT.unpack_from(old_db, header[15])
+            self.assertEqual(first[8], rdb.RDB_ART_CACHE)
+            # Crash once after the first file and again just before DB replacement.
+            crash = """
+import os, sys
+import build_renew_db as rdb
+def interrupt(event, args):
+    if sys.argv[1] == "half":
+        if event == "open" and str(args[0]).endswith(".565") and "th_" in str(args[0]):
+            os._exit(73)
+    elif event == "os.rename":
+        os._exit(73)
+sys.addaudithook(interrupt)
+rdb.main(sys.argv[2:])
+"""
+            for stage in ("half", "rename"):
+                run = subprocess.run(
+                    [sys.executable, "-c", crash, stage, *args], cwd=TOOLS_DIR
+                )
+                self.assertEqual(run.returncode, 73)
+                self.assertEqual(out.read_bytes(), old_db)
+            previous = _snapshot_tree(art)
+            self.assertEqual(len(previous), 5)
+            rdb.main(args)
+            new_db = out.read_bytes()
+            second = rdb._ALBUM_STRUCT.unpack_from(new_db, header[15])
+            self.assertEqual(second[8], rdb.RDB_ART_CACHE)
+            self.assertNotEqual(first[5], second[5])
+            self.assertEqual(
+                rdb._HEADER_STRUCT.unpack_from(new_db)[4],
+                rdb.rdb_compute_blob_crc(new_db),
+            )
+            self.assertEqual(len(_snapshot_tree(art)), 7)
+            self.assertTrue(previous.items() <= _snapshot_tree(art).items())
+            self.assertEqual(_snapshot_tree(root), source)
 
     def test_rgb565_art_cache_export(self) -> None:
         """Verify --art-dir exports exact 128x128 & 40x40 little-endian RGB565 artwork."""
@@ -1333,17 +1554,13 @@ class BuildRenewDbTests(unittest.TestCase):
             (root / "bad.mp3").write_bytes(
                 make_mp3(frames=[_id3_apic_frame("image/jpeg", 3, "", red_jpeg[:-18])])
             )
-            packed = base64.b64decode(
-                "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAQMAAACTPww9AAAABlBMVEUAAAAAAP+IZVZC"
-                "AAAADUlEQVR4nGP4wMQAggAGsAD318cr/wAAAABJRU5ErkJggg=="
-            )
             (root / "direct.aac").write_bytes(
                 _mp4_box(
                     b"moov",
-                    _mp4_box(b"meta", _mp4_box(b"ilst", _mp4_ilst_covr(packed))),
+                    _mp4_box(b"meta", _mp4_box(b"ilst", _mp4_ilst_covr(BLUE_PNG))),
                 )
             )
-            pic = b"\x00PNG\x03\x00" + packed
+            pic = b"\x00PNG\x03\x00" + BLUE_PNG
             (root / "v22.mp3").write_bytes(
                 make_mp3(version=2, frames=[b"PIC" + len(pic).to_bytes(3, "big") + pic])
             )
@@ -1386,6 +1603,8 @@ class BuildRenewDbTests(unittest.TestCase):
                 )
                 + (b"\x00\xff\x00" * 3 + bytes(3)) * 2
             )
+            (root / "Large").mkdir()
+            (root / "Large/cover.png").write_bytes(make_solid_png(255, 0, 0, 512, 512))
             (root / "BMP").mkdir()
             (root / "BMP/folder.bmp").write_bytes(bmp)
             (root / "Artist/Album").mkdir(parents=True)
@@ -1403,14 +1622,16 @@ class BuildRenewDbTests(unittest.TestCase):
             ):
                 tr = rdb.extract_track_metadata(root / file, "/" + file)
                 self.assertEqual(tr.art_kind, rdb.RDB_ART_EMBEDDED, file)
-                self.assertEqual(
-                    rdb.export_rgb565_art_cache(
-                        rdb.build_rdb([tr]), root, Path(tmp) / "extra"
-                    ),
-                    (1, 0),
+                extra = Path(tmp) / "extra"
+                emitted, count, failures = rdb.export_rgb565_art_cache(
+                    rdb.build_rdb([tr]), root, extra
                 )
+                self.assertEqual((count, failures), (1, 0))
+                off = rdb._HEADER_STRUCT.unpack_from(emitted)[15]
+                record = rdb._ALBUM_STRUCT.unpack_from(emitted, off)
+                self.assertEqual(record[8], rdb.RDB_ART_CACHE)
                 self.assertEqual(
-                    (Path(tmp) / "extra/th_0.565").read_bytes(), wanted, file
+                    (extra / f"th_{record[5]}.565").read_bytes(), wanted, file
                 )
             app = Path(tmp) / "catalog_art"
             subprocess.run(
@@ -1435,8 +1656,12 @@ class BuildRenewDbTests(unittest.TestCase):
             )
             subprocess.run([str(app)], cwd=tmp, check=True)
             self.assertEqual((art_dir / "th_1.565").read_bytes(), th1)
-            slide = (art_dir / "live_np_2.565").read_bytes()
-            self.assertEqual(slide[-len(th0) - len(np0) :], th0 + np0)
+            self.assertTrue(
+                any(
+                    slide.read_bytes().endswith(th0 + np0)
+                    for slide in art_dir.glob("live_np_*.565")
+                )
+            )
 
 
 if __name__ == "__main__":

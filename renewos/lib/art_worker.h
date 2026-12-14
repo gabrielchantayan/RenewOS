@@ -44,7 +44,8 @@ enum art_decode_result {
     ART_DECODE_NO_ART   = 1, /* album has no art; insert into negative cache */
     ART_DECODE_IO_ERROR = 2, /* transient error; do not negative-cache */
     ART_DECODE_MORE     = 3, /* bounded probe yielded; continue on another tick */
-    ART_DECODE_FULL     = 4  /* thumb probe produced 128x128 in w->decode_scratch */
+    ART_DECODE_FULL     = 4, /* thumb probe produced 128x128 in w->decode_scratch */
+    ART_DECODE_SLICE    = 5  /* partial pixels; retain scratch until next turn */
 };
 
 typedef enum art_decode_result (*art_decode_fn)(void *ctx,
@@ -120,6 +121,12 @@ struct art_worker {
     uint32_t queue_count;
     uint8_t np_probes; /* consecutive incomplete center-cover turns */
     bool published_visible;
+    /* One suspended decoder owns scratch. Cancel it on navigation, even
+     * if the UI never schedules another turn for the old selection. */
+    void (*cancel_decode)(void *);
+    void *decode_ctx;
+    enum art_slot_kind decode_kind;
+    bool decode_idle;
     uint32_t invalidation;
     int32_t browse_row;
     int8_t browse_direction;
@@ -184,6 +191,8 @@ void art_make_thumb(uint16_t *thumb, const uint16_t *full);
 const uint16_t *art_worker_lookup_thumb(struct art_worker *w, uint32_t album_id);
 const uint16_t *art_worker_lookup_np(struct art_worker *w, uint32_t album_id);
 bool art_worker_is_negative(const struct art_worker *w, uint32_t album_id);
+/* Share a definitive idle miss with foreground demand. */
+void art_worker_remember_missing(struct art_worker *w, uint32_t album_id);
 
 /*
  * Execute at most one decode step:

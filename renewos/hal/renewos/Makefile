@@ -4,6 +4,15 @@ VPATH := ../../boot ../../ui ../../lib ../../usb
 
 main_SOURCES := \
 	main.c \
+	chapters.c \
+	panel_music.c \
+	tag_reader.c \
+	listening.c \
+	search.c \
+	sets.c \
+	sound.c \
+	style.c \
+	words.c \
 	panel_basics.c \
 	panel_clock.c \
 	panel_device.c \
@@ -21,7 +30,10 @@ main_SOURCES := \
 	renew_db.c \
 	art_worker.c
 
+cjk_SOURCES := ui_font_cjk.c
+
 EXTRA_CFLAGS := \
+	-DRV_LIBC_ARM \
 	-I. \
 	-I../../boot \
 	-I../../ui \
@@ -40,3 +52,4 @@ $(OUT)/ui_locale.inc: ../../ui/gen_locale.py ../../ui/native_strings.toml \
 
 $(OUT)/main/ui_locale.c.o: $(OUT)/ui_locale.inc
 $(OUT)/main/ui_locale.c.o: CFLAGS += -I$(OUT) -DRENEW_RVX
+$(OUT)/main/main.c.o $(OUT)/main/ui_font.c.o $(OUT)/main/ui_shell.c.o: CFLAGS += -DRENEW_RVX

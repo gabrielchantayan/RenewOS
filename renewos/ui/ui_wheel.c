@@ -48,7 +48,8 @@ int ui_wheel_steps(ui_wheel_state_t *state, const ui_wheel_prefs_t *prefs,
     }
     state->last_sample = now_us;
     state->pending += motion * direction;
-    if (state->pending < detent[prefs->value[UI_WHEEL_SENSITIVITY]]) return 0;
+    unsigned unit = detent[prefs->value[UI_WHEEL_SENSITIVITY]];
+    if ((unsigned)state->pending < unit) return 0;
 
     unsigned distance = state->pending;
     state->pending = 0;
@@ -57,7 +58,14 @@ int ui_wheel_steps(ui_wheel_state_t *state, const ui_wheel_prefs_t *prefs,
     unsigned curve = prefs->value[UI_WHEEL_ACCELERATION];
     state->repeating = state->stepped && dt < 250000u;
     state->stepped = 1;
-    if (!state->repeating || curve == 2) {
+    if (curve == 2) {
+        /* OSOS coalesces samples. Account for complete detents and carry
+         * the remainder until the gesture ends or changes direction. */
+        state->pending = distance % unit;
+        state->velocity = 0;
+        return direction * (int)(distance / unit);
+    }
+    if (!state->repeating) {
         state->velocity = 0;
         return direction;
     }

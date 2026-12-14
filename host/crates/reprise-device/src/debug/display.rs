@@ -145,6 +145,10 @@ fn draw_video(
     let sw = sw.min(640) as usize;
     let strides = r(VIDEO_STRIDES);
     let step = r(VIDEO_SCALE);
+    // Cache by source row, not destination parity: cropping can start at
+    // an odd row, and scaling can skip or repeat whole rows.
+    let mut last_y = None;
+    let (mut yr, mut cb, mut cr) = (Vec::new(), Vec::new(), Vec::new());
     for dy in 0..h {
         let py = y + dy;
         let sy = sy0 + ((dy as u64 * u64::from(step & 0xffff)) >> 12) as u32;
@@ -154,18 +158,18 @@ fn draw_video(
         if py >= HEIGHT as i32 || sy >= sy0 + sh as u32 {
             break;
         }
-        let yr = read(
-            r(VIDEO_PLANE0).wrapping_add(sy * (strides & 0xffff) + sx0),
-            sw,
-        )?;
-        let cb = read(
-            r(VIDEO_PLANE1).wrapping_add((sy / 2) * (strides >> 16) + sx0 / 2),
-            sw.div_ceil(2),
-        )?;
-        let cr = read(
-            r(VIDEO_PLANE3).wrapping_add((sy / 2) * (strides >> 16) + sx0 / 2),
-            sw.div_ceil(2),
-        )?;
+        if last_y != Some(sy) {
+            yr = read(
+                r(VIDEO_PLANE0).wrapping_add(sy * (strides & 0xffff) + sx0),
+                sw,
+            )?;
+            if last_y.map(|row| row / 2) != Some(sy / 2) {
+                let offset = (sy / 2) * (strides >> 16) + sx0 / 2;
+                cb = read(r(VIDEO_PLANE1).wrapping_add(offset), sw.div_ceil(2))?;
+                cr = read(r(VIDEO_PLANE3).wrapping_add(offset), sw.div_ceil(2))?;
+            }
+            last_y = Some(sy);
+        }
         for dx in 0..w {
             let px = x + dx;
             let sx = ((dx as u64 * u64::from(step >> 16)) >> 12) as usize;
@@ -457,6 +461,37 @@ mod tests {
         assert_eq!(&rgb[..12], &[255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0]);
         assert_eq!(&rgb[WIDTH * 3..WIDTH * 3 + 3], &[255, 0, 0]);
         assert_eq!(&rgb[12..15], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn scaled_video_reads_each_source_plane_row_once_even_after_odd_crop() {
+        let mut r = video_registers();
+        put(&mut r, VIDEO_SOURCE_START, 1);
+        put(&mut r, VIDEO_SOURCE_END, (4 << 16) | 4);
+        put(&mut r, VIDEO_SCALE, 0x10000800);
+        put(&mut r, VIDEO_SIZE, (4 << 16) | 6);
+        let mut reads = Vec::new();
+        let rgb = composite(&r, |address, n| {
+            reads.push(address);
+            let value = match address {
+                0x1004 | 0x1008 | 0x100c => 81,
+                0x2000 => 90,
+                0x3000 => 240,
+                0x2002 | 0x3002 => 128,
+                _ => panic!("unexpected plane address {address:x}"),
+            };
+            Ok(vec![value; n])
+        })
+        .unwrap();
+        reads.sort_unstable();
+        assert_eq!(
+            reads,
+            [0x1004, 0x1008, 0x100c, 0x2000, 0x2002, 0x3000, 0x3002]
+        );
+        let pixel = |y: usize| &rgb[y * WIDTH * 3..y * WIDTH * 3 + 3];
+        assert_eq!(pixel(1), [255, 0, 0]);
+        assert_ne!(pixel(1), pixel(2));
+        assert_eq!(pixel(2), pixel(5));
     }
 
     #[test]

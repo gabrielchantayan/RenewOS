@@ -42,6 +42,9 @@ PATCH_ARM void cfw_settings_reset(void *model)
     cfw_store_clear();
     cfw_usb_mode_load();
     cfw_rvx_reset();
+    /* Persist the native and CFW defaults and any protected settings the
+     * extension reset retained. Do not depend on a subsequent sleep. */
+    cfw_settings_flush(native_preferences);
 }
 
 PATCH_ARM int cfw_settings_action(void *controller, const char *action,

@@ -2,6 +2,20 @@
 #pragma once
 #include <stdint.h>
 
+/* KEY_VOLUME blob. The settings reset also needs the locked mute bit. */
+enum { PERCEPTUAL = 1, ZERO_LIMIT = 2 };
+
+struct rv_panel;
+int panel_volume(struct rv_panel *p, int event, int arg);
+
+/* Native combination service. Its getter resolves the lazy state (3)
+ * before returning the current state. */
+static inline int volume_lock_state(void *service)
+{
+    typedef int (*get_state)(void *);
+    return ((get_state)0x082760a0)(service);
+}
+
 /* Operate only on validated interleaved stereo S16 output, not decoder
  * input. Muting is independent of EQ, track gain and accessory routing. */
 static inline void volume_output_pcm(int16_t *pcm, uint32_t frames, int level, int limit)

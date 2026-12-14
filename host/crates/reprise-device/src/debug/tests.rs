@@ -168,7 +168,15 @@ fn install_checks_every_byte_even_with_a_short_final_block() {
             tail[4] ^= 1;
         }
         device.reply(FILE_DATA, tail);
-        let result = device.debugger().install_file("/Reprise/Data/test", &input);
+        let mut verified = 0;
+        let result = device
+            .debugger()
+            .install_file("/Reprise/Data/test", &input, |p| {
+                if p.stage == "readback" {
+                    verified = p.completed;
+                }
+            });
+        assert_eq!(verified, if corrupt { 64 } else { 69 });
         if corrupt {
             assert!(result
                 .unwrap_err()
@@ -178,6 +186,60 @@ fn install_checks_every_byte_even_with_a_short_final_block() {
             assert_eq!(result.unwrap(), 69);
         }
     }
+}
+
+#[test]
+fn commit_progress_is_negotiated_monotonic_and_never_replaces_readback() {
+    for enabled in [false, true] {
+        let device = file_device(&[0, 3]);
+        if enabled {
+            put32(&mut device.0.borrow_mut().info, 56, 2 | 8);
+        }
+        for (phase, bytes) in [(1, 3), (2, 45), (2, 45), (2, 8), (3, 30), (4, 2), (5, 3)] {
+            device.reply(FILE_STATUS, words(&[1, phase, bytes]));
+        }
+        device.reply(FILE_STATUS, words(&[2, 0, 3]));
+        device.reply(FILE_DATA, b"abc".to_vec());
+        let mut seen = Vec::new();
+        device
+            .debugger()
+            .install_file("/Reprise/test", b"abc", |p| {
+                seen.push((p.stage, p.completed, p.total));
+            })
+            .unwrap();
+        let mut expected = vec![("upload", 3, 3)];
+        if enabled {
+            expected.extend([
+                ("verify-stage", 3, 3),
+                ("backup", 45, 0),
+                ("verify-backup", 30, 0),
+                ("write", 2, 3),
+                ("verify", 3, 3),
+            ]);
+        }
+        expected.push(("readback", 3, 3));
+        assert_eq!(seen, expected);
+    }
+}
+
+#[test]
+fn recovery_progress_does_not_turn_a_failed_commit_into_success() {
+    let device = file_device(&[0, 3]);
+    put32(&mut device.0.borrow_mut().info, 56, 2 | 8);
+    device.reply(FILE_STATUS, words(&[1, 6, 21]));
+    device.reply(FILE_STATUS, words(&[1, 7, 21]));
+    device.reply(FILE_STATUS, words(&[3, -1003i32 as u32, 3]));
+    let mut stages = Vec::new();
+    let error = device
+        .debugger()
+        .install_file("/Reprise/test", b"abc", |p| stages.push(p.stage))
+        .unwrap_err();
+    assert_eq!(stages, ["upload", "restore", "verify-restore"]);
+    assert!(error.to_string().contains("hash mismatch"));
+    assert!(device
+        .requests(FILE_DATA)
+        .iter()
+        .all(|req| req.0 == VENDOR_OUT));
 }
 
 #[test]
@@ -195,7 +257,7 @@ fn reset_stops_when_the_bootloader_would_see_hold_or_buttons() {
 #[test]
 fn bad_write_count_aborts_before_commit() {
     let device = file_device(&[0, 63, 63]);
-    let result = device.debugger().put_file("/Reprise/test", &[0; 65]);
+    let result = device.debugger().put_file("/Reprise/test", &[0; 65], drop);
     assert!(result.unwrap_err().to_string().contains("expected 64"));
     let commands = device.requests(FILE_CMD);
     assert_eq!(commands.iter().map(|r| r.2).collect::<Vec<_>>(), [4]);
@@ -226,8 +288,8 @@ fn scrobbler_export_is_read_only_and_matches_an_exact_path() {
     device.reply(FILE_DATA, b"log".to_vec());
     assert_eq!(device.debugger().get_file(path).unwrap(), b"log");
     for device in [file_device(&[]), Fake::new(encode::info(4096))] {
-        assert!(device.debugger().put_file(path, b"").is_err());
-        assert!(device.debugger().install_file(path, b"x").is_err());
+        assert!(device.debugger().put_file(path, b"", drop).is_err());
+        assert!(device.debugger().install_file(path, b"x", drop).is_err());
         assert!(device.debugger().get_file("/.scrobbler.log.bak").is_err());
         assert!(device
             .debugger()
@@ -250,12 +312,36 @@ fn invalid_destinations_and_legacy_installs_fail_before_any_write() {
         "/Reprise/Extensions/bad.rvx",
         "/Reprise/x.rvbak",
     ] {
-        assert!(device.debugger().install_file(path, b"x").is_err());
+        assert!(device.debugger().install_file(path, b"x", drop).is_err());
         assert!(device.requests(FILE_DATA).is_empty());
     }
     let legacy = Fake::new(encode::info(4096));
-    assert!(legacy.debugger().install_file("/Reprise/x", b"x").is_err());
+    assert!(legacy
+        .debugger()
+        .install_file("/Reprise/x", b"x", drop)
+        .is_err());
     assert!(legacy.requests(FILE_DATA).is_empty());
+}
+
+#[test]
+fn live_boot_log_reads_only_the_committed_prefix() {
+    let mut info = encode::info(512);
+    let base = 0x0800_1000;
+    put32(&mut info, 60, base);
+    assert_eq!(Info::parse(&info).unwrap().boot_log, None);
+    put32(&mut info, 56, 16);
+    for used in [7, 8193, u32::MAX] {
+        let d = Fake::new(info.clone());
+        d.map(base, [words(&[used]), b"reload\npartial".to_vec()].concat());
+        let result = d.debugger().boot_log();
+        if used == 7 {
+            assert_eq!(result.unwrap(), b"reload\n");
+        } else {
+            assert!(result.is_err());
+            assert_eq!(d.requests(READ).len(), 1);
+        }
+        assert!(d.requests(FILE_DATA).is_empty());
+    }
 }
 
 #[test]
@@ -296,6 +382,8 @@ fn info_reply_is_parsed_and_checked() {
             disk_mode: false,
             file_readback: false,
             reset_check: false,
+            commit_progress: false,
+            boot_log: None,
         }
     );
     put32(&mut b, 56, 1);
@@ -442,6 +530,23 @@ fn scroll_rejects_unknown_firmware_before_injecting() {
     let mut debugger = fake.debugger();
     assert!(debugger.scroll(1).is_err());
     assert!(fake.0.borrow().requests.is_empty());
+}
+
+#[test]
+fn stability_requires_a_second_matching_capture_before_timeout() {
+    let fake = Fake::new(encode::info(512));
+    fake.0.borrow_mut().screens.extend([
+        encode::screen(&[]),
+        encode::screen(&[]),
+        encode::screen(&[]),
+    ]);
+    let mut debugger = fake.debugger();
+    let (last, stable) = debugger.wait_stable(Duration::ZERO).unwrap();
+    assert!(!stable);
+    assert_eq!(last.state, "other");
+    let (screen, stable) = debugger.wait_stable(Duration::from_secs(2)).unwrap();
+    assert!(stable);
+    assert_eq!(screen, last);
 }
 
 #[test]
@@ -687,6 +792,37 @@ fn timings_and_events_parse() {
         }
     );
     assert!(parse_event_log(&b[..b.len() - 4]).is_err());
+}
+
+#[test]
+fn event_monitor_stops_on_clock_drain_and_stop_failures() {
+    for failed in [vec![2], vec![3], vec![2, 3], vec![4]] {
+        let fake = Fake::new(encode::info(512));
+        fake.reply(CLOCK, words(&[10]));
+        fake.reply(EVENT_LOG, words(&[0, 0]));
+        let mut debugger = fake.debugger();
+        fake.0.borrow_mut().fail_requests = failed.clone();
+        let error = debugger
+            .record_events(64, Duration::ZERO)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(fake.requests(EVENTS).last().unwrap().2, 0);
+        assert_eq!(error.contains("injected read failure"), failed[0] != 4);
+        assert_eq!(
+            error.contains("may still be active"),
+            failed[0] == 4 || failed.len() == 2
+        );
+    }
+}
+
+#[test]
+fn event_monitor_returns_final_drain_after_stopping() {
+    let fake = Fake::new(encode::info(512));
+    fake.reply(CLOCK, words(&[10]));
+    fake.reply(EVENT_LOG, words(&[1, 2, 11, event_kind::LOAD_BEGIN, 42]));
+    let (start, events, dropped) = fake.debugger().record_events(64, Duration::ZERO).unwrap();
+    assert_eq!((start, events[0].argument, dropped), (10, 42, 2));
+    assert_eq!(fake.requests(EVENTS).last().unwrap().2, 0);
 }
 
 #[test]

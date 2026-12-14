@@ -117,6 +117,17 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: .build/installer-ci
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --target ${{ matrix.target }}
+      - name: Test migration with the firmware shipped in the installer
+        if: runner.os == 'Linux'
+        working-directory: .build/installer-ci
+        env:
+          RENEWOS_TEST_PACKAGE: ${{ github.workspace }}/.build/installer-ci/src-tauri/resources/renewos.zip
+        run: |
+          migration=install::migration::tests::renewos::renewos_managed_uploads_accept_shipped_package
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --lib \
+            -- --ignored --exact "$migration" --color never | tee "$RUNNER_TEMP/migration.log"
+          # Cargo succeeds even when a renamed test no longer matches the filter.
+          grep -Fxq "test $migration ... ok" "$RUNNER_TEMP/migration.log"
       - name: Build and sign installers
         working-directory: .build/installer-ci
         env:

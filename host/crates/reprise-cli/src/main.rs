@@ -72,6 +72,8 @@ Usage:
     wait [--until change|stable] [--timeout SECONDS]
     goto PATH
     clock | boot
+    library-timing [BOOT_STAGE_TXT] [--baseline OLD_STAGE_TXT] [--boot-json BOOT_JSON]
+      [--budget-ms N] [--menu-budget-ms N]
     heap-watch [--period MS] [--seconds N]
     stack [refill]
     fault undefined|abort|data
@@ -123,12 +125,20 @@ scroll STEPS is positive for clockwise (down a list).
 heap --watch prints a line every SECONDS until interrupted (JSON lines with --json).
 screen describes the strings drawn in the next redraw: title, rows, values, selection.
 select and menu press until the screen changes, up to three times.
-wait exits 2 if --until change saw no change within --timeout (default 5 s).
+wait prints the last screen and exits 2 if the requested change or stability was
+not observed within --timeout (default 5 s). Stable requires two matching captures.
 goto returns to the main menu, then selects each row label of PATH, e.g. Settings/About.
 perf samples the PC at --rate (default 100 Hz) for --seconds (default 5) and
 attributes each sample to the nearest preceding symbol in --symbols.
 --symbols takes the generated NAME = 0xADDRESS; linker script, e.g. rvx-sdk/osos-2.0.5.ld.
 clock prints the device's microsecond counter; boot prints it at points of the boot.
+library-timing reads boot and post-USB timings from RAM without a reset.
+Older versions fall back to /Reprise/boot_stage.txt.
+Pass a saved stage log to work offline, with --boot-json from `debug boot --json`
+for the main menu. Compare the same hardware and library: --baseline subtracts
+matching imports in order and checks track and cache hit counts. Stage times
+overlap; do not sum them. Exit 2 if any import is not under --budget-ms, or the
+main menu is missing or not under --menu-budget-ms when requested.
 heap-watch samples Apple's free heap every --period (default 50 ms) for --seconds
 (default 10) and prints the lowest, highest and latest figures.
 stack prints how deep the UI stack went; refill restarts the mark afterwards.
@@ -148,7 +158,8 @@ mounts the iPod. The iPod answers only while Debugging is on in the same menu.
 extensions lists the running extensions with their heap.
 File transfers require Disk Mode off. Use existing directories, up to 32 MiB per file.
 get reads back to a new local file. put stages the upload, keeps the previous file
-as PATH.rvbak, then verifies every destination byte. Keep power connected:
+as PATH.rvbak, then verifies every destination byte. Newer devices report backup,
+install and verification progress on stderr unless --json is set. Keep power connected:
 replacement is not power-loss atomic. install requires readback, and --reset waits
 for a reboot only after verification. Examples:
   reprise debug install renewos.rvx /Reprise/Extensions/renewos.rvx

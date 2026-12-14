@@ -132,6 +132,10 @@ pub struct Info {
     pub file_readback: bool,
     /// Reads the physical Hold switch and buttons before a normal reset.
     pub reset_check: bool,
+    /// BUSY commit replies contain a phase and its processed byte count.
+    pub commit_progress: bool,
+    /// Address of the append-only boot and library reload transcript.
+    pub boot_log: Option<u32>,
 }
 
 /// INFO stalls or answers garbage while the extension or Debugging is off.
@@ -176,6 +180,8 @@ impl Info {
             disk_mode: u32_at(b, 56) & 1 != 0,
             file_readback: u32_at(b, 56) & 2 != 0,
             reset_check: u32_at(b, 56) & 4 != 0,
+            commit_progress: u32_at(b, 56) & 8 != 0,
+            boot_log: (u32_at(b, 56) & 16 != 0).then(|| u32_at(b, 60)),
         })
     }
 }

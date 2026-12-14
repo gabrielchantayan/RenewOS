@@ -4,6 +4,33 @@
 #include <string.h>
 #include "ui_font.h"
 
+#ifdef RENEW_RVX
+#define UI_CJK_MODULE
+#include "ui_font_cjk.h"
+
+static int available, loaded;
+static const struct ui_cjk_atlas *service;
+
+int rv_module_load(rv_extension_handle self, uint32_t module) {
+    (void)self;
+    assert(module == 1 && !loaded);
+    loaded = available;
+    return loaded ? RV_OK : RV_NOT_FOUND;
+}
+
+const void *rv_module_service(rv_extension_handle self, uint32_t module) {
+    (void)self;
+    assert(module == 1 && loaded);
+    return service;
+}
+
+void rv_module_unload(rv_extension_handle self, uint32_t module) {
+    (void)self;
+    assert(module == 1 && loaded);
+    loaded = 0;
+}
+#endif
+
 enum { W = 320, H = 80, INK = 0xffff };
 static uint16_t actual[H * W], expected[H * W];
 static ui_fb_t a = {actual, W, H}, b = {expected, W, H};
@@ -183,6 +210,57 @@ static void international(ui_font_id_t id, int em) {
     same();
 }
 
+static void latin(ui_font_id_t id) {
+    const char *pairs[][2] = {
+        {"François", "Franc\u0327ois"}, {"Muñoz", "Mun\u0303oz"},
+        {"Ångström", "A\u030angstro\u0308m"}, {"Beyoncé", "Beyonce\u0301"},
+        {"Český Krumlov", "C\u030cesky\u0301 Krumlov"},
+        {"ŐĄĽŮ", "O\u030bA\u0328L\u030cU\u030a"},
+        {"é\u0308", "e\u0301\u0308"}
+    };
+    for (unsigned i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i) {
+        const char *nfc = pairs[i][0], *nfd = pairs[i][1];
+        int w = ui_font_measure(id, nfc);
+        assert(ui_font_measure(id, nfd) == w);
+        for (int limit = w; limit > 0; limit -= 5) {
+            reset();
+            int painted = ui_font_draw_ellipsis(&a, id, 4, 4, limit, INK, nfc);
+            assert(ui_font_draw_ellipsis(&b, id, 4, 4, limit, INK, nfd) == painted);
+            same();
+        }
+    }
+    const char *tail = ui_font_flow_line(NULL, id, 0, 0, ui_font_measure(id, "Ç"),
+                                         INK, "C\u0327X");
+    assert(tail && !strcmp(tail, "X"));
+}
+
+static void artist_names(ui_font_id_t id) {
+    const char *names[] = {
+        "Rolling Stones", "The Kinks Live", "Celia Cruz Trio", "AV", "j", "",
+        "موسيقى 12:05 (Live) أغاني جديدة", "12345678901234567890 موسيقى",
+        "音楽 · 再生中 · 𠮷野 · ｶﾅ", "Beyonce\u0301 & Franc\u0327ois",
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz بلال"
+    };
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const char *artist = names[i];
+        int full = ui_font_measure(id, artist);
+        int limits[] = {96, full - 1, full, full + 1, 1};
+        for (unsigned j = 0; j < sizeof(limits) / sizeof(*limits); ++j) {
+            int limit = limits[j];
+            if (limit <= 0) continue;
+            int reserved = full < limit ? full : limit;
+            reset();
+            if (full > limit)
+                ui_font_draw_ellipsis(&b, id, W - 9 - limit, 5, limit, INK, artist);
+            else
+                ui_font_draw(&b, id, W - 9 - full, 5, INK, artist);
+            assert(ui_font_draw_name(NULL, id, W - 9, 5, limit, INK, artist) == reserved);
+            assert(ui_font_draw_name(&a, id, W - 9, 5, limit, INK, artist) == reserved);
+            same();
+        }
+    }
+}
+
 static void clipping(ui_font_id_t id) {
     const char *text = "موسيقى 12:05 (Live) 日本語 ｶﾅ 𠮷 한국어";
     enum { CW = 37, CH = 13 };
@@ -260,17 +338,96 @@ static void paragraph(void) {
     same();
 }
 
+/* A one-pixel theme glyph whose advance varies by face. Leave Arabic,
+ * Armenian, and most CJK to the built-in atlas. */
+static void custom_font(void) {
+    enum { N = 96, BITMAP = 4 + N * 12, BYTES = BITMAP + 96 };
+    _Alignas(4) uint8_t body[4][BYTES] = {{0}}, bad[4][BYTES];
+    for (int i = 0; i < 4; ++i) {
+        body[i][0] = N;
+        for (int j = 0; j < N; ++j) {
+            uint8_t *p = &body[i][4 + j * 12];
+            unsigned cp = j == N - 1 ? 0x66f2 : j + 0x20;
+            p[0] = cp;
+            p[1] = cp >> 8;
+            p[4] = p[5] = j != 0;
+            p[7] = 1;
+            uint32_t word = ((4u + i) * 16 << 18) | (j ? j - 1 : 0);
+            for (int k = 0; k < 4; ++k) p[8 + k] = word >> (k * 8);
+            if (j) body[i][BITMAP + j - 1] = 0xf0;
+        }
+    }
+    reset();
+    const char *fallback = "Հայերեն日本語بِلا𠮷";
+    ui_font_draw(&b, UI_FONT_14, 2, 2, INK, fallback);
+    assert(ui_font_set_custom(body, sizeof body));
+    ui_font_draw(&a, UI_FONT_14, 2, 2, INK, fallback);
+    same();
+    for (int i = 0; i < 4; ++i) {
+        reset();
+        assert(ui_font_draw(&a, i, 4, 1, INK, "AV曲") == (4 + i) * 3);
+        for (int j = 0; j < 3; ++j) expected[2 * W + 4 + j * (4 + i)] = INK;
+        same();
+    }
+    memcpy(bad, body, sizeof bad);
+    /* A valid replacement for the first face and a damaged last face
+     * must not publish a mixture of old and new borrowed pointers. */
+    memcpy(bad[0], body[1], BYTES);
+    assert(!ui_font_set_custom(bad, sizeof bad - 1));
+    assert(!ui_font_set_custom(&bad[0][1], sizeof bad - 1));
+    bad[3][BITMAP - 4] = 0xff; /* Final offset outside the bitmap. */
+    assert(!ui_font_set_custom(bad, sizeof bad));
+    memcpy(bad[3], body[3], BYTES);
+    bad[3][BITMAP] = 0x0f; /* Only row padding has ink. */
+    assert(!ui_font_set_custom(bad, sizeof bad));
+    assert(ui_font_measure(UI_FONT_12, "曲") == 4);
+    assert(ui_font_measure(UI_FONT_20, "曲") == 7);
+    assert(ui_font_set_custom(NULL, 0));
+    assert(ui_font_measure(UI_FONT_20, "曲") == 20);
+}
+
+#ifdef RENEW_RVX
+static void font_lifetime(void) {
+    /* The slide-out draw after an unsuccessful reopen must not jump
+     * through the unloaded atlas, even for ordinary French punctuation. */
+    const char *label = "Artistes de l’album";
+    available = 1;
+    service = &embedded_cjk;
+    assert(ui_font_open(NULL));
+    reset();
+    int width = ui_font_draw(&b, UI_FONT_16, 0, 0, INK, label);
+    ui_font_close(NULL);
+    available = 0;
+    assert(!ui_font_open(NULL));
+    assert(ui_font_draw(&a, UI_FONT_16, 0, 0, INK, label) == width);
+    same();
+    assert(ui_font_measure(UI_FONT_16, "曲") == ui_font_measure(UI_FONT_16, "?"));
+    available = 1;
+    static const struct ui_cjk_atlas empty;
+    service = &empty;
+    assert(!ui_font_open(NULL) && !loaded);
+    service = &embedded_cjk;
+    assert(ui_font_open(NULL) && ui_font_measure(UI_FONT_16, "曲") == 16);
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef RENEW_RVX
+    font_lifetime();
+#endif
     const int em[] = {12, 14, 16, 20};
     for (int id = UI_FONT_12; id <= UI_FONT_20; ++id) {
         armenian(id);
         east_asian(id, em[id]);
         international(id, em[id]);
         arabic(id);
+        latin(id);
+        artist_names(id);
         clipping(id);
     }
     han_strokes();
     paragraph();
+    custom_font();
     if (argc == 2) preview(argv[1]);
     puts("ui_font: multilingual layout and clipping passed");
     return 0;

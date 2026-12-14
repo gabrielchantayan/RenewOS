@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "boot_console.h"
 #include "internal.h"
+#include "rv_debug.h"
 #include "../osos.h"
 #include "../../rvx-sdk/osos-2.0.5.h"
 #include <stddef.h>
@@ -92,14 +93,17 @@ static const uint8_t glyphs[][7] = {
 static uint32_t t0_us;
 static uint32_t line_seq;
 static uint8_t started;
-static uint8_t finished;
-static uint8_t sync_flush;
+static volatile uint8_t finished;
 static uint8_t flushing;
 static volatile uint32_t busy;
 
 /* 8 KiB in-RAM log transcript flushed to /Reprise/boot_stage.txt at milestones. */
-static char ram_log[8192];
-static uint32_t ram_used;
+static struct rv_boot_transcript transcript;
+
+const struct rv_boot_transcript *rv_debug_boot_log(void)
+{
+    return &transcript;
+}
 
 /* Single 320x9 RGB565 strip buffer (5,760 bytes in RVX trailer BSS). */
 static uint16_t strip[SCR_W * ROW_H];
@@ -266,6 +270,9 @@ static void blit_strip_dram(unsigned y0, uint32_t disp)
 
 static void push_strip(unsigned y0)
 {
+    /* A handoff may have occurred while this strip was being rendered. */
+    if (finished)
+        return;
     uint32_t disp = DISP_CONTROL;
     if ((disp & DISP_LAYERS) == 0u)
         blit_strip_lcd(y0);
@@ -275,10 +282,19 @@ static void push_strip(unsigned y0)
 
 static void append_ram(const char *line)
 {
-    for (const char *p = line; *p && ram_used + 2u < sizeof ram_log; p++)
-        ram_log[ram_used++] = *p;
-    if (ram_used + 1u < sizeof ram_log)
-        ram_log[ram_used++] = '\n';
+    uint32_t used = transcript.used;
+    if (used == UINT32_MAX)
+        return;
+    while (*line && used < sizeof transcript.text)
+        transcript.text[used++] = *line++;
+    if (used == sizeof transcript.text) {
+        transcript.used = UINT32_MAX;
+        return;
+    }
+    transcript.text[used++] = '\n';
+    /* A USB request can interrupt a writer. Publish complete lines only. */
+    __asm__ volatile("" ::: "memory");
+    transcript.used = used;
 }
 
 static char *put_u32_dec(char *out, char *end, uint32_t v)
@@ -357,9 +373,6 @@ static void emit_line(const char *body)
     irq = cfw_rvx_lock();
     busy = 0u;
     cfw_rvx_unlock(irq);
-
-    if (sync_flush && !flushing && !finished)
-        rvx_boot_log_flush();
 }
 
 void rvx_boot_log(const char *msg)
@@ -409,9 +422,10 @@ void rvx_boot_log_pair(const char *prefix, uint32_t a, uint32_t b)
     emit_line(buf);
 }
 
-void rvx_boot_log_flush(void)
+static void write_snapshot(void)
 {
-    if (!ram_used || flushing)
+    uint32_t used = transcript.used;
+    if (!used || used == UINT32_MAX || flushing)
         return;
     flushing = 1u;
     struct osos_path path;
@@ -424,11 +438,17 @@ void rvx_boot_log_flush(void)
     void *f = NULL;
     if (!osos_file_open(&path, 2, &f)) {
         uint32_t wrote = 0;
-        if (!osos_file_write(f, ram_log, ram_used, &wrote) && wrote)
+        if (!osos_file_write(f, transcript.text, used, &wrote) && wrote)
             written = 1;
         osos_file_close(f);
     }
     flushing = 0u;
+}
+
+void rvx_boot_log_flush(void)
+{
+    if (!finished)
+        write_snapshot();
 }
 
 int rvx_boot_log_active(void)
@@ -460,12 +480,10 @@ void rvx_boot_log_hook(const char *pkg_id, uint32_t site, int enter)
     emit_line(buf);
 }
 
-void rvx_boot_log_sync_flush(int enabled)
-{
-    sync_flush = enabled ? 1u : 0u;
-}
-
 void rvx_boot_log_done(void)
 {
+    if (finished)
+        return;
     finished = 1u;
+    write_snapshot();
 }

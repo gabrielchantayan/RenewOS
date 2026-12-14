@@ -20,12 +20,20 @@ typedef int (*rvx_music_tree_visit_fn)(void *context, const struct osos_path *pa
                                       unsigned extension_offset, const uint32_t metadata[3]);
 typedef int (*rvx_music_tree_cancel_fn)(void *context);
 
+/* Optional regular-file predicate, called during enumeration before buffering
+ * or fallback stat. The borrowed basename is NUL-terminated; both byte offsets
+ * are relative to it. Return nonzero to keep this candidate. Marker policy is
+ * applied later, so this must not assume that the file will be visited. */
+typedef int (*rvx_music_tree_filter_fn)(void *context, const char *name, unsigned length,
+                                       unsigned extension_offset);
+
 /* Synchronous, read-only walk for a background worker. Use Rockbox's
- * configured roots when present; otherwise scan the data volume as Rockbox does.
+ * configured roots when present. Only a missing config or key defaults to the
+ * data volume; malformed or unreadable settings return UNAVAILABLE.
  * Cancellation is polled between entries, even in excluded directories.
  * Paths outside volume-0 legacy capacity and dirs beyond 16 levels from a
  * scan root are ignored. The iterator cannot distinguish an error while
  * advancing from exhaustion. */
 enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
                                               rvx_music_tree_cancel_fn cancelled,
-                                              void *context);
+                                              void *context, rvx_music_tree_filter_fn filter);

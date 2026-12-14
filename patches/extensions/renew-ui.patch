@@ -34,39 +34,217 @@ diff --git a/extensions/library-sorting/main.c b/extensions/library-sorting/main
      RV_HOOKS(hooks),
      .unload = unload,
      RV_SETTINGS(settings),
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -51,6 +51,9 @@
+ 	$(CC) $(TEST_FLAGS) $(call text_flags,playback-log) extensions/playback-log/test.c \
+ 	    -o "$(OUT)/test-playback-log"
+ 	"$(OUT)/test-playback-log"
++	$(CC) $(TEST_FLAGS) $(call text_flags,eu-volume-limit) extensions/eu-volume-limit/test.c \
++	    -o "$(OUT)/test-eu-volume-limit"
++	"$(OUT)/test-eu-volume-limit"
+ 
+ PYTHON ?= python3
+ # The text ids and an English rv_text for a host test (extensions/shared/testtext.py).
+diff --git a/extensions/equalizer/README.md b/extensions/equalizer/README.md
+--- a/extensions/equalizer/README.md
++++ b/extensions/equalizer/README.md
+@@ -5,6 +5,8 @@
+ Plays Apple's EQ presets without distortion on loud passages and adds a Custom preset with five bands. Each preset is lowered by its peak gain to keep loud passages from clipping.
+ 
+ The EQ list gains Custom after Apple's presets. While Custom is selected, an Edit EQ row after EQ shapes it. The wheel picks a band, and Select steps into its parameters and edits one. Holding Select resets the highlighted band or parameter. On a band that is off, only Type and Precut can be picked. Gain, Frequency and Q are greyed. Changes apply immediately. Moving the Hold switch shows the response curve. Custom keeps playing on tracks with their own EQ setting, as Flat does.
++
++With Custom selected, choose EQ Profile in Settings (or in the RenewOS EQ editor) to switch between Default, Earbuds, In-Ear and Over-Ear. Default keeps your existing Custom EQ. Each profile remembers its own five bands and precut. Select a profile manually when you change headphones.
+ 
+ Each of the five bands has:
+ 
 diff --git a/extensions/equalizer/main.c b/extensions/equalizer/main.c
 --- a/extensions/equalizer/main.c
 +++ b/extensions/equalizer/main.c
-@@ -9,6 +9,7 @@
- #include "engine.h"
- #include "presets.h"
- #include "osos-2.0.5.h"
+@@ -15,7 +15,19 @@
+ #include "rv_sites.h"
+ #include "rv_ui.h"
+ 
+-static rv_extension_handle self;
++rv_extension_handle self; /* also declared by the host test's generated header */
++static int ready;
++
++/* Slot zero stays at the original key, including for a legacy import. */
++enum { KEY_PROFILE = 3, KEY_EARBUDS, KEY_IN_EAR, KEY_OVER_EAR };
++static const uint16_t profile_keys[] = {KEY_VALUES, KEY_EARBUDS, KEY_IN_EAR, KEY_OVER_EAR};
++static const rv_text_id profile_labels[] = {
++    RV_TEXT_STOCK(default), RV_TEXT(earbuds), RV_TEXT(in_ear), RV_TEXT(over_ear),
++};
++_Static_assert(RV_COUNT(profile_keys) == RV_COUNT(profile_labels), "profile names");
++static unsigned profile;
++
 +#include "panel.h"
- #include "reprise.h"
- #include "rv_libc.h"
- #include "rv_menus.h"
-@@ -207,8 +208,16 @@ static const struct rv_menu_entry entries[] = {
-                   .host_screen = "sound", .host_after = "eq"),
+ 
+ /* The Custom preset that plays. */
+ static uint8_t values[EQ_VALUES];
+@@ -57,27 +69,43 @@
+     return 1;
+ }
+ 
+-/* Plays what the store holds, the defaults when it holds nothing usable. */
+-static void load(void)
++/* dsp_biquad returns identity for Off or zero gain. Remember edits to those
++ * bands without redesigning filters or disturbing the running histories. */
++static int same_response(const uint8_t *a, const uint8_t *b)
++{
++    if (a[EQ_PRECUT] != b[EQ_PRECUT])
++        return 0;
++    for (unsigned i = 0; i < EQ_BANDS; i++, a += EQ_PARAMETERS - 1, b += EQ_PARAMETERS - 1) {
++        if ((a[EQ_TYPE] == EQ_OFF || !eq_gain_tenths(a[EQ_GAIN])) &&
++            (b[EQ_TYPE] == EQ_OFF || !eq_gain_tenths(b[EQ_GAIN])))
++            continue;
++        if (memcmp(a + EQ_TYPE, b + EQ_TYPE, EQ_PARAMETERS - 1))
++            return 0;
++    }
++    return 1;
++}
++
++static int accept(const uint8_t *choices)
++{
++    if (ready && !memcmp(values, choices, EQ_VALUES))
++        return 1;
++    if ((!ready || !same_response(values, choices)) && !eq_publish(choices))
++        return 0;
++    memcpy(values, choices, EQ_VALUES);
++    return 1;
++}
++
++static void load_profile(void)
+ {
+     uint8_t stored[EQ_VALUES];
+-    const uint8_t *wanted = defaults;
+-    if (rv_setting_read(self, KEY_VALUES, stored, sizeof stored) == sizeof stored &&
+-        valid(stored))
+-        wanted = stored;
+-    if (!memcmp(values, wanted, EQ_VALUES))
+-        return;
+-    memcpy(values, wanted, EQ_VALUES);
+-    if (!eq_publish(values)) {
+-        memcpy(values, defaults, EQ_VALUES);
+-        eq_publish(values);
+-    }
++    if (rv_setting_read(self, profile_keys[profile], stored, sizeof stored) != sizeof stored ||
++        !valid(stored) || !accept(stored))
++        accept(defaults);
+ }
+ 
+ static void set(const uint8_t *choices)
+ {
+-    if (eq_publish(choices))
+-        memcpy(values, choices, EQ_VALUES);
++    accept(choices);
+ }
+ 
+ static void change(unsigned int slot, unsigned int choice)
+@@ -90,7 +118,7 @@
+ 
+ static void save(void)
+ {
+-    rv_setting_write(self, KEY_VALUES, RV_SETTING_TYPE_BLOB, values, EQ_VALUES);
++    rv_setting_write(self, profile_keys[profile], RV_SETTING_TYPE_BLOB, values, EQ_VALUES);
+ }
+ 
+ static const struct eq_link link = {values, defaults, change,
+@@ -127,9 +155,10 @@
+                            usable && valid(stored) ? stored : defaults, EQ_VALUES);
+     }
+     int32_t shown;
++    if (rv_setting_read(self, KEY_CUSTOM_SHOWN, &shown, sizeof shown) == sizeof shown)
++        return;
+     void *preferences = PreferencesService_Get();
+-    if (preferences && rv_setting_read(self, KEY_CUSTOM_SHOWN, &shown,
+-                                         sizeof shown) != sizeof shown) {
++    if (preferences) {
+         typedef uint32_t (*get_fn)(void *, uint32_t, uint32_t);
+         shown = RV_METHOD(preferences, Preferences_get_method,
+                           get_fn)(preferences, Preference_EQMenuIndex,
+@@ -159,14 +188,30 @@
+ 
+ static void setting_changed(uint16_t key)
+ {
+-    if (key == KEY_VALUES || key == RV_SETTING_KEY_ALL)
+-        load();
++    /* ALL comes only after the last hook bound. Ignore recursive settings
++     * notifications during import. A reset must not resurrect legacy EQ. */
++    if (!ready && key != RV_SETTING_KEY_ALL)
++        return;
++    if (key == RV_SETTING_KEY_ALL) {
++        if (!ready)
++            import_legacy();
++        else
++            rv_setting_write(self, KEY_VALUES, RV_SETTING_TYPE_BLOB, defaults, EQ_VALUES);
++    }
++    if (key == RV_SETTING_KEY_ALL || key == KEY_PROFILE) {
++        unsigned selected = rv_setting_get_int(self, KEY_PROFILE);
++        profile = selected < RV_COUNT(profile_keys) ? selected : 0;
++    } else if (key != profile_keys[profile]) {
++        return;
++    }
++    load_profile();
++    ready = 1;
+ }
+ 
+ static void unload(void)
+ {
+     /* Apple's code has no row for Custom once the tables are its own again. */
+-    if (MediaPlayer_GetEQSettingsId(MediaPlayer_GetInstance()) == EQ_CUSTOM_SETTINGS_ID)
++    if (ready && MediaPlayer_GetEQSettingsId(MediaPlayer_GetInstance()) == EQ_CUSTOM_SETTINGS_ID)
+         SettingsModel_SelectEQMenuIndex(SettingsModel_GetInstance(), 0);
+     eq_engine_stop();
+ }
+@@ -196,6 +241,7 @@
+ 
+ static const struct rv_setting settings[] = {
+     RV_SETTING_BOOL(KEY_CUSTOM_SHOWN, 0, 0),
++    RV_SETTING_CHOICE(KEY_PROFILE, RV_TEXT(profile), 0, profile_labels),
  };
  
+ static const struct rv_menu_entry entries[] = {
+@@ -205,10 +251,24 @@
+                                   .bitmap = RV_BITMAP("settings-eq")),
+                   .shown_by = KEY_CUSTOM_SHOWN, .host = "sound-menu",
+                   .host_screen = "sound", .host_after = "eq"),
+-};
++    RV_MENU_ENTRY(RV_MENU_SETTINGS, RV_SETTINGS_EQ,
++                  RV_ROW_SETTING(RV_TEXT(profile), KEY_PROFILE),
++                  .pane = RV_PANE(.caption_setting = KEY_PROFILE,
++                                  .bitmap = RV_BITMAP("settings-eq")),
++                  .shown_by = KEY_CUSTOM_SHOWN, .host = "sound-menu",
++                  .host_screen = "sound", .host_after = "eq"),
++};
++
 +static int panel(struct rv_panel *p, int event, int arg)
 +{
 +    return edit_panel(&link, p, event, arg);
 +}
 +
 +static const struct rv_equalizer service = {.panel = panel};
-+
+ 
  static const struct rv_descriptor extension = {
      .size = sizeof extension,
 +    .service = &service,
      RV_HOOKS(hooks),
      RV_SETTINGS(settings),
      .unload = unload,
+@@ -221,7 +281,5 @@
+     self = handle;
+     /* The preset name is copied once: a language switch changes it at the next load. */
+     eq_presets_start(rv_resource_string(self, rv_text(self, RV_TEXT_STOCK(custom))));
+-    import_legacy();
+-    load();
+     return &extension;
+ }
 diff --git a/extensions/equalizer/panel.h b/extensions/equalizer/panel.h
 new file mode 100644
 --- /dev/null
 +++ b/extensions/equalizer/panel.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,140 @@
 +/* SPDX-License-Identifier: GPL-3.0-only */
 +/* The canvas owns rendering. Use the same choices, live publisher and settings
 + * record as the Classic editor; read back what the engine accepted. */
@@ -76,14 +254,15 @@ new file mode 100644
 +
 +static const char *panel_value(const uint8_t *choices, int band, int parameter)
 +{
-+    static const char *const types[] = {"Off", "Peaking", "Low Shelf", "High Shelf"};
++    static const rv_text_id types[] = {RV_TEXT_STOCK(off), RV_TEXT(type, peaking),
++                                       RV_TEXT(type, low_shelf), RV_TEXT(type, high_shelf)};
 +    static char text[24];
 +    unsigned int choice = choices[eq_slot(band, parameter)];
 +    switch (parameter) {
 +    case EQ_TYPE:
-+        return types[choice];
++        return rv_text(self, types[choice]);
 +    case EQ_PRECUT:
-+        if (choice == EQ_PRECUT_AUTO) return "Auto";
++        if (choice == EQ_PRECUT_AUTO) return rv_text(self, RV_TEXT_STOCK(auto));
 +        rv_format_tenths(text, sizeof text, eq_precut_tenths(choice), 0, " dB");
 +        break;
 +    case EQ_GAIN:
@@ -99,28 +278,45 @@ new file mode 100644
 +    return text;
 +}
 +
-+/* The overview contains five bands and the global precut. Off bands can
-+ * still be enabled via Type; controls they cannot play stay out of the way. */
++/* Profiles use the same setting as Classic. Only Select switches profiles;
++ * backing out while browsing the names leaves playback unchanged. */
 +static int edit_panel(const struct eq_link *eq, struct rv_panel *p, int event, int arg)
 +{
 +    static const char *const bands[] = {"Band 1", "Band 2", "Band 3", "Band 4", "Band 5"};
-+    static const char *const labels[] = {"Type", "Gain", "Frequency", "Q"};
++    static const rv_text_id labels[] = {
++        RV_TEXT(type, label), RV_TEXT(gain), RV_TEXT(frequency), RV_TEXT(q),
++    };
 +    static const uint8_t parameters[] = {EQ_TYPE, EQ_GAIN, EQ_FREQUENCY, EQ_Q};
++    enum { OVERVIEW = -1, PROFILES = -2, PROFILE_ROW = EQ_BANDS + 1 };
 +    static int band, original;
 +    if (event == RV_PANEL_OPEN) {
-+        band = -1;
++        band = OVERVIEW;
 +        p->selected = 0;
++        p->flags = 0;
++    } else if (band == PROFILES) {
++        if (event == RV_PANEL_ROW) {
++            p->label = rv_text(self, profile_labels[arg]);
++            p->value = (unsigned)arg == profile ? rv_text(self, RV_TEXT(active)) : NULL;
++        } else if (event == RV_PANEL_SELECT || event == RV_PANEL_BACK) {
++            if (event == RV_PANEL_SELECT)
++                rv_setting_set_int(self, KEY_PROFILE, p->selected);
++            band = OVERVIEW;
++            p->selected = PROFILE_ROW;
++        }
 +    } else if (event == RV_PANEL_ROW) {
 +        if (band >= 0) {
-+            p->label = labels[arg];
++            p->label = rv_text(self, labels[arg]);
 +            p->value = panel_value(eq->values, band, parameters[arg]);
++        } else if (arg == PROFILE_ROW) {
++            p->label = rv_text(self, RV_TEXT(profile));
++            p->value = rv_text(self, profile_labels[profile]);
 +        } else if (arg == EQ_BANDS) {
-+            p->label = "Precut";
++            p->label = rv_text(self, RV_TEXT_STOCK(precut));
 +            p->value = panel_value(eq->values, 0, EQ_PRECUT);
 +        } else {
 +            p->label = bands[arg];
 +            if (eq->values[eq_slot(arg, EQ_TYPE)] == EQ_OFF) {
-+                p->value = "Off";
++                p->value = rv_text(self, RV_TEXT_STOCK(off));
 +            } else {
 +                static char summary[28];
 +                unsigned int n = rv_format_hz(summary, sizeof summary,
@@ -135,8 +331,13 @@ new file mode 100644
 +    } else if (event == RV_PANEL_BACK && !(p->flags & RV_PANEL_ADJUST)) {
 +        if (band < 0) return RV_PANEL_CLOSE;
 +        p->selected = band;
-+        band = -1;
-+    } else if (band < 0 && p->selected < EQ_BANDS) {
++        band = OVERVIEW;
++    } else if (band == OVERVIEW && p->selected == PROFILE_ROW) {
++        if (event == RV_PANEL_SELECT) {
++            band = PROFILES;
++            p->selected = profile;
++        }
++    } else if (band == OVERVIEW && p->selected < EQ_BANDS) {
 +        if (event == RV_PANEL_SELECT) {
 +            band = p->selected;
 +            p->selected = 0;
@@ -179,22 +380,139 @@ new file mode 100644
 +        if (p->flags & RV_PANEL_ADJUST) p->meter = eq->values[slot] * 100 / max;
 +    }
 +    if (!(p->flags & RV_PANEL_ADJUST)) p->meter = -1;
-+    p->count = band < 0 ? EQ_BANDS + 1 :
++    p->count = band == OVERVIEW ? PROFILE_ROW + 1 :
++        band == PROFILES ? (int)RV_COUNT(profile_labels) :
 +        eq->values[eq_slot(band, EQ_TYPE)] == EQ_OFF ? 1 : EQ_PARAMETERS - 1;
 +    return RV_PANEL_OK;
 +}
 diff --git a/extensions/equalizer/tests/engine_test.c b/extensions/equalizer/tests/engine_test.c
 --- a/extensions/equalizer/tests/engine_test.c
 +++ b/extensions/equalizer/tests/engine_test.c
-@@ -9,6 +9,7 @@
+@@ -7,9 +7,123 @@
+ #include <assert.h>
+ #include <math.h>
+ #include <stdio.h>
++#include <stdlib.h>
  #include <string.h>
  
  #include "../engine.c"
-+#include "../panel.h"
++#pragma weak reprise_legacy_preference
++#include "../main.c"
++#include "../presets.c"
++
++/* Native EQ tables, settings and lifecycle boundary. A partial load must
++ * never request either singleton, even with Custom saved. */
++const uint8_t EQ_Presets[EQ_PresetCount * EQPreset_bytes] = {0};
++const uint32_t EQ_PresetIds[EQ_PresetCount] = {0};
++static uint8_t stored[KEY_OVER_EAR + 1][EQ_VALUES], sizes[KEY_OVER_EAR + 1];
++static int player, model, player_calls, model_calls, preference_calls;
++static unsigned native_choice = EQ_CUSTOM_SETTINGS_ID;
++
++uint32_t reprise_legacy_preference(uint32_t key, void *out, uint32_t capacity)
++{
++    /* A saved Default profile always takes precedence over legacy data. */
++    (void)key;
++    (void)out;
++    (void)capacity;
++    abort();
++}
++
++void *MediaPlayer_GetInstance(void)
++{
++    player_calls++;
++    return &player;
++}
++
++void *SettingsModel_GetInstance(void)
++{
++    model_calls++;
++    return &model;
++}
++
++void *PreferencesService_Get(void)
++{
++    preference_calls++;
++    return NULL;
++}
++
++void SettingsModel_SelectEQMenuIndex(void *p, uint32_t index)
++{
++    assert(p == &model && !index);
++    native_choice = 0;
++}
++
++uint8_t MediaPlayer_GetEQSettingsId(void *p)
++{
++    assert(p == &player);
++    return native_choice;
++}
++
++uint16_t MediaItem_GetEQSettingsId(struct MediaItem *item)
++{
++    (void)item;
++    abort();
++}
++
++uint32_t rv_resource_string(rv_extension_handle ext, const char *name)
++{
++    assert(ext == self && !strcmp(name, "Custom"));
++    return 42;
++}
++
++uint32_t rv_setting_read(rv_extension_handle ext, uint16_t key, void *out, uint32_t cap)
++{
++    assert(ext == self && key <= KEY_OVER_EAR && sizes[key] <= cap);
++    memcpy(out, stored[key], sizes[key]);
++    return sizes[key];
++}
++
++int rv_setting_write(rv_extension_handle ext, uint16_t key, uint8_t type,
++                     const void *data, uint32_t bytes)
++{
++    assert(ext == self && key <= KEY_OVER_EAR);
++    assert(bytes == (type == RV_SETTING_TYPE_BLOB ? EQ_VALUES : sizeof(int32_t)));
++    memcpy(stored[key], data, bytes);
++    sizes[key] = bytes;
++    setting_changed(key);
++    return RV_OK;
++}
++
++int32_t rv_setting_get_int(rv_extension_handle ext, uint16_t key)
++{
++    int32_t value = 0;
++    rv_setting_read(ext, key, &value, sizeof value);
++    return value;
++}
++
++int rv_setting_set_int(rv_extension_handle ext, uint16_t key, int32_t value)
++{
++    return rv_setting_write(ext, key, RV_SETTING_TYPE_INT, &value, sizeof value);
++}
++
++int rv_ui_push(rv_extension_handle ext, const char *screen, void *arg)
++{
++    (void)ext;
++    (void)screen;
++    (void)arg;
++    abort();
++}
++
++uint32_t rv_hook_next(const void *next_hook, uint32_t a, uint32_t b, uint32_t c,
++                      uint32_t d, uint32_t e, uint32_t f)
++{
++    (void)next_hook;
++    (void)a;
++    (void)b;
++    (void)c;
++    (void)d;
++    (void)e;
++    (void)f;
++    abort();
++}
  
  #ifndef M_PI
  #define M_PI 3.14159265358979323846
-@@ -237,8 +238,61 @@ static void histories_at_rest(void)
+@@ -237,8 +351,122 @@
          }
  }
  
@@ -214,7 +532,8 @@ diff --git a/extensions/equalizer/tests/engine_test.c b/extensions/equalizer/tes
 +    const struct eq_link model = {.values = panel_choices, .change = preview_choice};
 +    struct rv_panel p = {0};
 +    edit_panel(&model, &p, RV_PANEL_OPEN, 0);
-+    assert(p.count == 6);
++    edit_panel(&model, &p, RV_PANEL_ROW, p.count - 1);
++    assert(!strcmp(p.label, "EQ Profile") && !strcmp(p.value, "Default"));
 +    edit_panel(&model, &p, RV_PANEL_ROW, 4);
 +    assert(!strcmp(p.label, "Band 5") && !strcmp(p.value, "4k Hz +6.0 dB"));
 +    edit_panel(&model, &p, RV_PANEL_SELECT, 0);
@@ -250,23 +569,381 @@ diff --git a/extensions/equalizer/tests/engine_test.c b/extensions/equalizer/tes
 +    assert(custom_precut[0] >= 59 && custom_precut[0] <= 61);
 +}
 +
++static void test_lifecycle(void)
++{
++    const struct rv_descriptor *d = rv_module_entry(NULL);
++    flat(stored[KEY_VALUES], EQ_PRECUT_AUTO);
++    band(stored[KEY_VALUES], 0, EQ_PEAKING, 250, 9, 40);
++    sizes[KEY_VALUES] = EQ_VALUES;
++    rv_setting_set_int(self, KEY_CUSTOM_SHOWN, 1);
++
++    /* First hook rejected. Last hook rejected after the load hook ran. */
++    d->unload();
++    assert(!player_calls && !model_calls && !preference_calls);
++    load(EQ_CUSTOM_PRESET, 44100);
++    d->unload();
++    assert(!player_calls && !model_calls && !preference_calls);
++    assert(!RV_FIELD(record, ThreeBandEQ_enabled, uint8_t) &&
++           !RV_FIELD(record, ThreeBandEQ_preset, uint32_t));
++
++    d->setting_changed(RV_SETTING_KEY_ALL);
++    assert(!player_calls && !model_calls && !preference_calls);
++    assert(!memcmp(values, stored[KEY_VALUES], EQ_VALUES));
++    struct rv_panel p = {0};
++    service.panel(&p, RV_PANEL_OPEN, 0);
++    p.selected = p.count - 1;
++    service.panel(&p, RV_PANEL_SELECT, p.selected);
++    p.selected = 2;
++    service.panel(&p, RV_PANEL_BACK, p.selected);
++    assert(!profile && !memcmp(values, stored[KEY_VALUES], EQ_VALUES));
++    service.panel(&p, RV_PANEL_SELECT, p.selected);
++    service.panel(&p, RV_PANEL_ROW, 2);
++    assert(!strcmp(p.label, "In-Ear"));
++    p.selected = 2;
++    service.panel(&p, RV_PANEL_SELECT, p.selected);
++    assert(rv_setting_get_int(self, KEY_PROFILE) == 2 && !memcmp(values, defaults, EQ_VALUES));
++
++    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
++        load(EQ_CUSTOM_PRESET, rate);
++        unsigned generation = handoff.generation;
++        unsigned q = rate == 44100 ? 11 : 13;
++        change(eq_slot(0, EQ_Q), q_choice(q));
++        change(eq_slot(3, EQ_GAIN), gain_choice(50));
++        save();
++        assert(handoff.generation == generation);
++        rv_setting_set_int(self, KEY_PROFILE, 0);
++        assert(values[eq_slot(0, EQ_GAIN)] == gain_choice(40));
++        rv_setting_set_int(self, KEY_PROFILE, 2);
++        assert(values[eq_slot(0, EQ_Q)] == q_choice(q));
++        assert(values[eq_slot(3, EQ_GAIN)] == gain_choice(50));
++        generation = handoff.generation;
++        change(eq_slot(0, EQ_GAIN), gain_choice(-30));
++        int32_t expected[5];
++        assert(dsp_biquad(expected, EQ_LOW_SHELF, 60, q, -30, 0, rate));
++        dsp_attenuate(expected, custom_precut[rate == 48000]);
++        assert(handoff.generation != generation &&
++               !memcmp(custom[rate == 48000][0], expected, sizeof expected));
++        change(eq_slot(0, EQ_GAIN), gain_choice(0));
++    }
++    d->unload();
++    assert(!native_choice && model_calls == 1 && player_calls == 1);
++}
++
  int main(void)
  {
 +    test_panel();
      static int16_t samples[FRAMES * 2], expected[FRAMES * 2], previous[FRAMES * 2];
      static struct dsp_stage old_stages[EQ_BANDS], new_stages[EQ_BANDS];
      uint8_t values[EQ_VALUES], untouched[sizeof record];
+@@ -478,6 +706,7 @@
+     for (unsigned int i = 0; i < 16; i++)
+         assert(record[ThreeBandEQ_bytes + i] == 0xdb);
+     assert(passes == 1 && resets == 8);
++    test_lifecycle();
+     puts("engine: cascade headroom, precut, crossfade, reset and stop passed");
+     return 0;
+ }
 diff --git a/extensions/equalizer/tests/run.py b/extensions/equalizer/tests/run.py
 --- a/extensions/equalizer/tests/run.py
 +++ b/extensions/equalizer/tests/run.py
-@@ -22,6 +22,7 @@ def run_engine_test(work):
+@@ -9,6 +9,8 @@
+ 
+ root = Path(__file__).resolve().parent
+ dsp = root.parents[1] / "dsp"
++sys.path.insert(0, str(root.parents[1] / "shared"))
++import testtext
+ 
+ 
+ def run_engine_test(work):
+@@ -23,6 +25,8 @@
              f"-I{dsp}",
          ]
          + ["-D_FORTIFY_SOURCE=0"]  # macOS string.h would wrap what rv_libc.h declares
++        + testtext.flags(sdk, root.parent, work)
 +        + ["-fno-builtin", str(sdk / "rv_libc.c")]
          + [str(root / "engine_test.c"), str(dsp / "cascade.c")]
          + [
              str(dsp / "filter.c"),
+diff --git a/extensions/equalizer/translations/de.toml b/extensions/equalizer/translations/de.toml
+--- a/extensions/equalizer/translations/de.toml
++++ b/extensions/equalizer/translations/de.toml
+@@ -1,6 +1,11 @@
+ # German; Custom EQ, Peaking, Low shelf, High shelf, Type, Frequency and Gain from RepriseOS pull request 28 by zandercodes.
+ custom_eq = "Eigener EQ"
+ edit_eq = "EQ bearbeiten"
++profile = "EQ-Profil"
++earbuds = "Ohrhörer"
++in_ear = "In-Ear"
++over_ear = "Over-Ear"
++active = "Aktiv"
+ adjust_your_sound = "Klang anpassen"
+ gain = "Verstärkung"
+ frequency = "Frequenz"
+diff --git a/extensions/equalizer/translations/en.toml b/extensions/equalizer/translations/en.toml
+--- a/extensions/equalizer/translations/en.toml
++++ b/extensions/equalizer/translations/en.toml
+@@ -1,5 +1,10 @@
+ custom_eq = "Custom EQ"
+ edit_eq = "Edit EQ"
++profile = "EQ Profile"
++earbuds = "Earbuds"
++in_ear = "In-Ear"
++over_ear = "Over-Ear"
++active = "Active"
+ adjust_your_sound = "Adjust Your Sound"
+ gain = "Gain"
+ frequency = "Frequency"
+diff --git a/extensions/equalizer/translations/vi.toml b/extensions/equalizer/translations/vi.toml
+--- a/extensions/equalizer/translations/vi.toml
++++ b/extensions/equalizer/translations/vi.toml
+@@ -1,4 +1,9 @@
+ custom_eq = "EQ tùy chỉnh"
++profile = "Cấu hình EQ"
++earbuds = "Tai nghe nhét tai"
++in_ear = "Tai nghe trong tai"
++over_ear = "Tai nghe trùm tai"
++active = "Đang dùng"
+ gain = "Độ khuếch đại"
+ frequency = "Tần số"
+ 
+diff --git a/extensions/eu-volume-limit/README.md b/extensions/eu-volume-limit/README.md
+--- a/extensions/eu-volume-limit/README.md
++++ b/extensions/eu-volume-limit/README.md
+@@ -1,22 +1,7 @@
+ # EU Volume Limit
+ 
+-Gives an EU iPod the volume behaviour of other iPods. With the EU Volume Limit switch in Settings > Volume Limit off, the volume goes 15% higher. With the switch on, the EU cap applies. Other iPods are unchanged.
++The default, Apple Limit, keeps Apple's volume settings and hearing protection intact. Installing or updating this extension does not raise your volume.
+ 
+-| | Stock EU iPod | With the extension |
+-|---|---|---|
+-| Ceiling with the switch off | 222 | 256 on Apple's scale, 15% higher |
+-| Ceiling with the switch on | 168 | 168 |
+-| Default volume limit | 222 | 256; a saved limit is kept |
+-| High-volume warning | yes | no |
+-| Saved volume lowered at startup | yes | no |
+-| Volume lowered after 20 hours of listening | yes | no |
++High volume can cause permanent hearing loss. **Settings > EU Volume Range > After Restart** lets you explicitly choose Raise EU-Off Limit. In RenewOS, look under Extensions. Changes take effect on restart.
+ 
+-Some EU iPods hide the switch. The extension shows it on every EU iPod.
+-
+-Turning the extension off restores the stock behaviour. The startup volume cut returns at the next boot. The current volume and saved limit are kept.
+-
+-| | |
+-|---|---|
+-| Default | off |
+-| Memory | image only |
+-| Settings | none; Apple stores the switch |
++Only the ceiling with Apple's EU Volume Limit switch off changes, from 222 to 256 on Apple's scale. The switch stays where Apple provides it. Its on limit, saved and default user limits, startup clamp, high-volume warning and automatic exposure reductions still apply. Non-EU iPods are unchanged.
+diff --git a/extensions/eu-volume-limit/listing.toml b/extensions/eu-volume-limit/listing.toml
+--- a/extensions/eu-volume-limit/listing.toml
++++ b/extensions/eu-volume-limit/listing.toml
+@@ -1,3 +1,3 @@
+-details = "On an EU iPod, turn the EU Volume Limit switch in Settings > Volume Limit off for the full volume range, no high-volume warning and no automatic lowering. Other iPods are unchanged."
++details = "Apple's limits are the default. EU Volume Range can raise the ceiling after restart only with Apple's EU Volume Limit switch off. High volume can cause hearing loss. User limits, warnings and exposure protection still apply."
+ 
+ icon = "assets/settings-eu-volume-limit.png"
+diff --git a/extensions/eu-volume-limit/main.c b/extensions/eu-volume-limit/main.c
+--- a/extensions/eu-volume-limit/main.c
++++ b/extensions/eu-volume-limit/main.c
+@@ -1,33 +1,57 @@
+ /* SPDX-License-Identifier: GPL-3.0-only */
+ 
+ #include "rv_api.h"
++#include "rv_menus.h"
+ #include "rv_sites.h"
+ #include "rv_ui.h"
+ 
++enum { KEY_RANGE = 1, STOCK = 0, EXTENDED = 1 };
++
++/* Only the EU-off ceiling. Never raise a saved or default user limit or
++ * change the region, startup, warning or exposure policy. */
+ static const struct rv_hook hooks[] = {
+-    /* Test SysInfo bits 0 and 7 instead of bit 7 alone. */
+-    RV_HOOK_WORD(RV_SITE_VolumePolicy_RegionTest_word, 0xe3100081),
+-    /* EU Volume Limit off: ceiling 256 instead of 222. */
+-    RV_HOOK_WORD(RV_SITE_Volume_EUOffCeiling_word, 0x03a00c01),
+-    /* Default user limit and volume: 256 instead of 222. */
+-    RV_HOOK_WORD(RV_SITE_Volume_EUDefaultLimit_word, 0xe3a00c01),
+-    /* The warning always reads as acknowledged. */
+-    RV_HOOK_WORD(RV_SITE_VolumePolicy_WarningPolicyTest_word, 0xe3a00000),
+-    /* No startup volume clamp. */
+-    RV_HOOK_WORD(RV_SITE_Volume_StartupClampTest_word, 0xe3a00000),
+-    /* No 18-hour exposure check on track change and stop. */
+-    RV_HOOK_WORD(RV_SITE_VolumeExposure_TrackFinishTest_word, 0xea00000f),
+-    /* bx lr: the 20-hour exposure event never lowers the volume. */
+-    RV_HOOK_WORD(RV_SITE_MediaPlayer_PostVolumeExposureLimitEvent_word, 0xe12fff1e),
++    RV_HOOK_WORD(RV_SITE_Volume_EUOffCeiling_word, 0x03a00c01), /* moveq r0, #256 */
+ };
+ 
+-static const struct rv_descriptor extension = {
++static const rv_text_id labels[] = {RV_TEXT(stock), RV_TEXT(extend)};
++static const struct rv_setting settings[] = {
++    RV_SETTING_CHOICE(KEY_RANGE, RV_TEXT(range), STOCK, labels),
++};
++static const struct rv_row rows[] = {
++    RV_ROW_SETTING(RV_TEXT(range), KEY_RANGE),
++    RV_ROW_INFO(RV_TEXT(warning), NULL),
++    RV_ROW_INFO(RV_TEXT(risk), NULL),
++    RV_ROW_INFO(RV_TEXT(user_limit), NULL),
++};
++static const struct rv_screen screens[] = {
++    RV_SCREEN_LIST("range", RV_TEXT(title), rows, .layout = RV_LAYOUT_FULL),
++};
++static const struct rv_menu_entry entries[] = {
++    RV_MENU_ENTRY(RV_MENU_SETTINGS, RV_SETTINGS_VOLUME_LIMIT,
++                  RV_ROW_PUSH(RV_TEXT(title), "range"),
++                  .pane = RV_PANE(.caption = RV_TEXT(warning),
++                                  .bitmap = RV_BITMAP("settings-eu-volume-limit"))),
++};
++
++static void changed(uint16_t key)
++{
++    if (key == KEY_RANGE)
++        rv_setting_flush();
++}
++
++static struct rv_descriptor extension = {
+     .size = sizeof extension,
+-    RV_HOOKS(hooks),
++    RV_SETTINGS(settings),
++    RV_SCREENS(screens),
++    RV_ENTRIES(entries),
++    .setting_changed = changed,
+ };
+ 
+ const struct rv_descriptor *rv_module_entry(rv_extension_handle handle)
+ {
+-    (void)handle;
++    /* Hooks are fixed for this boot; installing the package is not consent. */
++    int extended = rv_setting_get_int(handle, KEY_RANGE) == EXTENDED;
++    extension.hooks = extended ? hooks : NULL;
++    extension.hook_count = extended ? RV_COUNT(hooks) : 0;
+     return &extension;
+ }
+diff --git a/extensions/eu-volume-limit/manifest.toml b/extensions/eu-volume-limit/manifest.toml
+--- a/extensions/eu-volume-limit/manifest.toml
++++ b/extensions/eu-volume-limit/manifest.toml
+@@ -1,6 +1,6 @@
+ id = "eu-volume-limit"
+ name = "EU Volume Limit"
+-description = "Turns off the EU volume cap: 15% more volume with the limit switch off, no high-volume warning and no automatic lowering of the volume."
++description = "Keeps Apple's volume policy by default. Optionally raise the EU-off ceiling after restart, without changing user limits, warnings or exposure protection."
+ version = "0.2.0"
+ author = "RepriseOS contributors"
+ license = "GPL-3.0-only"
+@@ -12,3 +12,8 @@
+ [[module]]
+ name = "main"
+ trigger = "always"
++
++[[asset]]
++name = "settings-eu-volume-limit"
++file = "assets/settings-eu-volume-limit.png"
++kind = "icon"
+diff --git a/extensions/eu-volume-limit/test.c b/extensions/eu-volume-limit/test.c
+new file mode 100644
+--- /dev/null
++++ b/extensions/eu-volume-limit/test.c
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++#include <assert.h>
++#include "main.c"
++
++static int32_t requested, saved;
++
++int32_t rv_setting_get_int(rv_extension_handle ext, uint16_t key)
++{
++    (void)ext;
++    assert(key == KEY_RANGE);
++    return saved;
++}
++
++void rv_setting_flush(void)
++{
++    saved = requested;
++}
++
++int main(void)
++{
++    const struct rv_descriptor *d = rv_module_entry(NULL);
++    assert(!d->hook_count);
++    requested = EXTENDED;
++    d->setting_changed(KEY_RANGE);
++    assert(!d->hook_count);
++    d = rv_module_entry(NULL);
++    /* A raised ceiling must never suppress warnings, exposure limits,
++     * startup protection, or change the default user limit. */
++    assert(d->hook_count == 1 && d->hooks[0].site == RV_SITE_Volume_EUOffCeiling_word);
++    requested = STOCK;
++    d->setting_changed(KEY_RANGE);
++    assert(d->hook_count == 1 && !rv_module_entry(NULL)->hook_count);
++    saved = -1;
++    assert(!rv_module_entry(NULL)->hook_count);
++    return 0;
++}
+diff --git a/extensions/eu-volume-limit/translations/en.toml b/extensions/eu-volume-limit/translations/en.toml
+new file mode 100644
+--- /dev/null
++++ b/extensions/eu-volume-limit/translations/en.toml
+@@ -0,0 +1,7 @@
++title = "EU Volume Range"
++range = "After Restart"
++stock = "Apple Limit"
++extend = "Raise EU-Off Limit"
++warning = "Hearing Loss Risk"
++risk = "High volume damages hearing."
++user_limit = "Your own limit still applies."
+diff --git a/extensions/playback-log/README.md b/extensions/playback-log/README.md
+--- a/extensions/playback-log/README.md
++++ b/extensions/playback-log/README.md
+@@ -7,11 +7,11 @@
+ | Enabled | On or Off |
+ | Format | Scrobbler writes `.scrobbler.log`. Detailed writes a report with the columns you choose. Both writes the two. |
+ | File Type | The report's file type, shown for Detailed and Both. TSV separates fields with tabs. CSV separates them with commas. |
+-| Columns | The report's columns, shown for Detailed and Both. With none ticked, the report has every column. |
++| Columns | The report's columns, shown for Detailed and Both. Keep at least one ticked. If none were ticked in an older version, all columns are ticked on upgrade to match the previous report. |
+ | Column Order | The order of the chosen columns, shown for Detailed and Both with two or more columns |
+ | Podcasts, Audiobooks | Log podcast episodes and audiobooks too. Music is always logged. Videos and iTunes U are left out. |
+ 
+-Changes apply to the next logged track. An existing `playback-log.cfg` of up to 1 KiB is imported once and then deleted. A file in `/Reprise` comes before one in `iPod_Control/Device`. Both are deleted. Settings > Playback Log holds its options.
++Changes apply to the next logged track. An existing `playback-log.cfg` of up to 1 KiB is imported once. A file in `/Reprise` comes before one in `iPod_Control/Device`. Neither file is deleted until the imported settings have been saved and verified. Settings > Playback Log holds its options.
+ 
+ ## Scrobbler log
+ 
+diff --git a/extensions/playback-log/columns.c b/extensions/playback-log/columns.c
+--- a/extensions/playback-log/columns.c
++++ b/extensions/playback-log/columns.c
+@@ -147,8 +147,6 @@
+ void playback_log_layout_build(struct playback_log_layout *layout, uint32_t mask,
+                                const uint8_t order[PLAYBACK_LOG_COLUMN_COUNT])
+ {
+-    if (!mask)
+-        mask = ~0u;
+     layout->count = 0;
+     for (uint32_t i = 0; i < PLAYBACK_LOG_COLUMN_COUNT; i++)
+         if (mask & (1u << order[i]))
+@@ -158,8 +156,6 @@
+ void playback_log_order_move(uint8_t order[PLAYBACK_LOG_COLUMN_COUNT], uint32_t mask,
+                              uint32_t from, uint32_t to)
+ {
+-    if (!mask)
+-        mask = ~0u;
+     uint8_t slots[PLAYBACK_LOG_COLUMN_COUNT];
+     uint32_t count = 0;
+     for (uint32_t i = 0; i < PLAYBACK_LOG_COLUMN_COUNT; i++)
+diff --git a/extensions/playback-log/columns.h b/extensions/playback-log/columns.h
+--- a/extensions/playback-log/columns.h
++++ b/extensions/playback-log/columns.h
+@@ -74,7 +74,7 @@
+ /* The `count` columns of `columns` first, then the others in table order. */
+ void playback_log_order_from_list(uint8_t order[PLAYBACK_LOG_COLUMN_COUNT],
+                                   const uint8_t *columns, uint32_t count);
+-/* The chosen columns of `mask` in `order`; no column chosen means every column. */
++/* Exactly the chosen columns of `mask` in `order`. */
+ void playback_log_layout_build(struct playback_log_layout *layout, uint32_t mask,
+                                const uint8_t order[PLAYBACK_LOG_COLUMN_COUNT]);
+ /* Moves the chosen column at row `from` of the layout to row `to`. The other columns
 diff --git a/extensions/playback-log/main.c b/extensions/playback-log/main.c
 --- a/extensions/playback-log/main.c
 +++ b/extensions/playback-log/main.c
@@ -278,8 +955,224 @@ diff --git a/extensions/playback-log/main.c b/extensions/playback-log/main.c
  #include "rv_sites.h"
  #include "rv_ui.h"
  
-@@ -1009,9 +1010,36 @@ static const struct rv_hook hooks[] = {
-     RV_HOOK_FILTER(RV_SITE_TrackSession_Complete_entry, on_complete),
+@@ -522,16 +523,17 @@
+                         uint32_t skips_before)
+ {
+     const struct output *out = output_now();
+-    uint32_t length = osos_media_item_duration(item);
++    unsigned outputs = out->outputs & ~failed_outputs;
+     uint32_t elapsed = listening.listened_ms;
+-    if (!elapsed)
++    if (!outputs || !elapsed)
+         return;
+     uint32_t kind = item->record ? *(uint32_t *)((uint8_t *)item->record + 0xbc) : 0;
+     if (!playback_log_includes(kind, out->podcasts, out->audiobooks))
+         return;
+-    if (out->outputs & PLAYBACK_LOG_SCROBBLER)
++    uint32_t length = osos_media_item_duration(item);
++    if (outputs & PLAYBACK_LOG_SCROBBLER)
+         scrobble(out, item, length, elapsed);
+-    if (!(out->outputs & PLAYBACK_LOG_DETAILED))
++    if (!(outputs & PLAYBACK_LOG_DETAILED) || !out->layout.count)
+         return;
+     uint32_t plays = osos_media_item_play_count(item);
+     uint32_t skips = osos_media_item_skip_count(item);
+@@ -651,10 +653,13 @@
+ 
+ /* Settings. */
+ 
++/* Settings task only. Keep the prior selection so both presenters can
++ * reject clearing the last check without ever staging a broader report. */
++static uint32_t column_bits;
++
+ static uint32_t chosen_mask(void)
+ {
+-    return playback_log_mask_from_setting(
+-        (uint32_t)rv_setting_get_int(self, KEY_COLUMNS));
++    return playback_log_mask_from_setting(column_bits);
+ }
+ 
+ static void load_order(void)
+@@ -672,6 +677,7 @@
+     staging.podcasts = (uint8_t)rv_setting_get_int(self, KEY_PODCASTS);
+     staging.audiobooks = (uint8_t)rv_setting_get_int(self, KEY_AUDIOBOOKS);
+     staging.csv = rv_setting_get_int(self, KEY_FILE_TYPE) == FILE_CSV;
++    column_bits = (uint32_t)rv_setting_get_int(self, KEY_COLUMNS);
+     playback_log_layout_build(&staging.layout, chosen_mask(), order);
+     staging.header_size =
+         playback_log_header(&staging.layout, staging.csv ? ',' : '\t', staging.header);
+@@ -682,21 +688,22 @@
+     enabled = (uint8_t)rv_setting_get_int(self, KEY_ENABLED);
+ }
+ 
+-static void store_int(uint16_t key, uint8_t type, int32_t value)
+-{
+-    rv_setting_write(self, key, type, &value, sizeof value);
+-}
+-
+-/* The first load imports the playback-log.cfg of an earlier version and deletes it.
+- * A stored Format marks the import as done. Format is written last, and a reset
+- * stores the default, so no reboot imports a file the delete left behind. A file
+- * that fails to open or read is tried again on the next load. A file over 1 KiB gives the
+- * defaults and stays, as earlier versions ignored it. */
+-static void import_config(int first_load)
++static int store_int(uint16_t key, uint8_t type, int32_t value)
++{
++    return rv_setting_write(self, key, type, &value, sizeof value);
++}
++
++/* Format is the durable completion marker. Commit and verify all other
++ * keys first: a reboot may resume any partial import while Format is absent.
++ * Reset records the default instead of consulting legacy files again. */
++static int import_config(int first_load)
+ {
+     uint32_t value;
+     if (rv_setting_read(self, KEY_FORMAT, &value, sizeof value) == sizeof value)
+-        return;
++        return 1;
++    if (reprise_legacy_preference &&
++        rv_setting_read(self, KEY_ENABLED, &value, sizeof value) != sizeof value)
++        return 0;
+     struct osos_path path;
+     void *file;
+     int found = 0, imported = 0;
+@@ -705,48 +712,58 @@
+         int error = osos_file_open(&path, 1, &file);
+         /* Only FileError_NotFound means the file is absent. */
+         if (error && error != (int)FileError_NotFound)
+-            return;
++            return 0;
+         found = !error;
+     }
+     struct playback_log_config config;
+     playback_log_config_parse(&config, NULL, 0);
+     if (found) {
+-        char data[PLAYBACK_LOG_CONFIG_MAX + 1];
+-        uint32_t bytes = 0;
+-        int error = osos_file_read(file, data, sizeof data, &bytes);
+-        osos_file_close(file);
+-        /* An empty file reads as FileError_EndOfFile. */
+-        if (error && error != (int)FileError_EndOfFile)
+-            return;
+-        imported = bytes <= PLAYBACK_LOG_CONFIG_MAX;
+-        playback_log_config_parse(&config, data, bytes);
++        uint32_t size = *(uint32_t *)((uint8_t *)file + FILE_SIZE_OFFSET);
++        if (size <= PLAYBACK_LOG_CONFIG_MAX) {
++            char data[PLAYBACK_LOG_CONFIG_MAX];
++            uint32_t bytes = 0;
++            int error = size ? osos_file_read(file, data, size, &bytes) : 0;
++            osos_file_close(file);
++            if ((error && error != (int)FileError_EndOfFile) || bytes != size)
++                return 0;
++            playback_log_config_parse(&config, data, bytes);
++            imported = 1;
++        } else {
++            osos_file_close(file);
++        }
+     }
+     if (imported) {
+-        store_int(KEY_PODCASTS, RV_SETTING_TYPE_BOOL, config.podcasts);
+-        store_int(KEY_AUDIOBOOKS, RV_SETTING_TYPE_BOOL, config.audiobooks);
++        if (store_int(KEY_PODCASTS, RV_SETTING_TYPE_BOOL, config.podcasts) != RV_OK ||
++            store_int(KEY_AUDIOBOOKS, RV_SETTING_TYPE_BOOL, config.audiobooks) != RV_OK)
++            return 0;
+         uint32_t mask = 0;
+         for (unsigned i = 0; i < config.column_count; i++)
+             mask |= 1u << config.columns[i];
+-        if (config.column_count != PLAYBACK_LOG_COLUMN_COUNT)
+-            store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT,
+-                      (int32_t)playback_log_setting_from_mask(mask));
++        int32_t bits = (int32_t)playback_log_setting_from_mask(mask);
++        if (bits != rv_setting_get_int(self, KEY_COLUMNS) &&
++            store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT, bits) != RV_OK)
++            return 0;
+         uint8_t listed[PLAYBACK_LOG_COLUMN_COUNT];
+         playback_log_order_from_list(listed, config.columns, config.column_count);
+         unsigned custom = 0;
+         for (unsigned i = 0; i < PLAYBACK_LOG_COLUMN_COUNT; i++)
+             custom |= listed[i] != i;
+-        if (custom)
++        if ((custom || rv_setting_read(self, KEY_ORDER, &value, sizeof value)) &&
+             rv_setting_write(self, KEY_ORDER, RV_SETTING_TYPE_BLOB, listed,
+-                             sizeof listed);
+-    }
+-    store_int(KEY_FORMAT, RV_SETTING_TYPE_INT, config.format - 1);
+-    /* Asks the store to save the marker and the imported settings first. */
+-    rv_setting_flush();
++                             sizeof listed) != RV_OK)
++            return 0;
++        if (rv_setting_commit(self) != RV_OK)
++            return 0;
++    }
++    if (store_int(KEY_FORMAT, RV_SETTING_TYPE_INT, config.format - 1) != RV_OK ||
++        rv_setting_commit(self) != RV_OK)
++        return 0;
+     /* The /Reprise file wins over the old path's, which goes with it. */
+     for (unsigned i = 0; imported && i < 2; i++) {
+         osos_path_init(&path, config_paths[i]);
+         osos_file_delete(&path);
+     }
++    return 1;
+ }
+ 
+ static int settings_ready, loading;
+@@ -756,16 +773,27 @@
+     /* The writes of the migration and the import are read by this load. */
+     if (loading)
+         return;
++    if (key == KEY_COLUMNS && !rv_setting_get_int(self, KEY_COLUMNS) && column_bits) {
++        store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT, (int32_t)column_bits);
++        return;
++    }
++    int loaded = 1;
+     if (key == RV_SETTING_KEY_ALL) {
+         loading = 1;
+         migrate_switch(self, !settings_ready, KEY_ENABLED, 0x474f4c50, 1, 1, 0,
+                        RV_SETTING_TYPE_BOOL);
+-        import_config(!settings_ready);
++        loaded = import_config(!settings_ready);
++        /* Older versions displayed no checks for a full report. Make that
++         * selection explicit once, never interpret a new empty mask as all. */
++        if (!rv_setting_get_int(self, KEY_COLUMNS))
++            store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT, -1);
+         loading = 0;
+         load_order();
+     }
+     unsigned was_enabled = enabled;
+     configure();
++    if (!loaded)
++        enabled = 0; /* Never log to a fallback output during an incomplete import. */
+     if (key == RV_SETTING_KEY_ALL || key == KEY_ENABLED) {
+         listening.object = NULL;
+         listening.running = listening.started = listening.finalized = 0;
+@@ -794,13 +822,25 @@
+     RV_TEXT(file_type_caption, csv),
+ };
+ 
++static const char *column_label(const struct rv_context *ctx, uint32_t index)
++{
++    (void)ctx;
++    if (column_bits != (1u << index))
++        return NULL;
++    static char required[96];
++    rv_format(required, sizeof required, rv_text(self, RV_TEXT(last_column)),
++              rv_text(self, playback_log_column_labels[index]));
++    return required;
++}
++
+ static const struct rv_setting settings[] = {
+     RV_SETTING_BOOL(KEY_ENABLED, RV_TEXT(enabled), 0),
+     RV_SETTING_CHOICE(KEY_FORMAT, RV_TEXT(format, label), FORMAT_SCROBBLER,
+                       format_labels, .captions = format_captions),
+     RV_SETTING_CHOICE(KEY_FILE_TYPE, RV_TEXT(file_type, label), FILE_TSV,
+                       file_type_labels, .captions = file_type_captions),
+-    RV_SETTING_MULTI(KEY_COLUMNS, RV_TEXT(columns), -1, playback_log_column_labels),
++    RV_SETTING_MULTI(KEY_COLUMNS, RV_TEXT(columns), -1, playback_log_column_labels,
++                     .label_text = column_label),
+     RV_SETTING_BOOL(KEY_PODCASTS, RV_TEXT(podcasts), 0),
+     RV_SETTING_BOOL(KEY_AUDIOBOOKS, RV_TEXT_STOCK(audiobooks), 0),
+ };
+@@ -1010,8 +1050,35 @@
      RV_HOOK_FILTER(RV_SITE_MediaPlayer_Notify_entry, on_notify),
      RV_HOOK_FILTER(RV_SITE_MediaPlayer_Event_entry, on_event),
  };
@@ -315,14 +1208,220 @@ diff --git a/extensions/playback-log/main.c b/extensions/playback-log/main.c
      RV_HOOKS(hooks),
      RV_SETTINGS(settings),
      .setting_changed = changed,
+diff --git a/extensions/playback-log/manifest.toml b/extensions/playback-log/manifest.toml
+--- a/extensions/playback-log/manifest.toml
++++ b/extensions/playback-log/manifest.toml
+@@ -5,7 +5,7 @@
+ author = "RepriseOS contributors"
+ license = "GPL-3.0-only"
+ repository = "https://github.com/RepriseOS/extensions"
+-api = "2.12"
++api = "2.19"
+ stability = "beta"
+ category = "media"
+ 
 diff --git a/extensions/playback-log/test.c b/extensions/playback-log/test.c
 --- a/extensions/playback-log/test.c
 +++ b/extensions/playback-log/test.c
-@@ -650,11 +650,32 @@ static void test_import(void)
-     legacy_switch = 0;
+@@ -72,7 +72,7 @@
+ static char output[FILE_COUNT][8192];
+ static char filenames[FILE_COUNT][260] = {".scrobbler.log", "playback-v3.tsv"};
+ static uint32_t handles[FILE_COUNT][16], sizes[FILE_COUNT];
+-static int short_header, read_failure, read_error;
++static int short_header, read_failure, read_error, short_read;
+ 
+ static int file_index(const char *path)
+ {
+@@ -127,6 +127,8 @@
+ {
+     int which = handle_index(h);
+     *r = n < sizes[which] ? n : sizes[which];
++    if (short_read && *r)
++        --*r;
+     memcpy(p, output[which], *r);
+     if (read_error)
+         return read_error;
+@@ -199,11 +201,16 @@
+ static uint8_t has[KEY_FILE_TYPE + 1];
+ static uint8_t stored_order[PLAYBACK_LOG_COLUMN_COUNT];
+ static uint32_t legacy_switch;
++static int fail_write, fail_commit;
++static uint8_t durable_has[KEY_FILE_TYPE + 1];
++static int32_t durable_values[KEY_FILE_TYPE + 1];
++static uint8_t durable_order[PLAYBACK_LOG_COLUMN_COUNT];
+ 
+ static void store_clear(void)
+ {
+     memset(stored, 0, sizeof stored);
+     memset(has, 0, sizeof has);
++    memset(durable_has, 0, sizeof durable_has);
+     event_count = 0;
+     events[0] = 0;
+ }
+@@ -231,9 +238,9 @@
+     if (!has[key])
+         return 0;
+     if (key == KEY_ORDER) {
+-        assert(capacity >= sizeof stored_order);
+-        memcpy(out, stored_order, sizeof stored_order);
+-        return sizeof stored_order;
++        uint32_t n = capacity < sizeof stored_order ? capacity : sizeof stored_order;
++        memcpy(out, stored_order, n);
++        return n;
+     }
+     assert(capacity >= sizeof(int32_t));
+     memcpy(out, &stored[key], sizeof(int32_t));
+@@ -246,6 +253,8 @@
+ {
+     (void)ext;
+     assert(key && key <= KEY_FILE_TYPE);
++    if (key == fail_write)
++        return RV_NO_MEMORY;
+     if (key == KEY_ORDER) {
+         assert(type == RV_SETTING_TYPE_BLOB && bytes == sizeof stored_order);
+         memcpy(stored_order, data, bytes);
+@@ -267,6 +276,18 @@
+ void rv_setting_flush(void)
+ {
+     event('F');
++}
++
++int rv_setting_commit(rv_extension_handle ext)
++{
++    (void)ext;
++    if (fail_commit && !--fail_commit)
++        return RV_CONFLICT;
++    memcpy(durable_has, has, sizeof has);
++    memcpy(durable_values, stored, sizeof stored);
++    memcpy(durable_order, stored_order, sizeof stored_order);
++    event('F');
++    return RV_OK;
+ }
+ 
+ void rv_ui_refresh(rv_extension_handle ext, const char *screen)
+@@ -423,9 +444,12 @@
+     char header[PLAYBACK_LOG_HEADER_MAX + 1], name[PLAYBACK_LOG_NAME_MAX];
+     uint32_t size;
+ 
+-    /* Every column in table order writes playback-v3.tsv, as with none chosen. */
+     playback_log_order_default(order);
+     playback_log_layout_build(&layout, 0, order);
++    assert(layout.count == 0 && !playback_log_header(&layout, '\t', header));
++    playback_log_order_move(order, 0, 0, 1);
++    assert(order[0] == 0 && order[1] == 1);
++    playback_log_layout_build(&layout, ~0u, order);
+     size = playback_log_header(&layout, '\t', header);
+     playback_log_file_name(&layout, header, size, 0, name);
+     assert(layout.count == PLAYBACK_LOG_COLUMN_COUNT &&
+@@ -524,7 +548,7 @@
+              "format=both\ninclude_podcasts=1\ninclude_audiobooks=0\n"
+              "columns=start_utc,artist,album,title,listened_ms,length_ms,ended\n");
+     first_load();
+-    assert(!strcmp(events, "156342FD") && file_index("/Reprise/playback-log.cfg") < 0);
++    assert(durable_has[KEY_FORMAT] && file_index("/Reprise/playback-log.cfg") < 0);
+     assert(stored[KEY_FORMAT] == FORMAT_BOTH && stored[KEY_PODCASTS] == 1 &&
+            stored[KEY_AUDIOBOOKS] == 0 && stored[KEY_ENABLED] == 0);
+     uint32_t mask = 0;
+@@ -542,7 +566,7 @@
+     cfg_file(2, config_paths[1], "format=detailed");
+     cfg_file(3, "/Reprise/playback-log.cfg", "format=both");
+     first_load();
+-    assert(!strcmp(events, "1562FDD") && stored[KEY_FORMAT] == FORMAT_BOTH);
++    assert(durable_values[KEY_FORMAT] == FORMAT_BOTH);
+     assert(file_index(config_paths[0]) < 0 && file_index(config_paths[1]) < 0);
+     store_clear();
+     cfg_file(3, "/Reprise/playback-log.cfg",
+@@ -562,7 +586,7 @@
+     filenames[3][0] = 0;
+     cfg_file(2, config_paths[1], "format=detailed");
+     first_load();
+-    assert(!strcmp(events, "1562FD") && file_index(config_paths[1]) < 0);
++    assert(durable_has[KEY_FORMAT] && file_index(config_paths[1]) < 0);
+     assert(stored[KEY_FORMAT] == FORMAT_DETAILED && !has[KEY_COLUMNS] &&
+            !has[KEY_ORDER]);
+     assert(!strcmp(staging.name, "playback-v3.tsv"));
+@@ -576,7 +600,7 @@
+     }
+     cfg_file(3, "/Reprise/playback-log.cfg", all);
+     first_load();
+-    assert(!strcmp(events, "15642FD") && !has[KEY_COLUMNS] && has[KEY_ORDER]);
++    assert(!has[KEY_COLUMNS] && durable_has[KEY_ORDER]);
+     assert(stored_order[0] == PLAYBACK_LOG_COLUMN_SESSION &&
+            stored_order[1] == PLAYBACK_LOG_COLUMN_VERSION &&
+            stored_order[2] == PLAYBACK_LOG_COLUMN_END_UTC);
+@@ -597,14 +621,14 @@
+     assert(!strcmp(events, "1") && !has[KEY_FORMAT]);
+     assert(file_index("/Reprise/playback-log.cfg") == 3);
+     first_load();
+-    assert(!strcmp(events, "1562FD") && stored[KEY_FORMAT] == FORMAT_BOTH);
++    assert(durable_values[KEY_FORMAT] == FORMAT_BOTH);
+     assert(file_index("/Reprise/playback-log.cfg") < 0);
+ 
+     /* An empty cfg imports the defaults and goes. */
+     store_clear();
+     cfg_file(3, "/Reprise/playback-log.cfg", "");
+     first_load();
+-    assert(!strcmp(events, "1562FD") && stored[KEY_FORMAT] == FORMAT_SCROBBLER);
++    assert(durable_has[KEY_FORMAT] && durable_values[KEY_FORMAT] == FORMAT_SCROBBLER);
+     assert(file_index("/Reprise/playback-log.cfg") < 0);
+ 
+     /* A cfg over 1 KiB gives the defaults and stays, as before. */
+@@ -651,11 +675,86 @@
      store_clear();
  }
  
++static void test_import_failures(void)
++{
++    const int failures[] = {KEY_ENABLED, KEY_PODCASTS, KEY_AUDIOBOOKS, KEY_COLUMNS,
++                            KEY_ORDER, KEY_FORMAT, -1, -2, 0};
++    legacy_switch = 1;
++    for (unsigned i = 0; i < RV_COUNT(failures); i++) {
++        store_clear();
++        cfg_file(2, config_paths[1], "format=both");
++        cfg_file(3, config_paths[0], "format=detailed\ninclude_podcasts=1\n"
++                                     "columns=title,artist");
++        fail_write = failures[i] > 0 ? failures[i] : 0;
++        fail_commit = failures[i] < 0 ? -failures[i] : 0;
++        short_read = !failures[i];
++        first_load();
++        assert(!enabled && !durable_has[KEY_FORMAT]);
++        assert(file_index(config_paths[0]) == 3 && file_index(config_paths[1]) == 2);
++        if (failures[i] == -1)
++            assert(!has[KEY_FORMAT]);
++        if (failures[i] == -2)
++            assert(durable_has[KEY_COLUMNS] && durable_has[KEY_ORDER]);
++
++        /* Discard uncommitted writes, as on a power cycle. */
++        short_read = fail_write = fail_commit = 0;
++        memcpy(has, durable_has, sizeof has);
++        memcpy(stored, durable_values, sizeof stored);
++        memcpy(stored_order, durable_order, sizeof stored_order);
++        first_load();
++        assert(enabled && durable_values[KEY_FORMAT] == FORMAT_DETAILED);
++        assert(durable_values[KEY_PODCASTS] && durable_values[KEY_COLUMNS] == 3);
++        assert(durable_order[0] == PLAYBACK_LOG_COLUMN_TITLE &&
++               durable_order[1] == PLAYBACK_LOG_COLUMN_ARTIST);
++        assert(file_index(config_paths[0]) < 0 && file_index(config_paths[1]) < 0);
++    }
++    legacy_switch = 0;
++    store_clear();
++}
++
++static void test_last_column(void)
++{
++    put(KEY_FORMAT, FORMAT_BOTH);
++    put(KEY_COLUMNS, 0);
++    first_load();
++    assert(stored[KEY_COLUMNS] == -1 && staging.layout.count == PLAYBACK_LOG_COLUMN_COUNT);
++    store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT, 1);
++    assert(strstr(column_label(NULL, 0), "Title") && !column_label(NULL, 1));
++    store_int(KEY_COLUMNS, RV_SETTING_TYPE_INT, 0);
++    assert(stored[KEY_COLUMNS] == 1 && staging.layout.count == 1);
++    first_load();
++    assert(staging.header_size == 6 && !memcmp(staging.header, "title\n", 6));
++    store_clear();
++}
++
 +static void test_scrobbling(void)
 +{
 +    first_load();
@@ -348,9 +1447,32 @@ diff --git a/extensions/playback-log/test.c b/extensions/playback-log/test.c
      test_parser();
      test_columns();
      test_import();
++    test_import_failures();
++    test_last_column();
 +    test_scrobbling();
  
      assert(!qualified(30000, 30000) && qualified(30001, 15001));
+     assert(!qualified(180000, 89999) && qualified(180000, 90000));
+diff --git a/extensions/playback-log/translations/en.toml b/extensions/playback-log/translations/en.toml
+--- a/extensions/playback-log/translations/en.toml
++++ b/extensions/playback-log/translations/en.toml
+@@ -2,6 +2,7 @@
+ save_your_listening_history = "Save Your Listening History"
+ enabled = "Enabled"
+ columns = "Columns"
++last_column = "%s (keep one)"
+ column_order = "Column Order"
+ podcasts = "Podcasts"
+ 
+diff --git a/extensions/playback-log/translations/vi.toml b/extensions/playback-log/translations/vi.toml
+--- a/extensions/playback-log/translations/vi.toml
++++ b/extensions/playback-log/translations/vi.toml
+@@ -1,4 +1,5 @@
+ podcasts = "Podcasts"
++last_column = "%s (giữ một cột)"
+ 
+ [format]
+ label = "Định dạng"
 diff --git a/extensions/appearance/Makefile b/extensions/appearance/Makefile
 index 7d9a0d6..60b3b3a 100644
 --- a/extensions/appearance/Makefile

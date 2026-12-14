@@ -2,7 +2,33 @@
 #include <stddef.h>
 #include "ui_font.h"
 #include "ui_font_data.h"
-#include "ui_cjk_data.h"
+#include "ui_font_cjk.h"
+
+#ifdef RENEW_RVX
+/* Module order in hal/renewos/manifest.toml. Never page from a draw hook. */
+enum { CJK_MODULE = 1 };
+static const struct ui_cjk_atlas *cjk;
+
+int ui_font_open(rv_extension_handle self) {
+    if (rv_module_load(self, CJK_MODULE) != RV_OK) return 0;
+    const struct ui_cjk_atlas *atlas = rv_module_service(self, CJK_MODULE);
+    if (atlas && atlas->lookup && atlas->halves && atlas->left && atlas->right) {
+        cjk = atlas;
+        return 1;
+    }
+    rv_module_unload(self, CJK_MODULE);
+    return 0;
+}
+
+void ui_font_close(rv_extension_handle self) {
+    if (cjk) {
+        cjk = NULL;
+        rv_module_unload(self, CJK_MODULE);
+    }
+}
+#else
+static const struct ui_cjk_atlas *const cjk = &embedded_cjk;
+#endif
 
 /* Decode next UTF-8 codepoint; advances *p. Returns 0 on NUL. */
 static uint32_t utf8_next(const char **p) {
@@ -44,32 +70,137 @@ static const ui_font_face_t *get_face(ui_font_id_t id) {
     return &ui_font_faces[idx];
 }
 
-static const ui_glyph_t *lookup_glyph(const ui_font_face_t *face, uint32_t cp) {
-    /* Fast O(1) path for printable ASCII */
-    if (cp >= 0x20u && cp <= 0x7Eu) {
-        return &face->glyphs[cp - 0x20u];
+static inline int glyph_advance(const ui_glyph_t *g) {
+    return (int)(g->metrics >> UI_GLYPH_OFFSET_BITS);
+}
+
+static inline unsigned glyph_offset(const ui_glyph_t *g) {
+    return g->metrics & ((1u << UI_GLYPH_OFFSET_BITS) - 1);
+}
+
+/* Theme data is a borrowed little-endian image, not a set of pointers.
+ * Per face: count, sorted records, tightly packed row bitmaps, zero padding.
+ * Publish all four at once so a bad tail cannot replace a working atlas. */
+typedef struct {
+    uint16_t cp, reserved;
+    ui_glyph_t glyph;
+} custom_record_t;
+
+typedef struct {
+    const custom_record_t *records;
+    const uint8_t *bitmap;
+    unsigned count;
+} custom_face_t;
+
+_Static_assert(sizeof(custom_record_t) == 12, "theme glyph layout");
+enum { ASCII_COUNT = 0x7f - 0x20, FACE_COUNT = sizeof(ui_font_faces) / sizeof(*ui_font_faces) };
+static custom_face_t custom[FACE_COUNT];
+
+static int custom_ink(const ui_glyph_t *g, const uint8_t *pixels) {
+    unsigned stride = (g->w + 1) >> 1;
+    for (unsigned y = 0; y < g->h; ++y) {
+        for (unsigned i = 0; i < g->w / 2u; ++i)
+            if (pixels[i]) return 1;
+        if ((g->w & 1) && (pixels[g->w / 2] & 0xf0)) return 1;
+        pixels += stride;
     }
-    if (cp > 0xFFFFu) {
-        return &face->glyphs['?' - 0x20u];
+    return 0;
+}
+
+int ui_font_set_custom(const void *data, unsigned bytes) {
+    if (!data) {
+        for (unsigned i = 0; i < FACE_COUNT; ++i) custom[i] = (custom_face_t){0};
+        return 1;
     }
-    /* Binary search sorted table */
-    int lo = 0;
-    int hi = (int)face->glyph_count - 1;
+    if (((uintptr_t)data & 3) || bytes > 256u * 1024) return 0;
+    const uint8_t *p = data;
+    custom_face_t next[FACE_COUNT];
+    for (unsigned i = 0; i < FACE_COUNT; ++i) {
+        if (bytes < 4) return 0;
+        unsigned count = p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned)p[3] << 24);
+        p += 4;
+        bytes -= 4;
+        if (count < ASCII_COUNT || count > bytes / sizeof(custom_record_t)) return 0;
+        const custom_record_t *records = (const void *)p;
+        p += count * sizeof(*records);
+        bytes -= count * sizeof(*records);
+        next[i] = (custom_face_t){records, p, count};
+        unsigned offset = 0;
+        for (unsigned j = 0; j < count; ++j) {
+            unsigned cp = records[j].cp;
+            const ui_glyph_t *g = &records[j].glyph;
+            if (records[j].reserved || (cp >= 0xd800 && cp <= 0xdfff) ||
+                (j < ASCII_COUNT ? cp != j + 0x20 : cp <= records[j - 1].cp) ||
+                glyph_offset(g) != offset || !glyph_advance(g) || glyph_advance(g) > 32 * 16 ||
+                g->w > 40 || g->x_off < -8 || g->x_off > 8 ||
+                g->y_off < 0 || g->y_off + g->h > ui_font_faces[i].line_height) return 0;
+            unsigned size = ((g->w + 1) >> 1) * g->h;
+            if (size > bytes - offset) return 0;
+            if (cp == ' ' || cp == 0xa0) {
+                if (size) return 0;
+            } else if (!custom_ink(g, p + offset)) {
+                return 0;
+            }
+            offset += size;
+        }
+        while (offset & 3u) {
+            if (offset == bytes || p[offset]) return 0;
+            ++offset;
+        }
+        p += offset;
+        bytes -= offset;
+    }
+    if (bytes) return 0;
+    for (unsigned i = 0; i < FACE_COUNT; ++i) custom[i] = next[i];
+    return 1;
+}
+
+static inline const ui_glyph_t *ascii_glyph(const ui_font_face_t *face, unsigned cp) {
+    unsigned index = cp - 0x20;
+    if (custom[0].records) return &custom[face - ui_font_faces].records[index].glyph;
+    return &face->glyphs[index];
+}
+
+static const ui_glyph_t *custom_extra(const ui_font_face_t *face, uint32_t cp) {
+    const custom_face_t *f = &custom[face - ui_font_faces];
+    int lo = ASCII_COUNT, hi = (int)f->count - 1;
     while (lo <= hi) {
         int mid = (lo + hi) >> 1;
-        uint32_t mcp = face->glyphs[mid].codepoint;
-        if (mcp == cp) return &face->glyphs[mid];
-        if (mcp < cp) lo = mid + 1;
-        else hi = mid - 1;
+        if (cp == f->records[mid].cp) return &f->records[mid].glyph;
+        if (cp < f->records[mid].cp) hi = mid - 1;
+        else lo = mid + 1;
     }
-    return &face->glyphs['?' - 0x20u];
+    return NULL;
 }
+
+static const ui_glyph_t *find_glyph(const ui_font_face_t *face, uint32_t cp) {
+    if (cp >= 0x20 && cp <= 0x7e) return ascii_glyph(face, cp);
+    if (cp > 0xffff) return NULL;
+    if (custom[0].records) {
+        const ui_glyph_t *g = custom_extra(face, cp);
+        if (g) return g;
+    }
+    int lo = 1, hi = sizeof(ui_font_ranges) / sizeof(*ui_font_ranges) - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (cp < ui_font_ranges[mid].first) hi = mid - 1;
+        else if (cp > ui_font_ranges[mid].last) lo = mid + 1;
+        else return &face->glyphs[ui_font_ranges[mid].index + cp - ui_font_ranges[mid].first];
+    }
+    return NULL;
+}
+
+static const ui_glyph_t *lookup_glyph(const ui_font_face_t *face, uint32_t cp) {
+    const ui_glyph_t *g = find_glyph(face, cp);
+    return g ? g : ascii_glyph(face, '?');
+}
+
 static inline int div16_round(int v) {
     return (v + 8) >> 4;
 }
 
 static int lookup_kern_16(const ui_font_face_t *face, uint32_t prev_cp, uint32_t cp) {
-    if (face->kern_count == 0u) return 0;
+    if (custom[0].records || face->kern_count == 0u) return 0;
     if (prev_cp < 0x21u || prev_cp > 0x7Eu || cp < 0x21u || cp > 0x7Eu) return 0;
     uint16_t key = (uint16_t)((prev_cp << 8) | cp);
     int lo = 0;
@@ -84,7 +215,7 @@ static int lookup_kern_16(const ui_font_face_t *face, uint32_t prev_cp, uint32_t
     return 0;
 }
 
-enum { HAS_MARKS = 1, JOINS_NEXT = 2, CJK = 4, HALF_WIDTH = 8 };
+enum { HAS_MARKS = 1, JOINS_NEXT = 2, CJK = 4, HALF_WIDTH = 8, LATIN_PAIR = 16, TILED = 32 };
 #include "ui_arabic.h"
 
 /* A cluster is one advancing glyph, possibly carrying Arabic vowel marks.
@@ -147,7 +278,19 @@ static enum direction strong_direction(uint32_t cp) {
 }
 
 /* Catalog metadata (especially filenames from a Mac) may be decomposed.
- * Use the existing syllable/kana bitmap rather than spacing the components. */
+ * Reuse the composed glyph's bitmap, advance and line-breaking behavior. */
+static uint32_t compose_latin(uint32_t base, uint32_t mark) {
+    uint32_t key = (base << 8) | (mark - 0x300);
+    int lo = 0, hi = sizeof(ui_font_latin) / sizeof(*ui_font_latin) - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (key == ui_font_latin[mid].key) return ui_font_latin[mid].composed;
+        if (key < ui_font_latin[mid].key) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    return 0;
+}
+
 static uint32_t compose_hangul(uint32_t cp, const char **p) {
     const char *q = *p;
     if (cp >= 0x1100 && cp <= 0x1112) {
@@ -212,33 +355,6 @@ void ui_font_set_japanese(int enabled) {
     japanese = enabled;
 }
 
-static const uint16_t *sparse_cjk(uint16_t cp, const uint16_t *keys, int count, int first) {
-    int lo = 0, hi = count - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) >> 1;
-        if (keys[mid] == cp) return ui_cjk_glyphs[first + mid];
-        if (keys[mid] < cp) lo = mid + 1;
-        else hi = mid - 1;
-    }
-    return NULL;
-}
-
-static const uint16_t *lookup_cjk(uint32_t cp) {
-    if (cp >= 0xac00 && cp <= 0xd7a3) return ui_cjk_hangul[cp - 0xac00];
-    if (cp >= 0x20000 && cp <= 0x2ffff)
-        return sparse_cjk((uint16_t)cp, ui_cjk_plane2,
-                          sizeof(ui_cjk_plane2) / sizeof(*ui_cjk_plane2), UI_CJK_PLANE2);
-    if (cp >= 0x30000 && cp <= 0x3ffff)
-        return sparse_cjk((uint16_t)cp, ui_cjk_plane3,
-                          sizeof(ui_cjk_plane3) / sizeof(*ui_cjk_plane3), UI_CJK_PLANE3);
-    if (japanese && ((cp >= 0x3400 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfad9))) {
-        const uint16_t *variant = sparse_cjk((uint16_t)cp, ui_cjk_jp,
-                                            sizeof(ui_cjk_jp) / sizeof(*ui_cjk_jp), UI_CJK_JP);
-        if (variant) return variant;
-    }
-    return ui_cjk_bitmap(cp);
-}
-
 static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t *c) {
     const char *p = cur->p;
     uint32_t cp = (uint8_t)*p;
@@ -247,7 +363,7 @@ static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t 
         c->end = p + 1;
         c->cp = (uint16_t)cp;
         c->kern = (int8_t)lookup_kern_16(face, cur->prev, cp);
-        c->glyph = &face->glyphs[cp - 0x20];
+        c->glyph = ascii_glyph(face, cp);
         return;
     }
     cp = utf8_next(&p);
@@ -264,9 +380,15 @@ static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t 
         while (((uint8_t)*p & 0xfe) == 0xcc) {
             const char *q = p;
             uint32_t mark = utf8_next(&q);
-            if (mark < 0x300 || mark > 0x36f || lookup_glyph(face, mark)->codepoint != mark)
-                break;
-            c->flags |= HAS_MARKS;
+            if (mark < 0x300 || mark > 0x36f) break;
+            uint32_t pair = cp < 128 && !c->flags ? compose_latin(cp, mark) : 0;
+            if (pair) {
+                cp = pair;
+                c->flags |= LATIN_PAIR;
+            } else {
+                if (!find_glyph(face, mark)) break;
+                c->flags |= HAS_MARKS;
+            }
             p = q;
         }
     }
@@ -278,8 +400,18 @@ static void decode_cell(const ui_font_face_t *face, const cursor_t *cur, cell_t 
         (cp >= 0x2066 && cp <= 0x2069) || (cp >= 0xe0100 && cp <= 0xe01ef)) {
         c->glyph = NULL;
     } else if ((cp >= 0x1100 || (cp >= 0x2c7 && cp <= 0x2d9)) &&
-               (c->bits = lookup_cjk(cp)) != NULL) {
+               cjk && (c->bits = cjk->lookup(cp, japanese)) != NULL) {
         c->flags |= CJK;
+        /* A theme can supply individual ideographs. Keep CJK line breaks
+         * but take the advance and bitmap from that proportional glyph. */
+        if (custom[0].records) {
+            const ui_glyph_t *extra = custom_extra(face, cp);
+            if (extra) {
+                c->glyph = extra;
+                return;
+            }
+        }
+        c->flags |= TILED;
         if (cp >= 0xff61 && cp <= 0xffdc) c->flags |= HALF_WIDTH;
         /* Supplementary Han has already been resolved. Keep its direction
          * and line-breaking properties without widening the per-cell cache. */
@@ -297,8 +429,8 @@ static void consume(cursor_t *cur, const cell_t *c) {
 }
 
 static int advance(const line_t *line, const cell_t *c) {
-    if (c->flags & CJK) return line->face->px_size * ((c->flags & HALF_WIDTH) ? 8 : 16);
-    return c->glyph ? c->glyph->x_adv_16 + c->kern : 0;
+    if (c->flags & TILED) return line->face->px_size * ((c->flags & HALF_WIDTH) ? 8 : 16);
+    return c->glyph ? glyph_advance(c->glyph) + c->kern : 0;
 }
 
 static const cell_t *cell_at(const line_t *line, const cursor_t *cur, cell_t *tmp) {
@@ -356,9 +488,9 @@ static const char *layout(line_t *line, const char *text, int max_w, enum fit fi
             int terminal = new_width;
             if ((c->flags & JOINS_NEXT) && c->glyph) {
                 const ui_glyph_t *g = lookup_glyph(face, terminal_form(c->cp));
-                terminal += g->x_adv_16 - c->glyph->x_adv_16;
+                terminal += glyph_advance(g) - glyph_advance(c->glyph);
             }
-            if (div16_round(terminal + (ell ? ell->x_adv_16 : 0)) <= max_w)
+            if (div16_round(terminal + (ell ? glyph_advance(ell) : 0)) <= max_w)
                 prefix = (span_t){c->end, terminal};
             if (div16_round(new_width) > max_w) {
                 /* A title may begin with a track number longer than the field. */
@@ -373,7 +505,7 @@ static const char *layout(line_t *line, const char *text, int max_w, enum fit fi
                     next = prefix.end;
                     while (*next == ' ') ++next;
                     if (!*next) next = NULL;
-                } else if (div16_round(ell->x_adv_16) <= max_w) {
+                } else if (div16_round(glyph_advance(ell)) <= max_w) {
                     line->ellipsis = ell;
                 }
                 line->content = prefix;
@@ -414,7 +546,13 @@ static void draw_glyph(const canvas_t *dst, const ui_font_face_t *face,
     int y1 = gy + g->h > fb->h ? fb->h - gy : g->h;
     if (x0 >= x1 || y0 >= y1) return;
     int stride = (g->w + 1) >> 1;
-    const uint8_t *src = face->bitmap + g->data_off;
+    const uint8_t *bitmap = face->bitmap;
+    if (custom[0].records) {
+        const custom_face_t *f = &custom[face - ui_font_faces];
+        if ((uintptr_t)g - (uintptr_t)f->records < f->count * sizeof(*f->records))
+            bitmap = f->bitmap;
+    }
+    const uint8_t *src = bitmap + glyph_offset(g);
     for (int row = y0; row < y1; ++row) {
         uint16_t *out = fb->pixels + (gy + row) * fb->w;
         const uint8_t *s = src + row * stride;
@@ -434,8 +572,8 @@ static void draw_glyph(const canvas_t *dst, const ui_font_face_t *face,
  * two source samples overlap on either axis. No division or lost strokes. */
 static unsigned row_bits(const uint16_t *const halves[2], int row) {
     const uint16_t *pair = halves[row >> 3] + ((row & 4) >> 1);
-    return ((unsigned)ui_cjk_left[pair[0]][row & 3] << 9) |
-           ((unsigned)ui_cjk_right[pair[1]][row & 3] << 1);
+    return ((unsigned)cjk->left[pair[0]][row & 3] << 9) |
+           ((unsigned)cjk->right[pair[1]][row & 3] << 1);
 }
 
 static int coverage(unsigned bits, int col, int w) {
@@ -454,8 +592,8 @@ static void draw_cjk(const canvas_t *dst, const ui_font_face_t *face,
     /* Read only the rows needed for painting. No expanded bitmap cache. */
     const uint16_t *bits[2];
     if (c->cp >= 0xac00 && c->cp <= 0xd7a3) {
-        bits[0] = ui_cjk_halves[c->bits[0]];
-        bits[1] = ui_cjk_halves[c->bits[1]];
+        bits[0] = cjk->halves[c->bits[0]];
+        bits[1] = cjk->halves[c->bits[1]];
     } else {
         bits[0] = c->bits;
         bits[1] = c->bits + 4;
@@ -503,7 +641,7 @@ static uint16_t mirrored(uint16_t cp) {
 static void paint_cell(const canvas_t *dst, const line_t *line, const cell_t *c,
                        const char *start, int pen16, int rtl) {
     int x = dst->x + div16_round(pen16);
-    if (c->flags & CJK) {
+    if (c->flags & TILED) {
         draw_cjk(dst, line->face, c, x);
     } else if (c->glyph) {
         const ui_glyph_t *g = c->glyph;
@@ -511,8 +649,9 @@ static void paint_cell(const canvas_t *dst, const line_t *line, const cell_t *c,
             g = lookup_glyph(line->face, mirrored(c->cp));
         draw_glyph(dst, line->face, g, x);
         if (c->flags & HAS_MARKS) {
-            int center = x + ((g->x_adv_16 + 16) >> 5);
+            int center = x + ((glyph_advance(g) + 16) >> 5);
             utf8_next(&start);
+            if (c->flags & LATIN_PAIR) utf8_next(&start);
             while (start < c->end) {
                 uint32_t cp = utf8_next(&start);
                 if (arabic_mark(cp) || (cp >= 0x300 && cp <= 0x36f))
@@ -572,7 +711,7 @@ static span_t number_run(const line_t *line, cursor_t cur, const char *end) {
 
 static void paint_line(const line_t *line, const canvas_t *dst) {
     int rtl = line->base == RTL;
-    int ell16 = line->ellipsis ? line->ellipsis->x_adv_16 : 0;
+    int ell16 = line->ellipsis ? glyph_advance(line->ellipsis) : 0;
     int width = line->content.width16;
     if (line->ellipsis)
         draw_glyph(dst, line->face, line->ellipsis, dst->x + (rtl ? 0 : div16_round(width)));
@@ -618,7 +757,7 @@ enum alignment { LEFT, CENTER, RIGHT };
 static int render(const line_t *line, ui_fb_t *fb, int anchor, int y, int max_w,
                   enum alignment align, uint16_t color) {
     int width = div16_round(line->content.width16 +
-                            (line->ellipsis ? line->ellipsis->x_adv_16 : 0));
+                            (line->ellipsis ? glyph_advance(line->ellipsis) : 0));
     int offset = align == RIGHT ? width : align == CENTER ? width / 2 : 0;
     int margin = line->face->line_height;
     if (y < -2 * margin || y >= fb->h + margin || anchor < -width - margin ||
@@ -666,6 +805,21 @@ int ui_font_draw_ellipsis(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w,
 int ui_font_draw_right(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
                        uint16_t color, const char *utf8) {
     return draw(fb, id, rx, y, max_w, RIGHT, color, utf8);
+}
+
+int ui_font_draw_name(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
+                      uint16_t color, const char *utf8) {
+    if (!utf8 || !*utf8 || max_w <= 0) return 0;
+    cell_t cache[CACHE_SIZE];
+    line_t line = {.face = get_face(id), .cache = fb ? cache : NULL};
+    layout(&line, utf8, max_w, ELLIPSIZE);
+    if (*line.content.end) {
+        if (fb && rx > 0) render(&line, fb, rx - max_w, y, max_w, LEFT, color);
+        return max_w;
+    }
+    /* Keep the same ink overhang as unbounded text when the advance fits. */
+    if (fb) return render(&line, fb, rx, y, 0, RIGHT, color);
+    return div16_round(line.content.width16);
 }
 
 int ui_font_draw_center(ui_fb_t *fb, ui_font_id_t id, int cx, int y, int max_w,

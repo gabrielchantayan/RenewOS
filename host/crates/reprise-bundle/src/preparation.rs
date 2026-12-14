@@ -10,7 +10,7 @@ mod tests;
 mod ipsw;
 #[cfg(test)]
 use ipsw::extract_image;
-pub use ipsw::{unpack_ipsw, FirmwareMetadata, Ipsw};
+pub use ipsw::{unpack_ipsw, FirmwareMetadata, Ipsw, VerifiedAupd, VerifiedOsos};
 
 use crate::{
     assembly::{AppleInputs, INPUT_FILES},
@@ -24,26 +24,29 @@ pub struct PreparedInputs {
 
 impl PreparedInputs {
     /// Extract assembly inputs from verified OSOS and AUPD plaintext.
-    pub fn from_plaintext(ipsw: &Ipsw, osos: &[u8], aupd: &[u8]) -> Result<Self> {
-        let target = ipsw.metadata.target()?;
-        ipsw.validate_plaintext(osos)?;
-        ipsw.validate_aupd_plaintext(aupd)?;
+    pub fn from_plaintext(osos: VerifiedOsos, aupd: VerifiedAupd) -> Result<Self> {
+        let target = reprise_device::firmware::current();
         let start = target.source.loader_offset;
         let loader = aupd
+            .bytes()
             .get(start..start + target.inputs["apple-loader.bin"].bytes)
             .ok_or_else(|| invalid("AUPD loader outside image"))?;
         // The pinned AUPD hash already authenticates the loader and its modules.
         let mut files = efi::extract(loader)?;
         files.retain(|name, _| target.inputs.contains_key(name));
-        files.insert("osos.bin".into(), osos.to_vec());
+        files.insert("osos.bin".into(), osos.0);
         files.insert("apple-loader.bin".into(), loader.to_vec());
         Ok(Self { files })
     }
 
-    pub fn apple_inputs(&self) -> Result<AppleInputs> {
+    pub fn into_apple_inputs(mut self) -> Result<AppleInputs> {
         let mut inputs = AppleInputs::default();
         for (key, filename) in INPUT_FILES {
-            inputs.insert(key, self.files[*filename].clone())?;
+            let bytes = self
+                .files
+                .remove(*filename)
+                .ok_or_else(|| invalid(format!("Missing Apple input {filename}")))?;
+            inputs.insert(key, bytes)?;
         }
         Ok(inputs)
     }

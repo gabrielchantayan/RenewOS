@@ -5,9 +5,14 @@ version = "1.0.0"
 author = "RenewOS"
 license = "GPL-3.0-only"
 repository = "https://github.com/RepriseOS/repriseos"
-api = "2.18"
+api = "2.19"
 category = "system"
 
 [[module]]
 name = "main"
 trigger = "always"
+
+[[module]]
+name = "cjk"
+trigger = "manual"
+preload = "never"

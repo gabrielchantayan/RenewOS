@@ -63,6 +63,24 @@ impl FirmwareMetadata {
     }
 }
 
+/// Only this module can construct a verified plaintext. Callers may persist
+/// its bytes before passing ownership to the assembler, but not mutate them.
+pub struct VerifiedOsos(pub(super) Vec<u8>);
+
+impl VerifiedOsos {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+pub struct VerifiedAupd(pub(super) Vec<u8>);
+
+impl VerifiedAupd {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 pub struct Ipsw {
     pub metadata: FirmwareMetadata,
     pub sha256: String,
@@ -134,20 +152,20 @@ impl Ipsw {
         })
     }
 
-    pub fn validate_plaintext(&self, image: &[u8]) -> Result<()> {
-        if !self.metadata.target()?.inputs["osos.bin"].matches(image) {
+    pub fn validate_plaintext(&self, image: Vec<u8>) -> Result<VerifiedOsos> {
+        if !self.metadata.target()?.inputs["osos.bin"].matches(&image) {
             return Err(invalid(
                 "Decrypted OSOS does not match its target fingerprint",
             ));
         }
-        Ok(())
+        Ok(VerifiedOsos(image))
     }
 
-    pub fn validate_aupd_plaintext(&self, body: &[u8]) -> Result<()> {
-        if !self.metadata.target()?.source.aupd_body.matches(body) {
+    pub fn validate_aupd_plaintext(&self, body: Vec<u8>) -> Result<VerifiedAupd> {
+        if !self.metadata.target()?.source.aupd_body.matches(&body) {
             return Err(invalid("AUPD plaintext does not match the pinned firmware"));
         }
-        Ok(())
+        Ok(VerifiedAupd(body))
     }
 
     pub fn aupd_ciphertext(&self) -> &[u8] {
@@ -163,19 +181,19 @@ impl Ipsw {
     }
 
     /// Wrap the complete decrypted body, retaining its final AES block.
-    pub fn wrap_plaintext(&self, body: &[u8]) -> Result<Vec<u8>> {
+    pub fn wrap_plaintext(&self, body: &[u8]) -> Result<VerifiedOsos> {
         if body.len() != self.ciphertext().len() {
             return Err(invalid("OSOS plaintext body length mismatch"));
         }
-        let mut image = vec![0; 0x800];
+        let mut image = Vec::with_capacity(self.osos.len());
+        image.resize(0x800, 0);
         image[..8].copy_from_slice(b"87021.0\x02");
         image[8..12].copy_from_slice(&self.osos[8..12]);
         for offset in [12, 16, 20] {
             image[offset..offset + 4].copy_from_slice(&(body.len() as u32).to_le_bytes());
         }
         image.extend_from_slice(body);
-        self.validate_plaintext(&image)?;
-        Ok(image)
+        self.validate_plaintext(image)
     }
 }
 

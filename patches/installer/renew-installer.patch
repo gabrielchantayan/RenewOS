@@ -59,7 +59,7 @@ index 14c208f..4e3787c 100644
            assert required <= assets, f"Missing release assets: {required - assets}"
            feed = json.load(open("latest.json"))
 diff --git a/README.md b/README.md
-index 705c4e6..16528fd 100644
+index 705c4e6..a2dce0f 100644
 --- a/README.md
 +++ b/README.md
 @@ -1,7 +1,7 @@
@@ -73,7 +73,7 @@ index 705c4e6..16528fd 100644
  All supported models use Apple firmware **2.0.5** as the base.
  
  ## Compatibility
-@@ -11,12 +11,17 @@ All supported models use Apple firmware **2.0.5** as the base.
+@@ -11,12 +11,23 @@ All supported models use Apple firmware **2.0.5** as the base.
  
  ## Install
  
@@ -89,6 +89,12 @@ index 705c4e6..16528fd 100644
 +Apple firmware. Follow the DFU instructions in the app. The installer verifies
 +the included RenewOS package without downloading firmware or checking for updates.
 +
++Cancel during checks, decryption or hashing. Once the first write starts,
++keep the iPod connected until the operation finishes. If a transfer fails,
++do not boot RenewOS with a partial set of files. Re-enter DFU and repeat the
++installation. If the bootloader handoff has started, wait for the restart
++before entering DFU again.
++
 +On Linux, the Debian and RPM packages include `70-renewos.rules`. If the app
 +asks to enable USB access, authorize the request with your desktop's polkit
 +agent. If necessary, install `src-tauri/linux/70-renewos.rules` in
@@ -97,7 +103,7 @@ index 705c4e6..16528fd 100644
  
  On macOS, the installer keeps the system from moving the iPod out of DFU mode
  while the DFU, checks and installation screens are shown: it sets the
-@@ -27,25 +32,25 @@ When the keys cannot be set, the session log says so and the install goes on.
+@@ -27,25 +38,39 @@ When the keys cannot be set, the session log says so and the install goes on.
  
  ## Uninstall
  
@@ -113,6 +119,20 @@ index 705c4e6..16528fd 100644
 +settings; your music stays. Choose to keep the files to restore only the
 +bootloader and preserve your settings for a later install. You can cancel
 +until file removal or the bootloader handoff starts.
++
++## Device diagnostics and recovery
++
++Mount a working RenewOS iPod and choose **Device diagnostics**. This offline
++check reads the firmware hashes, extension requirements and library snapshot
++checksums without changing the iPod. After testing a boot, confirm that it
++worked to save a recovery point on this computer. The firmware and companion
++loader must match a verified installation from this computer.
++
++To use that point, choose **Install or update**, select the Apple firmware and
++complete the DFU checks. Select **Restore confirmed RenewOS** and confirm the
++restore. The installer checks the device identity, bootloader and saved files
++again before replacing the two disk firmware files. It does not restore NOR,
++change music or roll back extensions. Check extension compatibility afterwards.
  
  ## Manage extensions
  
@@ -135,7 +155,7 @@ index 705c4e6..16528fd 100644
  
  ```sh
  pnpm install
-@@ -55,9 +60,8 @@ pnpm tauri dev
+@@ -55,9 +80,8 @@ pnpm tauri dev
  ## Build and check
  
  ```sh
@@ -146,7 +166,7 @@ index 705c4e6..16528fd 100644
  ```
  
  The About screen shows `COPYING` and `src-tauri/THIRD-PARTY-LICENSES`, which lists the licence of every third-party Rust crate and npm package the app ships, plus libusb and the Windows WebView2 loader. Regenerate it after changing dependencies. CI fails when it is stale or when `src-tauri/deny.toml` rejects a licence:
-@@ -69,4 +73,4 @@ cargo deny --manifest-path src-tauri/Cargo.toml --locked check licenses
+@@ -69,4 +93,4 @@ cargo deny --manifest-path src-tauri/Cargo.toml --locked check licenses
  
  ## Support
  
@@ -466,10 +486,18 @@ index 9f73b95..0493725 100644
    }
  }
 diff --git a/src/App.tsx b/src/App.tsx
-index f1bf764..9a4557f 100644
+index f1bf764..6579ac6 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -13,7 +13,6 @@ import { SuccessScreen } from "./components/SuccessScreen";
+@@ -3,6 +3,7 @@ import React from "react";
+ import { AboutScreen } from "./components/AboutScreen";
+ import { DeviceChecksScreen } from "./components/DeviceChecksScreen";
+ import { DfuScreen } from "./components/DfuScreen";
++import { DiagnosticsScreen } from "./components/DiagnosticsScreen";
+ import { DisclaimerScreen } from "./components/DisclaimerScreen";
+ import { ExtensionsScreen } from "./components/extensions/ExtensionsScreen";
+ import { FirmwareScreen } from "./components/FirmwareScreen";
+@@ -13,7 +14,6 @@ import { SuccessScreen } from "./components/SuccessScreen";
  import { UninstallScreen } from "./components/UninstallScreen";
  import { UsbPermissionsScreen } from "./components/UsbPermissionsScreen";
  import { DebugLog } from "./components/ui/DebugLog";
@@ -477,7 +505,28 @@ index f1bf764..9a4557f 100644
  import { setMacDfuGuardWanted, startDeviceChecks } from "./lib/deviceChecks";
  import { errorDetail } from "./lib/errors";
  import type { FirmwareInfo } from "./lib/firmware";
-@@ -92,10 +91,7 @@ const App: React.FC<AppProps> = ({ initial }) => {
+@@ -31,6 +31,7 @@ export type Screen =
+   | "permissions"
+   | "dfu"
+   | "checks"
++  | "diagnostics"
+   | "installation"
+   | "success"
+   | "extensions"
+@@ -74,10 +75,10 @@ const App: React.FC<AppProps> = ({ initial }) => {
+ 
+   // Where Back and Change firmware return to: the screen that prepared the package.
+   const packageScreen: Screen = mode === "uninstall" ? "uninstall" : "firmware";
+-  const begin = () => {
++  const begin = (recoveryDigest?: string) => {
+     if (!packageDigest) return;
+     if (mode === "uninstall") startUninstall(packageDigest, keepFiles);
+-    else if (firmware) startInstallation(firmware, packageDigest);
++    else if (firmware) startInstallation(firmware, packageDigest, recoveryDigest);
+     else return;
+     setScreen("installation");
+   };
+@@ -92,10 +93,7 @@ const App: React.FC<AppProps> = ({ initial }) => {
    }, [usesDfu]);
  
    return (
@@ -489,7 +538,24 @@ index f1bf764..9a4557f 100644
        <div
          className={`flex min-h-full flex-col items-center px-6 sm:px-12 ${screen === "dfu" ? "py-8" : "py-14"}`}
        >
-@@ -224,20 +220,11 @@ const App: React.FC<AppProps> = ({ initial }) => {
+@@ -120,6 +118,7 @@ const App: React.FC<AppProps> = ({ initial }) => {
+                   appendSessionLog("Extension management opened.");
+                   setScreen("extensions");
+                 }}
++                onDiagnostics={() => setScreen("diagnostics")}
+                 onAbout={() => setScreen("about")}
+                 onInstall={() => {
+                   appendSessionLog("New setup started.");
+@@ -216,6 +215,8 @@ const App: React.FC<AppProps> = ({ initial }) => {
+               />
+             ) : screen === "extensions" ? (
+               <ExtensionsScreen onBack={() => setScreen("main")} />
++            ) : screen === "diagnostics" ? (
++              <DiagnosticsScreen onBack={() => setScreen("main")} />
+             ) : screen === "about" ? (
+               <AboutScreen onBack={() => setScreen("main")} />
+             ) : (
+@@ -224,20 +225,11 @@ const App: React.FC<AppProps> = ({ initial }) => {
            </motion.div>
          </AnimatePresence>
        </div>
@@ -524,6 +590,246 @@ index d0223a5..2d320b2 100644
        </InstallerScreen.Title>
        <InstallerScreen.Description>
          {info ? `Version ${info.version}` : (error ?? "Loading…")}
+diff --git a/src/components/DeviceChecksScreen.tsx b/src/components/DeviceChecksScreen.tsx
+index 64090d3..2a4f91e 100644
+--- a/src/components/DeviceChecksScreen.tsx
++++ b/src/components/DeviceChecksScreen.tsx
+@@ -16,7 +16,7 @@ import { HelpDisclosure } from "./ui/HelpDisclosure";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+ 
+ interface IDeviceChecksScreenProps {
+-  onContinue: () => void;
++  onContinue: (recoveryDigest?: string) => void;
+   /** The checks lead into an uninstall, which needs no firmware file. */
+   uninstall?: boolean;
+   onBack: () => void;
+@@ -56,6 +56,8 @@ const DeviceChecksScreen: React.FC<IDeviceChecksScreenProps> = ({
+   const { checks, running, report, error, progress, device, reconnecting, replacement } =
+     React.useSyncExternalStore(subscribeToChecks, getCheckState);
+   const { headingRef } = useHeadingFocus();
++  const [choice, setChoice] = React.useState<string | null>(null);
++  const point = uninstall ? null : report?.recovery;
+   const complete =
+     !running &&
+     !reconnecting &&
+@@ -163,6 +165,28 @@ const DeviceChecksScreen: React.FC<IDeviceChecksScreenProps> = ({
+           )}
+         </dl>
+       </HelpDisclosure>
++      {complete && !uninstall && report?.recovery_error && (
++        <p role="alert" className="mt-3 text-sm text-warning">
++          Recovery unavailable: {report.recovery_error}
++        </p>
++      )}
++      {complete && point && (
++        <div className="installer-panel mx-auto mt-4 max-w-124 p-4 text-left text-[13px] text-body">
++          <label className="flex items-center gap-2 font-medium text-ink">
++            <input
++              type="checkbox"
++              checked={choice === point.digest}
++              onChange={(event) => setChoice(event.target.checked ? point.digest : null)}
++            />
++            Restore confirmed RenewOS {point.version} instead of installing
++          </label>
++          <p className="mt-2">
++            Replace only this iPod’s disk firmware and companion loader. The bootloader, music and
++            extensions stay in place. Some extensions may require another version.
++          </p>
++          <p className="mt-1 break-all font-mono text-xs">OS SHA-256 · {point.osos}</p>
++        </div>
++      )}
+       <InstallerScreen.Actions className="mt-7 min-h-12">
+         {failure?.action === "override" ? (
+           <>
+@@ -209,10 +233,12 @@ const DeviceChecksScreen: React.FC<IDeviceChecksScreenProps> = ({
+             className="min-w-40"
+             disabled={!complete}
+             onClick={() => {
+-              if (complete) onContinue();
++              if (complete) onContinue(point && choice === point.digest ? point.digest : undefined);
+             }}
+           >
+-            <Button.Label>Continue</Button.Label>
++            <Button.Label>
++              {point && choice === point.digest ? "Restore disk firmware" : "Continue"}
++            </Button.Label>
+           </Button.Root>
+         )}
+       </InstallerScreen.Actions>
+diff --git a/src/components/DiagnosticsScreen.tsx b/src/components/DiagnosticsScreen.tsx
+new file mode 100644
+index 0000000..fd5650a
+--- /dev/null
++++ b/src/components/DiagnosticsScreen.tsx
+@@ -0,0 +1,168 @@
++import React from "react";
++import { useHeadingFocus } from "../hooks/useHeadingFocus";
++import { invoke } from "../lib/backend";
++import type { DeviceInfo } from "../lib/catalog";
++import { errorDetail } from "../lib/errors";
++import type { InstalledExtension } from "../lib/extensionDevice";
++import { installedCompatibility } from "../lib/extensions";
++import { Button } from "./ui/Button";
++import { InstallerScreen } from "./ui/InstallerScreen";
++
++interface Diagnostics {
++  token: string;
++  device: DeviceInfo;
++  installed: InstalledExtension[];
++  unrecognized: string[];
++  loader: string;
++  osos: string;
++  library: {
++    seed: boolean;
++    damaged: string[];
++    snapshot: {
++      tracks: number;
++      artists: number;
++      albums: number;
++      slot: string;
++      generation: number;
++    } | null;
++  };
++}
++
++function Results({ report }: { report: Diagnostics }) {
++  const { device, installed, unrecognized, library } = report;
++  const { snapshot } = library;
++  const inventory = { device: { info: device, installed } };
++  const ids = new Set(installed.map((copy) => copy.id));
++  const issues = [...ids].flatMap((id) => {
++    const result = installedCompatibility(id, inventory);
++    if (result && !result.compatible) return [`${id}: ${result.reason}`];
++    if (result?.warning) return [`${id}: ${result.warning}`];
++    return installed.filter((copy) => copy.id === id).length > 1 ? [`${id}: multiple copies`] : [];
++  });
++  return (
++    <div className="installer-panel mt-5 space-y-3 p-4 text-left text-[13px] leading-5 text-body">
++      <p>
++        <strong className="text-ink">{device.model}</strong> · RenewOS {device.firmwareVersion}
++        {device.api && ` · RVX ${device.api}`}
++      </p>
++      <div>
++        <strong className="text-ink">Library</strong>
++        <p>
++          {snapshot
++            ? `${snapshot.tracks} tracks · ${snapshot.artists} artists · ${snapshot.albums} albums`
++            : "No checksum-verified snapshot found."}
++        </p>
++        {snapshot && (
++          <p>
++            {snapshot.slot} · Generation {snapshot.generation} · Checksum verified
++          </p>
++        )}
++        {library.damaged.length > 0 && (
++          <p className="text-warning">Unreadable or damaged: {library.damaged.join(", ")}</p>
++        )}
++        <p>Optional seed: {library.seed ? "Present" : "Absent"}</p>
++      </div>
++      <div>
++        <strong className="text-ink">Extensions · {ids.size} installed</strong>
++        {issues.length === 0 && !unrecognized.length && <p>No compatibility issues found.</p>}
++        {issues.map((issue) => (
++          <p key={issue} className="text-warning">
++            {issue}
++          </p>
++        ))}
++        {unrecognized.map((path) => (
++          <p key={path} className="text-warning">
++            Unrecognized: {path}
++          </p>
++        ))}
++      </div>
++      <details>
++        <summary className="cursor-pointer font-medium text-ink">Firmware SHA-256</summary>
++        <p className="break-all font-mono text-xs">OS · {report.osos}</p>
++        <p className="break-all font-mono text-xs">Loader · {report.loader}</p>
++      </details>
++    </div>
++  );
++}
++
++export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
++  const { headingRef } = useHeadingFocus();
++  const [report, setReport] = React.useState<Diagnostics | null>(null);
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const [saved, setSaved] = React.useState("");
++  const [confirmed, setConfirmed] = React.useState(false);
++  const inspect = async () => {
++    setBusy(true);
++    setError("");
++    setSaved("");
++    setReport(null);
++    setConfirmed(false);
++    try {
++      setReport(await invoke<Diagnostics>("inspect_renewos"));
++    } catch (error) {
++      setError(errorDetail(error));
++    } finally {
++      setBusy(false);
++    }
++  };
++  const save = async () => {
++    if (!report || !confirmed) return;
++    setBusy(true);
++    setError("");
++    try {
++      const { token, loader, osos } = report;
++      setSaved(await invoke<string>("confirm_boot", { token, loader, osos }));
++    } catch (error) {
++      setError(errorDetail(error));
++    } finally {
++      setBusy(false);
++    }
++  };
++  return (
++    <InstallerScreen.Root aria-labelledby="diagnostics-title">
++      <InstallerScreen.Title id="diagnostics-title" ref={headingRef} tabIndex={-1}>
++        Device diagnostics
++      </InstallerScreen.Title>
++      <p className="mt-2 text-sm text-body">
++        Mount your RenewOS iPod. This check reads files without changing them.
++      </p>
++      {report && <Results report={report} />}
++      {report && !saved && (
++        <div className="mt-5 space-y-3 text-[13px] text-body">
++          <label className="flex items-center justify-center gap-2">
++            <input
++              type="checkbox"
++              checked={confirmed}
++              disabled={busy}
++              onChange={(e) => setConfirmed(e.target.checked)}
++            />
++            I booted this version and verified that it works on this iPod.
++          </label>
++          <Button.Root size="compact" disabled={!confirmed || busy} onClick={() => void save()}>
++            <Button.Label>Save recovery point on this computer</Button.Label>
++          </Button.Root>
++        </div>
++      )}
++      {saved && (
++        <p className="mt-4 text-sm text-success" role="status">
++          RenewOS {saved} confirmed. To restore it, choose Install or update and complete the DFU
++          checks.
++        </p>
++      )}
++      {error && (
++        <p role="alert" className="mt-4 text-sm text-error">
++          {error}
++        </p>
++      )}
++      <InstallerScreen.Actions className="mt-6">
++        <Button.Root disabled={busy} onClick={onBack}>
++          <Button.Label>Back</Button.Label>
++        </Button.Root>
++        <Button.Root disabled={busy} onClick={() => void inspect()}>
++          <Button.Label>{busy ? "Checking…" : report ? "Check again" : "Check iPod"}</Button.Label>
++        </Button.Root>
++      </InstallerScreen.Actions>
++    </InstallerScreen.Root>
++  );
++}
 diff --git a/src/components/DisclaimerScreen.tsx b/src/components/DisclaimerScreen.tsx
 index 978b193..2305266 100644
 --- a/src/components/DisclaimerScreen.tsx
@@ -607,19 +913,56 @@ index c806ecd..a784adc 100644
          </InstallerScreen.Actions>
        </ScreenReveal>
 diff --git a/src/components/InstallationScreen.tsx b/src/components/InstallationScreen.tsx
-index 0197c94..be272bc 100644
+index 0197c94..b14f4c1 100644
 --- a/src/components/InstallationScreen.tsx
 +++ b/src/components/InstallationScreen.tsx
-@@ -83,10 +83,10 @@ const InstallationScreen: React.FC<IInstallationScreenProps> = ({
-             ? "Uninstall stopped."
-             : state.keepFiles
-               ? "Restoring Apple’s bootloader."
+@@ -35,7 +35,10 @@ const InstallationScreen: React.FC<IInstallationScreenProps> = ({
+   // Holds the retry while the debug ZIP is saved, so it does not replace the
+   // failed run it describes; the iPod is still watched meanwhile.
+   const retry = useAutoRetry(
+-    state.failure !== null && !state.running && canRetry(state.failure),
++    state.operation !== "recovery" &&
++      state.failure !== null &&
++      !state.running &&
++      canRetry(state.failure),
+     onRetry,
+     savingDebug,
+   );
+@@ -67,7 +70,8 @@ const InstallationScreen: React.FC<IInstallationScreenProps> = ({
+     percentage: state.complete ? 100 : Math.min(100, Math.floor(state.event.progress * 100)),
+   };
+   const uninstall = state.operation === "uninstall";
+-  const failure = state.failure && failureMessage(state.failure, { uninstall });
++  const recovery = state.operation === "recovery";
++  const failure = state.failure && failureMessage(state.failure, { uninstall, recovery });
+   const { headingRef } = useHeadingFocus();
+   const reducedMotion = useReducedMotion();
+ 
+@@ -78,15 +82,19 @@ const InstallationScreen: React.FC<IInstallationScreenProps> = ({
+   return (
+     <InstallerScreen.Root aria-labelledby="installation-title">
+       <InstallerScreen.Title id="installation-title" ref={headingRef} tabIndex={-1}>
+-        {uninstall
++        {recovery
+           ? state.failure
+-            ? "Uninstall stopped."
+-            : state.keepFiles
+-              ? "Restoring Apple’s bootloader."
 -              : "Removing RepriseOS."
-+              : "Removing RenewOS."
-           : state.failure
-             ? "Installation stopped."
+-          : state.failure
+-            ? "Installation stopped."
 -            : "Installing RepriseOS."}
-+            : "Installing RenewOS."}
++            ? "Recovery stopped."
++            : "Restoring disk firmware."
++          : uninstall
++            ? state.failure
++              ? "Uninstall stopped."
++              : state.keepFiles
++                ? "Restoring Apple’s bootloader."
++                : "Removing RenewOS."
++            : state.failure
++              ? "Installation stopped."
++              : "Installing RenewOS."}
        </InstallerScreen.Title>
        {!state.failure && (
          <div className="mx-auto mt-6 max-w-112">
@@ -691,10 +1034,26 @@ index 21cb379..83532fa 100644
            )}
          </div>
 diff --git a/src/components/MainScreen.tsx b/src/components/MainScreen.tsx
-index 47e3853..80e5e27 100644
+index 47e3853..fcf2f0a 100644
 --- a/src/components/MainScreen.tsx
 +++ b/src/components/MainScreen.tsx
-@@ -23,37 +23,25 @@ const MainScreen: React.FC<IMainScreenProps> = ({
+@@ -7,6 +7,7 @@ interface IMainScreenProps {
+   onInstall: () => void;
+   onUninstall: () => void;
+   onManageExtensions: () => void;
++  onDiagnostics: () => void;
+   onAbout: () => void;
+   installDisabled?: boolean;
+   updates: React.ReactNode;
+@@ -16,6 +17,7 @@ const MainScreen: React.FC<IMainScreenProps> = ({
+   onInstall,
+   onUninstall,
+   onManageExtensions,
++  onDiagnostics,
+   onAbout,
+   installDisabled,
+   updates,
+@@ -23,37 +25,28 @@ const MainScreen: React.FC<IMainScreenProps> = ({
    const { headingRef } = useHeadingFocus();
  
    return (
@@ -739,6 +1098,9 @@ index 47e3853..80e5e27 100644
 +        <ChoiceButton icon="extensions" onClick={onManageExtensions} disabled={installDisabled}>
 +          Manage extensions
 +        </ChoiceButton>
++        <ChoiceButton icon="diagnostics" onClick={onDiagnostics} disabled={installDisabled}>
++          Device diagnostics
++        </ChoiceButton>
 +        <ChoiceButton icon="uninstall" onClick={onUninstall} disabled={installDisabled}>
 +          Uninstall RenewOS
 +        </ChoiceButton>
@@ -750,7 +1112,7 @@ index 47e3853..80e5e27 100644
      </InstallerScreen.Root>
    );
 diff --git a/src/components/SuccessScreen.tsx b/src/components/SuccessScreen.tsx
-index 0676cd8..236facf 100644
+index 0676cd8..6a0967b 100644
 --- a/src/components/SuccessScreen.tsx
 +++ b/src/components/SuccessScreen.tsx
 @@ -3,8 +3,7 @@ import { useHeadingFocus } from "../hooks/useHeadingFocus";
@@ -763,7 +1125,7 @@ index 0676cd8..236facf 100644
  
  interface ISuccessScreenProps {
    onDone: () => void;
-@@ -12,7 +11,7 @@ interface ISuccessScreenProps {
+@@ -12,13 +11,13 @@ interface ISuccessScreenProps {
  
  const bootOptions = [
    { controls: "Hold MENU", system: "RetailOS (original Apple OS)" },
@@ -772,7 +1134,14 @@ index 0676cd8..236facf 100644
    { controls: "Hold Play/Pause", system: "Rockbox (if installed separately)" },
  ];
  
-@@ -27,7 +26,7 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+   const { headingRef } = useHeadingFocus();
+-  const { outcome, keepFiles, leftovers, checkExtensions } = React.useSyncExternalStore(
++  const { operation, outcome, keepFiles, leftovers, checkExtensions } = React.useSyncExternalStore(
+     subscribeToInstallation,
+     getInstallationState,
+   );
+@@ -27,27 +26,29 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
    return (
      <InstallerScreen.Root aria-labelledby="success-title">
        <div className="mx-auto mb-8 size-20">
@@ -781,16 +1150,24 @@ index 0676cd8..236facf 100644
        </div>
        <InstallerScreen.Title id="success-title" ref={headingRef} tabIndex={-1}>
          You’re all set.
-@@ -36,18 +35,18 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
-         {outcome === "files_updated"
-           ? "Update complete. Your iPod will restart. Once it restarts, disconnect USB."
-           : outcome === "files_removed"
+       </InstallerScreen.Title>
+       <InstallerScreen.Description className="max-w-125">
+-        {outcome === "files_updated"
+-          ? "Update complete. Your iPod will restart. Once it restarts, disconnect USB."
+-          : outcome === "files_removed"
 -            ? `${leftovers.length ? "" : "RepriseOS is removed. "}Your iPod will restart into Apple’s software. Once it restarts, disconnect USB.`
-+            ? `${leftovers.length ? "" : "RenewOS is removed. "}Your iPod will restart into Apple’s software. Once it restarts, disconnect USB.`
-             : outcome === "uninstaller_sent"
+-            : outcome === "uninstaller_sent"
 -              ? `${keepFiles ? "The RepriseOS files stay on your iPod and the" : leftovers.length ? "The" : "The RepriseOS files are removed and the"} bootloader uninstaller was sent. Your iPod puts Apple’s bootloader back on its own and restarts into Apple’s software. Once it restarts, disconnect USB.`
-+              ? `${keepFiles ? "The RenewOS files stay on your iPod and the" : leftovers.length ? "The" : "The RenewOS files are removed and the"} bootloader uninstaller was sent. Your iPod puts Apple’s bootloader back on its own and restarts into Apple’s software. Once it restarts, disconnect USB.`
-               : "Your iPod will restart. Once it restarts, disconnect USB."}
+-              : "Your iPod will restart. Once it restarts, disconnect USB."}
++        {operation === "recovery"
++          ? "Disk firmware restored and verified. Keep the iPod connected until it restarts, then check that RenewOS boots."
++          : outcome === "files_updated"
++            ? "Update complete. Your iPod will restart. Once it restarts, disconnect USB."
++            : outcome === "files_removed"
++              ? `${leftovers.length ? "" : "RenewOS is removed. "}Your iPod will restart into Apple’s software. Once it restarts, disconnect USB.`
++              : outcome === "uninstaller_sent"
++                ? `${keepFiles ? "The RenewOS files stay on your iPod and the" : leftovers.length ? "The" : "The RenewOS files are removed and the"} bootloader uninstaller was sent. Your iPod puts Apple’s bootloader back on its own and restarts into Apple’s software. Once it restarts, disconnect USB.`
++                : "Your iPod will restart. Once it restarts, disconnect USB."}
        </InstallerScreen.Description>
        {checkExtensions && (
          <aside
@@ -804,9 +1181,14 @@ index 0676cd8..236facf 100644
            </div>
            <div>
              <h2 id="extension-updates-title" className="text-[16px] font-bold text-ink">
-@@ -88,11 +87,11 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+@@ -87,12 +88,16 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+       )}
        {!uninstalled && (
          <div className="mx-auto mt-7 max-w-125">
++          <p className="mb-3 text-[13px] leading-5 text-body">
++            After a successful boot, reconnect and choose Device diagnostics to confirm a recovery
++            point.
++          </p>
            <p className="text-[13px] leading-6 text-body">Choose a system as your iPod starts:</p>
 -          <dl className="mt-4 rounded-2xl border border-[#d4d1cb] bg-[#f8f7f4]/90 px-5 py-2 text-[13px] shadow-[inset_0_1px_0_#ffffff,0_2px_6px_#30282006]">
 +          <dl className="mt-4 installer-panel px-5 py-2 text-[13px]">
@@ -818,7 +1200,7 @@ index 0676cd8..236facf 100644
                >
                  <dt className="text-body">{controls}</dt>
                  <dd className="font-medium text-ink">{system}</dd>
-@@ -101,7 +100,7 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
+@@ -101,7 +106,7 @@ const SuccessScreen: React.FC<ISuccessScreenProps> = ({ onDone }) => {
            </dl>
            <p className="mt-3 text-[12px] leading-5 text-muted">
              To restart manually, hold Menu + Center until the screen goes black, then release both
@@ -956,10 +1338,36 @@ index e4c9de9..f53d533 100644
                Report a problem
              </ExternalLink>
 diff --git a/src/components/extensions/ExtensionRow.tsx b/src/components/extensions/ExtensionRow.tsx
-index d1c6ce2..c75151d 100644
+index d1c6ce2..5c20706 100644
 --- a/src/components/extensions/ExtensionRow.tsx
 +++ b/src/components/extensions/ExtensionRow.tsx
-@@ -69,7 +69,7 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+@@ -47,17 +47,21 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+     ? update
+       ? `${status?.installed} → ${entry.version}`
+       : (version ?? "")
+-    : `${version} · Not in the catalog`;
++    : state.catalog.status === "ready"
++      ? `${version} · Not in the catalog`
++      : `${version} · Local copy`;
+ 
+   let label: { text: string; tone: "ok" | "update" | "warn" } | null = null;
+   if (problem && !problem.compatible) {
+     label = { text: problem.reason, tone: "warn" };
+   } else if (update) {
+     label = { text: "Update available", tone: "update" };
+-  } else if (status?.installed) {
++  } else if (copies && copies.length > 1) {
++    label = { text: `${copies.length} copies`, tone: "warn" };
++  } else if (problem?.compatible && problem.warning) {
++    label = { text: problem.warning, tone: "warn" };
++  } else if (status?.installed || mode === "installed") {
+     label = { text: "Installed", tone: "ok" };
+-  } else if (status?.compatibility?.compatible && status.compatibility.warning) {
+-    label = { text: status.compatibility.warning, tone: "warn" };
+   } else if (status?.compatibility) {
+     label = { text: "Compatible", tone: "ok" };
+   }
+@@ -69,7 +73,7 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
    else if (!status?.installed && compatible) action = "Install";
  
    return (
@@ -968,7 +1376,7 @@ index d1c6ce2..c75151d 100644
        <div className="flex items-center gap-3.5 rounded-[10px] px-2.5 py-3">
          <ExtensionIcon entry={entry} />
          <div className="min-w-0 flex-1">
-@@ -97,7 +97,9 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+@@ -97,7 +101,9 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
                <p className="mt-0.5 truncate text-[12px] leading-5 text-body">{entry.description}</p>
                <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11.5px] text-body">
                  <span>{entry.author_handle ? `@${entry.author_handle}` : entry.author}</span>
@@ -979,7 +1387,7 @@ index d1c6ce2..c75151d 100644
                </p>
              </>
            )}
-@@ -113,17 +115,17 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
+@@ -113,17 +119,17 @@ const ExtensionRow: React.FC<IExtensionRowProps> = ({ state, entry, copies, mode
                  <span
                    className={cn(
                      "flex max-w-44 items-center gap-1.5 text-right text-[12px]",
@@ -1004,9 +1412,23 @@ index d1c6ce2..c75151d 100644
                    />
                    {label.text}
 diff --git a/src/components/extensions/ExtensionsScreen.tsx b/src/components/extensions/ExtensionsScreen.tsx
-index b02f78b..95f8d6c 100644
+index b02f78b..ad602ec 100644
 --- a/src/components/extensions/ExtensionsScreen.tsx
 +++ b/src/components/extensions/ExtensionsScreen.tsx
+@@ -102,11 +102,11 @@ const ExtensionsScreen: React.FC<IExtensionsScreenProps> = ({ onBack }) => {
+             <GamesView manager={state} selected={selected} onOpen={setSelected} />
+           ) : selected && selectedEntry ? (
+             <ExtensionDetails state={state} entry={selectedEntry} onOpen={setSelected} />
+-          ) : loading ? (
++          ) : tab !== "installed" && loading ? (
+             <p className="flex items-center gap-2 py-6 text-[13px] text-body" role="status">
+               <CheckStatusIndicator status="checking" /> Loading the extension catalog…
+             </p>
+-          ) : catalog.status === "error" ? (
++          ) : tab !== "installed" && catalog.status === "error" ? (
+             <div className="installer-well rounded-lg p-4 text-[13px]" role="alert">
+               <p className="text-error">{catalog.error}</p>
+               <p className="mt-1 text-body">Check your internet connection and try again.</p>
 @@ -217,10 +217,10 @@ const DeviceLine: React.FC<{ state: ReturnType<typeof getExtensionsState> }> = (
          <>
            <CheckStatusIndicator status="passed" />
@@ -1110,7 +1532,7 @@ index 985d415..a457cf8 100644
              Compatible only
            </label>
 diff --git a/src/components/extensions/GamesView.tsx b/src/components/extensions/GamesView.tsx
-index cba8c25..e31d2da 100644
+index cba8c25..0ec8513 100644
 --- a/src/components/extensions/GamesView.tsx
 +++ b/src/components/extensions/GamesView.tsx
 @@ -103,18 +103,14 @@ const Screenshot: React.FC<{ entry: HomebrewEntry; className?: string; panel?: b
@@ -1135,7 +1557,10 @@ index cba8c25..e31d2da 100644
  };
  
  const verbs = { install: "Installing", update: "Updating", remove: "Removing" } as const;
-@@ -129,7 +125,6 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
+@@ -126,10 +122,9 @@ const GameDetails: React.FC<{ entry: HomebrewEntry; manager: ExtensionsState }>
+   const installed = manager.device.games?.find((game) => game.id === entry.id);
+   const canPlay = installedCompatibility("homebrew", manager)?.compatible;
+   const busy = operationRunning(manager);
 -  const operation = manager.operations["game/" + entry.id];
 +  const operation = manager.operations[`game/${entry.id}`];
    const download =
@@ -1300,10 +1725,10 @@ index 7fb34ed..63fc0b0 100644
                  strokeLinecap="round"
                  strokeLinejoin="round"
 diff --git a/src/components/ui/ChoiceButton.tsx b/src/components/ui/ChoiceButton.tsx
-index 533eaa9..3161e2f 100644
+index 533eaa9..4b7ecb7 100644
 --- a/src/components/ui/ChoiceButton.tsx
 +++ b/src/components/ui/ChoiceButton.tsx
-@@ -1,32 +1,32 @@
+@@ -1,32 +1,33 @@
  import type React from "react";
 -import { cn } from "../../lib/cn";
 -import { Button } from "./Button";
@@ -1313,6 +1738,7 @@ index 533eaa9..3161e2f 100644
 -  title: string;
 -  description: string;
 +const icons = {
++  diagnostics: "M2 12h5l3-8 4 16 3-8h5",
 +  install: "M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4",
 +  extensions: "M3 3h7v7H3zM14 14h7v7h-7zM3 14h7v7H3zM14 6.5h7M17.5 3v7",
 +  uninstall: "M4 6h16M9 6V3h6v3M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7",
@@ -1740,7 +2166,7 @@ index 1b44252..e357681 100644
          }}
        />
 diff --git a/src/dev/mockBackend.ts b/src/dev/mockBackend.ts
-index 29b1622..9275a0f 100644
+index 29b1622..3ffdd64 100644
 --- a/src/dev/mockBackend.ts
 +++ b/src/dev/mockBackend.ts
 @@ -99,14 +99,14 @@ export function createMockBackend(
@@ -1764,6 +2190,15 @@ index 29b1622..9275a0f 100644
        case "install":
          if (scenario.screen === "success") {
            return {
+@@ -125,7 +125,7 @@ export function createMockBackend(
+         );
+       case "cancel_install":
+         cancelled = true;
+-        return;
++        return true;
+       case "save_debug_zip":
+         if (scenario.debugExport === "cancel") return null;
+         if (scenario.debugExport === "error") throw new Error("Destination is not writable.");
 @@ -148,7 +148,7 @@ export function createMockBackend(
          return {
            version: "0.0.0-dev",
@@ -1783,7 +2218,7 @@ index 29b1622..9275a0f 100644
                firmwareId: "660eb6ff",
                sdkFloor,
 diff --git a/src/dev/progress.ts b/src/dev/progress.ts
-index fce03d6..abde868 100644
+index fce03d6..083a0c7 100644
 --- a/src/dev/progress.ts
 +++ b/src/dev/progress.ts
 @@ -8,10 +8,10 @@ const stages = [
@@ -1800,7 +2235,28 @@ index fce03d6..abde868 100644
    ["bootloader", "Sending bootloader installer"],
  ] as const;
  
-@@ -67,7 +67,7 @@ export async function simulateInstallation(
+@@ -28,6 +28,7 @@ function failure({
+     device_stopped: deviceStopped,
+     kept_percent: keptPercent,
+     cancelled: false,
++    partial_upload: stage.startsWith("upload") || stage === "verify",
+   };
+ }
+ 
+@@ -45,10 +46,10 @@ export async function simulateInstallation(
+         completed,
+         total: 100,
+         progress: (index + completed / 100) / stages.length,
+-        cancellable: stage !== "bootloader",
++        cancellable: index < 4,
+       });
+       await wait();
+-      if (cancelled()) {
++      if (index < 4 && cancelled()) {
+         const detail = "Installation cancelled.";
+         throw { ...failure({ stage, detail }), cancelled: true };
+       }
+@@ -67,7 +68,7 @@ export async function simulateInstallation(
  const uninstallStages = [
    ["checkBootloader", "Checking installed bootloader"],
    ["backup", "Backing up boot firmware"],
@@ -1809,6 +2265,15 @@ index fce03d6..abde868 100644
    ["bootloader", "Sending bootloader uninstaller"],
  ] as const;
  
+@@ -90,7 +91,7 @@ export async function simulateUninstall(
+         cancellable: stage === "checkBootloader" || stage === "backup",
+       });
+       await wait();
+-      if (cancelled()) {
++      if ((stage === "checkBootloader" || stage === "backup") && cancelled()) {
+         const detail = "Uninstall cancelled.";
+         throw { ...failure({ stage, detail }), cancelled: true };
+       }
 diff --git a/src/dev/scenarios.ts b/src/dev/scenarios.ts
 index feab8bf..51775db 100644
 --- a/src/dev/scenarios.ts
@@ -2073,6 +2538,19 @@ index d25668c..2087c3b 100644
          action: "another-ipod",
        };
      case "package_mismatch":
+diff --git a/src/lib/deviceChecks.ts b/src/lib/deviceChecks.ts
+index fb2e599..4aabffc 100644
+--- a/src/lib/deviceChecks.ts
++++ b/src/lib/deviceChecks.ts
+@@ -30,6 +30,8 @@ export interface CheckReport {
+   compatible: boolean;
+   check_id?: number;
+   hardware_override?: boolean;
++  recovery?: { version: string; digest: string; osos: string } | null;
++  recovery_error?: string | null;
+   cleanup: { state: "not_attempted" | "idle" | "failed"; detail?: string };
+   identity: { model: string; serial: string; recorded_firmware: string } | null;
+   issue: CompatibilityIssue | null;
 diff --git a/src/lib/extensionDevice.ts b/src/lib/extensionDevice.ts
 index 5fa16ea..2bf8f1a 100644
 --- a/src/lib/extensionDevice.ts
@@ -2097,7 +2575,7 @@ index 5fa16ea..2bf8f1a 100644
    },
    async write(extension, data, sha256, token) {
 diff --git a/src/lib/extensions.ts b/src/lib/extensions.ts
-index 69416c1..e9ca3a5 100644
+index 69416c1..540d3b5 100644
 --- a/src/lib/extensions.ts
 +++ b/src/lib/extensions.ts
 @@ -2,6 +2,7 @@ import { invoke } from "./backend.ts";
@@ -2108,7 +2586,7 @@ index 69416c1..e9ca3a5 100644
    checkCompatibility,
    compareVersions,
    type DeviceInfo,
-@@ -119,7 +120,7 @@ export async function refreshCatalog(signal?: AbortSignal) {
+@@ -119,19 +120,21 @@ export async function refreshCatalog(signal?: AbortSignal) {
      publish({ ...state, catalog: { status: "ready", entries } });
    } catch (error) {
      if (signal?.aborted || state.catalog !== before) return;
@@ -2117,7 +2595,89 @@ index 69416c1..e9ca3a5 100644
      appendSessionLog(`Extension catalog failed: ${detail}`);
      if (!signal) publish({ ...state, catalog: { ...before, status: "error", error: detail } });
    }
-@@ -283,7 +284,7 @@ export async function installExtension(id: string) {
+ }
+ 
+-function loads(copy: InstalledExtension, current = state) {
++type Inventory = { device: Pick<ExtensionsState["device"], "info" | "installed"> };
++
++function loads(copy: InstalledExtension, current: Inventory = state) {
+   const info = current.device.info;
+   return !info || checkCompatibility(copy, info).compatible;
+ }
+ 
+ /** The loader uses the first valid copy in path order, with /Reprise first. */
+-function activeCopy(id: string, current = state) {
++function activeCopy(id: string, current: Inventory = state) {
+   const copies = current.device.installed
+     .filter((item) => item.id === id)
+     .sort((a, b) => Number(b.folder === extensionFolder) - Number(a.folder === extensionFolder));
+@@ -141,27 +144,32 @@ function activeCopy(id: string, current = state) {
+ /** Whether the firmware on the iPod loads the copy of `id` it picks and its required libraries. */
+ export function installedCompatibility(
+   id: string,
+-  current = state,
++  current: Inventory = state,
+   seen = new Set<string>(),
+ ): Compatibility | null {
+   const copy = activeCopy(id, current);
+   const info = current.device.info;
+   if (!copy || !info) return null;
+   const result = checkCompatibility(copy, info);
++  if (!result.compatible) return result;
++  if (seen.has(id)) {
++    return { compatible: false, summary: "Dependency cycle", reason: `Circular dependency: ${id}` };
++  }
+   seen.add(id);
+-  for (const library of result.compatible ? copy.requires : []) {
+-    if (seen.has(library)) continue;
+-    const loaded =
+-      activeCopy(library, current)?.library &&
+-      installedCompatibility(library, current, seen)?.compatible;
+-    if (loaded) continue;
+-    const name = activeCopy(library, current)?.name ?? library;
++  for (const library of copy.requires) {
++    const dependency = activeCopy(library, current);
++    if (dependency?.library) {
++      const nested = installedCompatibility(library, current, seen);
++      if (nested?.compatible) continue;
++      if (nested?.summary === "Dependency cycle") return nested;
++    }
+     return {
+       compatible: false,
+       summary: "Missing library",
+-      reason: `Missing required library ${name}`,
++      reason: `Missing required library ${dependency?.name ?? library}`,
+     };
+   }
++  seen.delete(id);
+   return result;
+ }
+ 
+@@ -193,15 +201,15 @@ export function entryStatus(entry: CatalogEntry, current = state): EntryStatus {
+   };
+ }
+ 
++function needsUpdate(entry: CatalogEntry, current: ExtensionsState) {
++  const status = entryStatus(entry, current);
++  const rebuild =
++    status.canReplace && status.installed && compareVersions(entry.version, status.installed) === 0;
++  return (status.updateAvailable || rebuild) && status.compatibility?.compatible;
++}
++
+ export function availableUpdates(current = state) {
+-  return current.catalog.entries.filter((entry) => {
+-    const status = entryStatus(entry, current);
+-    const rebuild =
+-      status.canReplace &&
+-      status.installed &&
+-      compareVersions(entry.version, status.installed) === 0;
+-    return (status.updateAvailable || rebuild) && status.compatibility?.compatible;
+-  });
++  return current.catalog.entries.filter((entry) => needsUpdate(entry, current));
+ }
+ 
+ function setOperation(id: string, operation: Operation) {
+@@ -283,7 +291,7 @@ export async function installExtension(id: string) {
    const succeeded = await runSteps(id, kind, [
      {
        label: "Check compatibility",
@@ -2126,7 +2686,7 @@ index 69416c1..e9ca3a5 100644
        run: async () => {
          for (const entry of order) {
            const result = checkCompatibility(entry, info);
-@@ -295,7 +296,11 @@ export async function installExtension(id: string) {
+@@ -295,7 +303,11 @@ export async function installExtension(id: string) {
        label: `Download and verify ${entry.name} ${entry.version}`,
        detail: entry.id === id ? undefined : "Required",
        run: async () => {
@@ -2139,6 +2699,27 @@ index 69416c1..e9ca3a5 100644
        },
      })),
      {
+@@ -363,7 +375,7 @@ export async function changeGame(
+   if (!token || operationRunning()) return;
+   const installed = state.device.games?.some((game) => game.id === id);
+   const kind = download ? (installed ? "update" : "install") : "remove";
+-  await runSteps("game/" + id, kind, [
++  await runSteps(`game/${id}`, kind, [
+     {
+       label: download ? "Download, verify and install game" : "Remove game",
+       run: async () => {
+@@ -377,7 +389,10 @@ export async function changeGame(
+ export async function updateAll() {
+   const token = state.device.info?.token;
+   for (const entry of availableUpdates()) {
+-    if (state.device.info?.token !== token) break;
++    if (state.device.status !== "ready" || state.device.info?.token !== token) break;
++    // A preceding dependent may already have installed this library or
++    // repaired the incompatibility that prompted a same-version rebuild.
++    if (!needsUpdate(entry, state)) continue;
+     await installExtension(entry.id);
+     if (state.operations[entry.id]?.status === "failed") return;
+   }
 diff --git a/src/lib/homebrew.ts b/src/lib/homebrew.ts
 index 220eee9..bd1ee6b 100644
 --- a/src/lib/homebrew.ts
@@ -2173,10 +2754,18 @@ index 220eee9..bd1ee6b 100644
      );
      return () => {
 diff --git a/src/lib/installation.ts b/src/lib/installation.ts
-index 9d3bb10..f021249 100644
+index 9d3bb10..b93b0a2 100644
 --- a/src/lib/installation.ts
 +++ b/src/lib/installation.ts
-@@ -35,11 +35,11 @@ const labels: Record<string, string> = {
+@@ -27,6 +27,7 @@ export interface InstallFailure {
+   kept_percent: number | null;
+   /** The backend stopped because the user cancelled. */
+   cancelled: boolean;
++  partial_upload: boolean;
+ }
+ 
+ const labels: Record<string, string> = {
+@@ -35,21 +36,21 @@ const labels: Record<string, string> = {
    checkBootloader: "Checking installed bootloader",
    backup: "Backing up boot firmware",
    decrypt: "Preparing Apple firmware",
@@ -2191,7 +2780,10 @@ index 9d3bb10..f021249 100644
    bootloader: "Preparing bootloader installer",
    restart: "Restarting iPod",
  };
-@@ -49,7 +49,7 @@ type Outcome = "installer_sent" | "files_updated" | "uninstaller_sent" | "files_
+ 
+-type Operation = "install" | "uninstall";
++type Operation = "install" | "uninstall" | "recovery";
+ type Outcome = "installer_sent" | "files_updated" | "uninstaller_sent" | "files_removed";
  
  interface InstallationState {
    operation: Operation;
@@ -2200,8 +2792,90 @@ index 9d3bb10..f021249 100644
    keepFiles: boolean;
    running: boolean;
    startedAt: number;
-@@ -214,7 +214,7 @@ export function startInstallation(firmware: FirmwareInfo, packageDigest: string)
-   startJob("install", false, "install", { firmwareSha256: firmware.sha256, packageDigest });
+@@ -109,6 +110,7 @@ function failureOf(error: unknown, detail: string): InstallFailure {
+     device_stopped: false,
+     kept_percent: null,
+     cancelled: false,
++    partial_upload: false,
+   };
+ }
+ 
+@@ -132,6 +134,7 @@ const handoffStages = new Set(["bootloader", "restart"]);
+ export function canRetry(failure: InstallFailure) {
+   return (
+     !failure.cancelled &&
++    !failure.partial_upload &&
+     failure.device_stopped &&
+     (failure.stage === null || !handoffStages.has(failure.stage))
+   );
+@@ -141,7 +144,7 @@ export function canRetry(failure: InstallFailure) {
+  * whether the screen waits for the iPod to retry. */
+ export function failureMessage(
+   failure: InstallFailure,
+-  { uninstall = false }: { uninstall?: boolean } = {},
++  { uninstall = false, recovery = false }: { uninstall?: boolean; recovery?: boolean } = {},
+ ): {
+   cause: string;
+   next: string | null;
+@@ -159,15 +162,24 @@ export function failureMessage(
+       retry: false,
+     };
+   }
++  if (failure.partial_upload) {
++    return {
++      cause: `${failure.device_stopped ? "Your iPod stopped responding." : failure.error} Some files may already have changed.`,
++      next: "Do not boot RenewOS yet. Re-enter DFU and repeat the complete installation or choose a verified recovery point.",
++      retry: false,
++    };
++  }
+   const cause = failure.cancelled
+-    ? `You cancelled the ${uninstall ? "uninstall" : "installation"}.`
++    ? `You cancelled the ${uninstall ? "uninstall" : recovery ? "recovery" : "installation"}.`
+     : failure.device_stopped
+       ? "Your iPod stopped responding."
+       : /[.!?]$/.test(failure.error)
+         ? failure.error
+         : `${failure.error}.`;
+   // Without a stage the failure may have come after the iPod was written.
+-  const unchanged = failure.stage !== null && readOnlyStages.has(failure.stage);
++  const unchanged =
++    failure.stage !== null &&
++    (readOnlyStages.has(failure.stage) || failure.stage === "uploadLoader");
+   const kept = failure.kept_percent;
+   const saved =
+     kept === null
+@@ -175,7 +187,7 @@ export function failureMessage(
+       : kept > 0
+         ? ` Decryption progress (${kept}%) is saved.`
+         : " Decryption progress is saved.";
+-  const retry = canRetry(failure);
++  const retry = !recovery && canRetry(failure);
+   const handoff = failure.stage !== null && handoffStages.has(failure.stage);
+   return {
+     cause: cause + (unchanged ? " Nothing on it was changed." : "") + saved,
+@@ -208,13 +220,25 @@ const completions: Record<Outcome, string> = {
+     "BOOTLOADER HANDOFF: bootloader uninstaller sent; NOR completion not read back.",
+ };
+ 
+-export function startInstallation(firmware: FirmwareInfo, packageDigest: string) {
++export function startInstallation(
++  firmware: FirmwareInfo,
++  packageDigest: string,
++  recoveryDigest?: string,
++) {
+   if (state.running) return;
+-  appendSessionLog("Install/update started; checking device state to select the operation.");
+-  startJob("install", false, "install", { firmwareSha256: firmware.sha256, packageDigest });
++  appendSessionLog(
++    recoveryDigest
++      ? `Disk firmware recovery requested: ${recoveryDigest}.`
++      : "Install/update started; checking device state to select the operation.",
++  );
++  startJob(recoveryDigest ? "recovery" : "install", false, "install", {
++    firmwareSha256: firmware.sha256,
++    packageDigest,
++    recoveryDigest,
++  });
  }
  
 -/** Restore Apple's bootloader, deleting the RepriseOS files unless `keepFiles`. */
@@ -2209,7 +2883,7 @@ index 9d3bb10..f021249 100644
  export function startUninstall(packageDigest: string, keepFiles: boolean) {
    if (state.running) return;
    appendSessionLog(keepFiles ? "Uninstall started; keeping the files." : "Uninstall started.");
-@@ -251,7 +251,7 @@ function startJob(
+@@ -251,7 +275,7 @@ function startJob(
    const jobId = ++nextJobId;
    let lastDetail = "";
    const run = async () => {
@@ -2218,6 +2892,48 @@ index 9d3bb10..f021249 100644
      const channel = createChannel<InstallEvent>();
      channel.onmessage = (event) => {
        if (!state.running || jobId !== nextJobId) return;
+@@ -263,12 +287,12 @@ function startJob(
+         appendSessionLog(`${event.stage}: ${event.detail}`);
+         lastDetail = event.detail;
+       }
+-      publish({ ...state, event });
++      publish({ ...state, event, cancelling: state.cancelling && event.cancellable });
+     };
+     return invoke<{
+       backup_path: string;
+       outcome: Outcome;
+-      operation: "install" | "update" | "uninstall";
++      operation: Operation | "update";
+       leftovers?: string[];
+       check_extensions?: boolean;
+     }>(command, { ...args, onEvent: channel });
+@@ -293,7 +317,7 @@ function startJob(
+     .catch((error: unknown) => {
+       const detail = errorDetail(error);
+       appendSessionLog(
+-        `${operation === "install" ? "Installation" : "Uninstall"} stopped: ${detail}`,
++        `${operation === "install" ? "Installation" : operation === "recovery" ? "Recovery" : "Uninstall"} stopped: ${detail}`,
+       );
+       publish({
+         ...state,
+@@ -306,11 +330,15 @@ function startJob(
+ 
+ export async function cancelInstallation() {
+   if (!state.running || !state.event.cancellable || state.cancelling) return;
++  const jobId = nextJobId;
+   publish({ ...state, cancelling: true });
+   try {
+-    await invoke("cancel_install");
+-    appendSessionLog("Cancellation requested; finishing the current file operation.");
++    const accepted = await invoke<boolean>("cancel_install");
++    if (jobId !== nextJobId || !state.running) return;
++    if (accepted) appendSessionLog("Cancellation requested; waiting for cleanup.");
++    else publish({ ...state, cancelling: false });
+   } catch (error) {
++    if (jobId !== nextJobId || !state.running) return;
+     appendSessionLog(`Cancellation failed: ${errorDetail(error)}`);
+     publish({ ...state, cancelling: false });
+   }
 diff --git a/src/lib/systemAppearance.ts b/src/lib/systemAppearance.ts
 new file mode 100644
 index 0000000..2573db9
@@ -2265,10 +2981,10 @@ index a1fc395..6875b8d 100644
    );
  }
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 84f9e1b..c8f5e7e 100644
+index 84f9e1b..b0903ee 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
-@@ -3164,10 +3164,32 @@ version = "0.8.11"
+@@ -3164,10 +3164,33 @@ version = "0.8.11"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
  
@@ -2277,6 +2993,7 @@ index 84f9e1b..c8f5e7e 100644
 +version = "0.3.6"
 +dependencies = [
 + "cc",
++ "crc32fast",
 + "plist",
 + "reprise-bundle",
 + "reprise-device",
@@ -2302,7 +3019,7 @@ index 84f9e1b..c8f5e7e 100644
  dependencies = [
   "ed25519-dalek",
   "mu_uefi_decompress",
-@@ -3186,7 +3208,6 @@ dependencies = [
+@@ -3186,7 +3209,6 @@ dependencies = [
  [[package]]
  name = "reprise-device"
  version = "0.3.4"
@@ -2310,7 +3027,7 @@ index 84f9e1b..c8f5e7e 100644
  dependencies = [
   "core-foundation",
   "core-foundation-sys",
-@@ -3201,28 +3222,6 @@ dependencies = [
+@@ -3201,28 +3223,6 @@ dependencies = [
   "windows-sys 0.61.2",
  ]
  
@@ -2340,10 +3057,10 @@ index 84f9e1b..c8f5e7e 100644
  name = "reqwest"
  version = "0.12.28"
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index f5b813b..fe56b8c 100644
+index f5b813b..e6eadd7 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
-@@ -1,21 +1,22 @@
+@@ -1,21 +1,23 @@
  [package]
 -name = "repriseos-installer"
 -version = "0.3.4"
@@ -2367,6 +3084,7 @@ index f5b813b..fe56b8c 100644
  [dependencies]
 -reprise-bundle = { git = "https://github.com/RepriseOS/repriseos.git", rev = "8356486c30d840c80bfdf49a874c56c2fec0caa0" }
 -reprise-device = { git = "https://github.com/RepriseOS/repriseos.git", rev = "8356486c30d840c80bfdf49a874c56c2fec0caa0" }
++crc32fast = "1"
 +reprise-bundle = { path = "../../../host/crates/reprise-bundle" }
 +reprise-device = { path = "../../../host/crates/reprise-device" }
  # Build reprise-device's libusb dependency for each target architecture.
@@ -2442,6 +3160,280 @@ index cad5f54..0000000
 +++ /dev/null
 @@ -1 +0,0 @@
 -SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="f055", ATTR{idProduct}=="180d", TAG+="uaccess"
+diff --git a/src-tauri/src/device.rs b/src-tauri/src/device.rs
+index 0d0f750..dfb4b56 100644
+--- a/src-tauri/src/device.rs
++++ b/src-tauri/src/device.rs
+@@ -17,6 +17,8 @@ pub struct CheckResponse {
+     issue: Option<compatibility::CompatibilityIssue>,
+     check_id: u64,
+     hardware_override: bool,
++    recovery: Option<crate::install::recovery::Offer>,
++    recovery_error: Option<String>,
+ }
+ 
+ #[derive(Default)]
+@@ -241,8 +243,28 @@ pub async fn check_device(
+         } else {
+             compatibility::issue_for_report(&report)
+         };
++        let recovery = if report.compatible && expected_identity.is_none() {
++            report
++                .identity
++                .as_ref()
++                .map(|identity| {
++                    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
++                    crate::install::recovery::load(&data, identity)
++                        .map(|point| point.map(|(offer, _, _)| offer))
++                        .map_err(|e| e.to_string())
++                })
++                .transpose()
++        } else {
++            Ok(None)
++        };
++        let (recovery, recovery_error) = match recovery {
++            Ok(offer) => (offer.flatten(), None),
++            Err(error) => (None, Some(error)),
++        };
+         Ok(CheckResponse {
+             report,
++            recovery,
++            recovery_error,
+             issue,
+             check_id,
+             hardware_override: expected_identity.is_some(),
+diff --git a/src-tauri/src/extensions/diagnostics.rs b/src-tauri/src/extensions/diagnostics.rs
+new file mode 100644
+index 0000000..764de9e
+--- /dev/null
++++ b/src-tauri/src/extensions/diagnostics.rs
+@@ -0,0 +1,226 @@
++//! A read-only probe. Do not use read_mounts: managing extensions also migrates
++//! legacy settings, retires old files and recovers interrupted game installs.
++use super::{mounts, storage, word, DeviceInfo, Installed, Mount, Result, EDIT};
++use serde::Serialize;
++use sha2::{Digest, Sha256};
++use std::{
++    fs,
++    io::{self, Read},
++    path::Path,
++};
++use tauri::Manager;
++
++#[derive(Serialize)]
++pub struct Diagnostics {
++    token: String,
++    device: DeviceInfo,
++    installed: Vec<Installed>,
++    unrecognized: Vec<String>,
++    loader: String,
++    osos: String,
++    library: Library,
++}
++
++#[derive(Default, Serialize)]
++struct Library {
++    seed: bool,
++    snapshot: Option<Snapshot>,
++    damaged: Vec<&'static str>,
++}
++
++#[derive(Serialize)]
++struct Snapshot {
++    generation: u32,
++    tracks: u32,
++    albums: u32,
++    artists: u32,
++    slot: &'static str,
++}
++
++// The stamp binds a generation and source count to the CRC of the embedded
++// RDB1. The blob's own CRC omits its checksum word, not four zero bytes.
++fn snapshot(mut input: impl Read, slot: &'static str) -> Option<Snapshot> {
++    let mut stamp = [0u8; 44];
++    input.read_exact(&mut stamp[..4]).ok()?;
++    let size = match word(&stamp, 0)? {
++        0x32434e52 => 40, // RNC2
++        0x33434e52 => 44, // RNC3 adds seed size
++        _ => return None,
++    };
++    input.read_exact(&mut stamp[4..size]).ok()?;
++    if crc32fast::hash(&stamp[..size - 4]) != word(&stamp, size - 4)? {
++        return None;
++    }
++    let mut header = [0u8; 92];
++    input.read_exact(&mut header).ok()?;
++    let total = word(&header, 12)? as usize;
++    let tracks = word(&header, 24)?;
++    if &header[..4] != b"RDB1"
++        || word(&header, 4)? != 1
++        || word(&header, 8)? as usize != header.len()
++        || word(&header, 20)? != 0
++        || !(header.len()..=16 * 1024 * 1024).contains(&total)
++        || tracks > u16::MAX.into()
++        || tracks != word(&stamp, 8)?
++        || word(&header, 16)? != word(&stamp, size - 8)?
++    {
++        return None;
++    }
++    let mut crc = crc32fast::Hasher::new();
++    crc.update(&header[..16]);
++    crc.update(&header[20..]);
++    let mut left = total - header.len();
++    let mut chunk = [0; 32768];
++    while left != 0 {
++        let count = left.min(chunk.len());
++        input.read_exact(&mut chunk[..count]).ok()?;
++        crc.update(&chunk[..count]);
++        left -= count;
++    }
++    if crc.finalize() != word(&header, 16)? {
++        return None;
++    }
++    Some(Snapshot {
++        slot,
++        generation: word(&stamp, size - 12)?,
++        tracks,
++        albums: word(&header, 36)?,
++        artists: word(&header, 32)?,
++    })
++}
++
++fn library(root: &Path) -> Result<Library> {
++    let mut result = Library::default();
++    let Some(dir) = storage::checked_folder(root, "Reprise/Data/Extensions/renewos", false)? else {
++        return Ok(result);
++    };
++    result.seed = storage::file(&dir.join("library.db"));
++    for slot in ["catalog.db", "catalog.bak"] {
++        let path = dir.join(slot);
++        if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
++            continue;
++        }
++        if let Some(info) = storage::regular(&path)
++            .ok()
++            .and_then(|file| snapshot(file, slot))
++        {
++            if result
++                .snapshot
++                .as_ref()
++                .is_none_or(|old| info.generation.wrapping_sub(old.generation) as i32 > 0)
++            {
++                result.snapshot = Some(info);
++            }
++        } else {
++            result.damaged.push(slot);
++        }
++    }
++    Ok(result)
++}
++
++fn firmware_hashes(root: &Path) -> Result<(String, String)> {
++    let dir = storage::checked_folder(root, storage::FIRMWARE_FOLDER, false)?
++        .ok_or("No RenewOS firmware folder. Install RenewOS before creating a recovery point.")?;
++    let hash = |name: &str| -> Result<String> {
++        let mut file = storage::regular(&dir.join(name))?;
++        let mut digest = Sha256::new();
++        let count = io::copy(&mut file.by_ref().take(32 * 1024 * 1024 + 1), &mut digest)
++            .map_err(|e| e.to_string())?;
++        if count == 0 || count > 32 * 1024 * 1024 {
++            return Err(format!("Invalid firmware size: {name}"));
++        }
++        Ok(format!("{:x}", digest.finalize()))
++    };
++    Ok((hash("loader.bin")?, hash("reprise.bin")?))
++}
++
++fn inspect(mount: Mount) -> Result<Diagnostics> {
++    let (installed, unrecognized) = storage::scan(&mount.root)?;
++    let (loader, osos) = firmware_hashes(&mount.root)?;
++    Ok(Diagnostics {
++        token: mount.token,
++        device: mount.device,
++        installed,
++        unrecognized,
++        loader,
++        osos,
++        library: library(&mount.root)?,
++    })
++}
++
++#[tauri::command]
++pub async fn inspect_renewos() -> Result<Diagnostics> {
++    tauri::async_runtime::spawn_blocking(|| {
++        let _guard = EDIT.lock().map_err(|e| e.to_string())?;
++        let mount =
++            mounts::discover(&mounts::roots()?)?.ok_or("Mount one RenewOS iPod and try again.")?;
++        inspect(mount)
++    })
++    .await
++    .map_err(|e| e.to_string())?
++}
++
++#[tauri::command]
++pub async fn confirm_boot(
++    app: tauri::AppHandle,
++    token: String,
++    loader: String,
++    osos: String,
++) -> Result<String> {
++    tauri::async_runtime::spawn_blocking(move || {
++        let _guard = EDIT.lock().map_err(|e| e.to_string())?;
++        let mount = mounts::selected(&token)?;
++        let (current_loader, current_osos) = firmware_hashes(&mount.root)?;
++        if loader != current_loader || osos != current_osos {
++            return Err("Firmware changed. Check this iPod again.".into());
++        }
++        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
++        crate::install::recovery::confirm(&data, &loader, &osos).map_err(|e| e.to_string())
++    })
++    .await
++    .map_err(|e| e.to_string())?
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn catalog(generation: u32, tracks: u32) -> Vec<u8> {
++        let mut body = vec![0; 128];
++        for (off, value) in [(0, 0x31424452), (4, 1), (8, 92), (12, 128), (24, tracks)] {
++            body[off..off + 4].copy_from_slice(&value.to_le_bytes());
++        }
++        let crc = crc32fast::hash(&[&body[..16], &body[20..]].concat());
++        body[16..20].copy_from_slice(&crc.to_le_bytes());
++        let mut stamp: Vec<_> = [0x33434e52, 0, tracks, 0, 0, 0, 0, 0, generation, crc]
++            .into_iter()
++            .flat_map(u32::to_le_bytes)
++            .collect();
++        stamp.extend(crc32fast::hash(&stamp).to_le_bytes());
++        stamp.extend(body);
++        stamp
++    }
++
++    #[test]
++    fn read_only_probe_skips_a_torn_newest_slot_and_allows_no_seed() {
++        let tmp = tempfile::tempdir().unwrap();
++        let root = tmp.path();
++        assert!(library(root).unwrap().snapshot.is_none());
++        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
++        let dir = root.join("Reprise/Data/Extensions/renewos");
++        fs::create_dir_all(&dir).unwrap();
++        let first = catalog(u32::MAX, 24);
++        let mut second = catalog(0, 29);
++        fs::write(dir.join("catalog.db"), &first).unwrap();
++        fs::write(dir.join("catalog.bak"), &second).unwrap();
++        assert_eq!(library(root).unwrap().snapshot.unwrap().tracks, 29);
++        *second.last_mut().unwrap() ^= 1;
++        fs::write(dir.join("catalog.bak"), &second).unwrap();
++        let checked = library(root).unwrap();
++        assert_eq!(checked.snapshot.unwrap().tracks, 24);
++        assert!(!checked.seed);
++        assert_eq!(checked.damaged, ["catalog.bak"]);
++        assert_eq!(fs::read(dir.join("catalog.db")).unwrap(), first);
++        assert_eq!(fs::read(dir.join("catalog.bak")).unwrap(), second);
++    }
++}
 diff --git a/src-tauri/src/extensions/eject.rs b/src-tauri/src/extensions/eject.rs
 index cc024ae..beb7865 100644
 --- a/src-tauri/src/extensions/eject.rs
@@ -2539,10 +3531,31 @@ index 5958eff..9755e10 100644
              .read_to_end(&mut bytes)?;
          if bytes.len() as u64 != game.size || format!("{:x}", Sha256::digest(&bytes)) != game.sha256
 diff --git a/src-tauri/src/extensions/mod.rs b/src-tauri/src/extensions/mod.rs
-index e2f5d0c..2fe2cbe 100644
+index e2f5d0c..b09c6d3 100644
 --- a/src-tauri/src/extensions/mod.rs
 +++ b/src-tauri/src/extensions/mod.rs
-@@ -53,7 +53,10 @@ pub struct DeviceInfo {
+@@ -1,3 +1,4 @@
++pub(crate) mod diagnostics;
+ pub(crate) mod eject;
+ pub(crate) mod firmware;
+ pub(crate) mod games;
+@@ -44,6 +45,15 @@ pub(crate) fn sdk_floor(api: u32) -> Option<u32> {
+         .find(|&floor| api >= floor && api >> 16 == floor >> 16)
+ }
+ 
++/// One runtime policy for package migration, local writes and dependencies.
++pub(crate) fn compatible(sdk: u32, minimum: u32, target: u32, api: u32, firmware: u32) -> bool {
++    target == firmware
++        && sdk >> 16 == api >> 16
++        && minimum >> 16 == api >> 16
++        && minimum <= api
++        && sdk_floor(api).is_none_or(|floor| sdk >= floor)
++}
++
+ #[derive(Debug, Serialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct DeviceInfo {
+@@ -53,7 +63,10 @@ pub struct DeviceInfo {
      #[serde(skip)]
      retired_theme_packs: bool,
      eject_reboot: bool,
@@ -2554,7 +3567,7 @@ index e2f5d0c..2fe2cbe 100644
      revision: Option<String>,
      api: Option<String>,
      firmware_id: Option<String>,
-@@ -62,18 +65,14 @@ pub struct DeviceInfo {
+@@ -62,18 +75,18 @@ pub struct DeviceInfo {
  }
  
  impl DeviceInfo {
@@ -2574,19 +3587,67 @@ index e2f5d0c..2fe2cbe 100644
 -            && !semver::Version::parse(&self.repriseos)
 -                .is_ok_and(|v| v.cmp_precedence(&semver::Version::new(0, 3, 2)).is_gt())
 -        {
++        self.accepts(pkg.sdk, pkg.minimum, pkg.target)
++    }
++
++    fn accepts(&self, sdk: u32, minimum: u32, firmware: u32) -> bool {
 +        if !self.newer_than(semver::Version::new(0, 3, 2)) {
              return false;
          }
          match (&self.api, &self.firmware_id) {
-@@ -89,7 +88,7 @@ impl DeviceInfo {
-                     && sdk_floor(major << 16 | minor).is_none_or(|floor| pkg.sdk >= floor)
-                     && u32::from_str_radix(target, 16) == Ok(pkg.target)
+@@ -84,16 +97,28 @@ impl DeviceInfo {
+                 let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else {
+                     return false;
+                 };
+-                major == pkg.minimum >> 16
+-                    && minor >= (pkg.minimum & 0xffff)
+-                    && sdk_floor(major << 16 | minor).is_none_or(|floor| pkg.sdk >= floor)
+-                    && u32::from_str_radix(target, 16) == Ok(pkg.target)
++                u32::from_str_radix(target, 16)
++                    .is_ok_and(|id| compatible(sdk, minimum, firmware, major << 16 | minor, id))
              }
 -            _ => dev,
 +            _ => self.release.is_none(),
          }
      }
  }
+ 
++fn serialize_api<S: serde::Serializer>(
++    word: &u32,
++    serializer: S,
++) -> std::result::Result<S::Ok, S::Error> {
++    serializer.collect_str(&format_args!("{}.{}", word >> 16, word & 0xffff))
++}
++
++fn serialize_target<S: serde::Serializer>(
++    word: &u32,
++    serializer: S,
++) -> std::result::Result<S::Ok, S::Error> {
++    serializer.collect_str(&format_args!("{word:08x}"))
++}
++
+ #[derive(Serialize, Debug)]
+ pub struct Installed {
+     id: String,
+@@ -104,11 +129,13 @@ pub struct Installed {
+     #[serde(skip)]
+     path: PathBuf,
+     library: bool,
+-    /// The package's minimum API and target firmware, in catalog form.
+-    api: String,
+-    firmware_id: String,
+-    /// The SDK that packed it, in catalog form.
+-    sdk: String,
++    /// Keep native words while scanning; only the UI needs catalog strings.
++    #[serde(serialize_with = "serialize_api")]
++    api: u32,
++    #[serde(serialize_with = "serialize_target")]
++    firmware_id: u32,
++    #[serde(serialize_with = "serialize_api")]
++    sdk: u32,
+ }
+ 
+ #[derive(Serialize)]
 diff --git a/src-tauri/src/extensions/mounts.rs b/src-tauri/src/extensions/mounts.rs
 index 4293379..51f1736 100644
 --- a/src-tauri/src/extensions/mounts.rs
@@ -2619,7 +3680,7 @@ index 4293379..51f1736 100644
              }
              found = Some(mount);
 diff --git a/src-tauri/src/extensions/storage.rs b/src-tauri/src/extensions/storage.rs
-index 5067c37..2ce5a25 100644
+index 5067c37..0287844 100644
 --- a/src-tauri/src/extensions/storage.rs
 +++ b/src-tauri/src/extensions/storage.rs
 @@ -44,7 +44,7 @@ pub(super) fn file(path: &Path) -> bool {
@@ -2659,8 +3720,83 @@ index 5067c37..2ce5a25 100644
          return;
      }
      for name in ROOT_FIRMWARE_FILES {
+@@ -253,9 +255,9 @@ pub(super) fn scan(root: &Path) -> Result<(Vec<Installed>, Vec<String>)> {
+                     version: pkg.version,
+                     requires: pkg.requires,
+                     library: pkg.library,
+-                    api: super::api_text(pkg.minimum),
+-                    firmware_id: format!("{:08x}", pkg.target),
+-                    sdk: super::api_text(pkg.sdk),
++                    api: pkg.minimum,
++                    firmware_id: pkg.target,
++                    sdk: pkg.sdk,
+                     folder: which.into(),
+                     path,
+                 });
+@@ -269,6 +271,48 @@ pub(super) fn scan(root: &Path) -> Result<(Vec<Installed>, Vec<String>)> {
+     Ok((files, unrecognized))
+ }
+ 
++/// Check the actual installed libraries, not just catalog metadata. Follow
++/// path order and the first compatible copy, as the device does. The stack is
++/// iterative because a volume can contain arbitrary dependency graphs.
++fn require_libraries(
++    device: &DeviceInfo,
++    installed: &[Installed],
++    package: &super::package::Package,
++) -> Result<()> {
++    if !package.library
++        && installed
++            .iter()
++            .any(|file| file.requires.contains(&package.id))
++    {
++        return Err(format!("{} is required as a library", package.id));
++    }
++    if package.requires.is_empty() {
++        return Ok(());
++    }
++    let mut stack = vec![(package.id.as_str(), package.requires.iter())];
++    let mut loaded = std::collections::BTreeSet::new();
++    while let Some((id, dependencies)) = stack.last_mut() {
++        let Some(dep) = dependencies.next() else {
++            loaded.insert(*id);
++            stack.pop();
++            continue;
++        };
++        if loaded.contains(dep.as_str()) {
++            continue;
++        }
++        if stack.iter().any(|(active, _)| active == dep) {
++            return Err(format!("Circular library dependency: {dep}"));
++        }
++        let library = installed
++            .iter()
++            .find(|file| file.id == *dep && device.accepts(file.sdk, file.api, file.firmware_id))
++            .filter(|file| file.library)
++            .ok_or_else(|| format!("Missing compatible required library {dep}"))?;
++        stack.push((&library.id, library.requires.iter()));
++    }
++    Ok(())
++}
++
+ pub(super) fn write(mount: &Mount, request: WritePackage) -> Result<()> {
+     if request.data.len() > MAX_PACKAGE
+         || !valid_id(&request.id)
+@@ -281,11 +325,7 @@ pub(super) fn write(mount: &Mount, request: WritePackage) -> Result<()> {
+         return Err("Package identity or RVX compatibility does not match the device".into());
+     }
+     let installed = inventory(&mount.root)?;
+-    for dep in &pkg.requires {
+-        if !installed.iter().any(|e| e.id == *dep && e.library) {
+-            return Err(format!("Missing required library {dep}"));
+-        }
+-    }
++    require_libraries(&mount.device, &installed, &pkg)?;
+     let mut copies = installed
+         .iter()
+         .filter(|e| e.folder == PRIMARY && e.id == pkg.id);
 diff --git a/src-tauri/src/extensions/tests.rs b/src-tauri/src/extensions/tests.rs
-index 235c358..022f647 100644
+index 235c358..992ce3c 100644
 --- a/src-tauri/src/extensions/tests.rs
 +++ b/src-tauri/src/extensions/tests.rs
 @@ -13,7 +13,7 @@ fn image(version: &str) -> Vec<u8> {
@@ -2672,7 +3808,62 @@ index 235c358..022f647 100644
      bytes.extend(api.to_le_bytes());
      bytes.extend(0x660eb6ffu32.to_le_bytes());
      bytes
-@@ -401,7 +401,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+@@ -187,14 +187,10 @@ fn mounted_install_update_and_remove() {
+     let installed = inventory(root).unwrap();
+     let crossfeed = installed.iter().find(|i| i.id == "crossfeed").unwrap();
+     assert_eq!(crossfeed.version, "1.1.0");
+-    assert_eq!(
+-        (
+-            crossfeed.api.as_str(),
+-            crossfeed.firmware_id.as_str(),
+-            crossfeed.sdk.as_str()
+-        ),
+-        ("1.81", "660eb6ff", "1.97")
+-    );
++    let listed = serde_json::to_value(crossfeed).unwrap();
++    assert_eq!(listed["api"], "1.81");
++    assert_eq!(listed["firmware_id"], "660eb6ff");
++    assert_eq!(listed["sdk"], "1.97");
+     assert!(write(&mount, request("crossfeed", "1.2.0", 82, Some("dsp"))).is_err());
+     // A copy placed without the installer still reports the API it needs.
+     fs::write(
+@@ -205,7 +201,7 @@ fn mounted_install_update_and_remove() {
+     let installed = inventory(root).unwrap();
+     assert_eq!(
+         installed.iter().find(|i| i.id == "newer").unwrap().api,
+-        "1.84"
++        0x10054
+     );
+     fs::remove_file(dir.join("newer.rvx")).unwrap();
+     remove(&mount, "crossfeed", PRIMARY).unwrap();
+@@ -218,6 +214,26 @@ fn mounted_install_update_and_remove() {
+     assert_eq!(fs::read(dir.join("sample.rvx")).unwrap(), b"unrelated data");
+ }
+ 
++#[test]
++fn an_incompatible_or_cyclic_library_cannot_satisfy_an_install() {
++    let tmp = tempfile::tempdir().unwrap();
++    let root = tmp.path();
++    fs::create_dir_all(root.join("iPod_Control/Device")).unwrap();
++    fs::write(root.join("osos-cfw.bin"), image("Development")).unwrap();
++    fs::write(root.join("cfw-loader.bin"), vec![0; 0x25220]).unwrap();
++    let mount = inspect(root).unwrap().unwrap();
++    let dir = folder(root, PRIMARY, true).unwrap().unwrap();
++    for bad in [
++        request("dsp", "1.0.0", 90, None),
++        request("dsp", "1.0.0", 74, Some("dsp")),
++        request("dsp", "1.0.0", 74, Some("missing")),
++    ] {
++        fs::write(dir.join("dsp.rvx"), bad.data).unwrap();
++        assert!(write(&mount, request("crossfeed", "1.0.0", 78, Some("dsp"))).is_err());
++        assert!(!dir.join("crossfeed.rvx").exists());
++    }
++}
++
+ #[test]
+ fn optional_libraries_need_not_be_installed() {
+     let tmp = tempfile::tempdir().unwrap();
+@@ -401,7 +417,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
      fs::write(root.join("osos-cfw.bin"), image("0.4.0")).unwrap();
      fs::write(root.join("cfw-loader.bin"), vec![0; 0x25220]).unwrap();
      let old = probe(None).unwrap();
@@ -2681,7 +3872,7 @@ index 235c358..022f647 100644
      assert!(root.join("osos-cfw.bin").is_file());
  
      // The folder wins once it holds both files, and the root copies go.
-@@ -410,7 +410,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+@@ -410,7 +426,7 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
      assert!(probe(Some(&old.mounts)).is_none());
      fs::write(folder.join("loader.bin"), vec![0; 0x25220]).unwrap();
      let new = probe(Some(&old.mounts)).unwrap();
@@ -2690,7 +3881,7 @@ index 235c358..022f647 100644
      assert!(!root.join("osos-cfw.bin").exists());
      assert!(!root.join("cfw-loader.bin").exists());
      assert!(probe(Some(&new.mounts)).is_none());
-@@ -424,9 +424,23 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
+@@ -424,9 +440,23 @@ fn firmware_in_the_reprise_folder_lists_and_clears_the_root_files() {
      }
  }
  
@@ -2715,7 +3906,12 @@ index 235c358..022f647 100644
      let ext = parse(&request("sample", "1.0.0", 81, None).data).unwrap();
      assert!(dev.allows(&ext));
      for version in ["0.3.1", "0.3.2"] {
-@@ -547,11 +561,11 @@ fn layout_floor_refuses_packages_from_older_sdks() {
+@@ -543,15 +573,15 @@ fn layout_floor_refuses_packages_from_older_sdks() {
+     let mount = inspect(root).unwrap().unwrap();
+     assert!(write(&mount, packed("sample", "1.0.0", 82, 0x10058, None)).is_err());
+     write(&mount, packed("sample", "1.0.1", 82, 0x10059, None)).unwrap();
+-    assert_eq!(inventory(root).unwrap()[0].sdk, "1.89");
++    assert_eq!(inventory(root).unwrap()[0].sdk, 0x10059);
  }
  
  #[test]
@@ -2730,10 +3926,18 @@ index 235c358..022f647 100644
      for item in inventory(&m.root).unwrap() {
          println!("{} {} {}", item.folder, item.id, item.version);
 diff --git a/src-tauri/src/install/diagnostics.rs b/src-tauri/src/install/diagnostics.rs
-index 79f91d2..5310f2f 100644
+index 79f91d2..ce6c14c 100644
 --- a/src-tauri/src/install/diagnostics.rs
 +++ b/src-tauri/src/install/diagnostics.rs
-@@ -57,7 +57,7 @@ fn export(app: &AppHandle, session_log: &str, preview: bool) -> Result<Option<St
+@@ -12,6 +12,7 @@ const REPORTS: &[&str] = &[
+     "plan.json",
+     "bootloader.json",
+     "storage.json",
++    "extension-migration.json",
+     "nor.json",
+     "assembly.json",
+     "uploadLoader.json",
+@@ -57,7 +58,7 @@ fn export(app: &AppHandle, session_log: &str, preview: bool) -> Result<Option<St
          .dialog()
          .file()
          .set_title("Save debug ZIP")
@@ -2743,20 +3947,67 @@ index 79f91d2..5310f2f 100644
          .blocking_save_file()
      else {
 diff --git a/src-tauri/src/install/firmware.rs b/src-tauri/src/install/firmware.rs
-index 07abf16..489f8c2 100644
+index 07abf16..efa9c34 100644
 --- a/src-tauri/src/install/firmware.rs
 +++ b/src-tauri/src/install/firmware.rs
-@@ -127,7 +127,7 @@ pub(super) fn assemble(
+@@ -84,7 +84,7 @@ pub(super) fn assemble(
+     let osos = match fs::read(&cache_file) {
+         Ok(image) => {
+             job.emit("Verifying cached Apple firmware", None);
+-            ipsw.validate_plaintext(&image)?;
++            let image = ipsw.validate_plaintext(image)?;
+             job.emit("Using verified decrypted firmware", None);
+             image
+         }
+@@ -99,7 +99,7 @@ pub(super) fn assemble(
+             job.emit("Verifying decrypted Apple firmware", None);
+             let image = discard_if_invalid(&partial, ipsw.wrap_plaintext(&plaintext))?;
+             job.emit("Saving decrypted Apple firmware", None);
+-            save_or_keep(&cache_file, &image, &partial, &plaintext)?;
++            save_or_keep(&cache_file, image.bytes(), &partial, &plaintext)?;
+             image
+         }
+         Err(e) => return Err(e.into()),
+@@ -107,7 +107,7 @@ pub(super) fn assemble(
+     let cache_file = cache.join("aupd-2.0.5.bin");
+     let aupd = match fs::read(&cache_file) {
+         Ok(image) => {
+-            ipsw.validate_aupd_plaintext(&image)?;
++            let image = ipsw.validate_aupd_plaintext(image)?;
+             job.emit("Using verified decrypted Apple loader", None);
+             image
+         }
+@@ -119,22 +119,20 @@ pub(super) fn assemble(
+                 }
+                 job.progress_in("Decrypting Apple loader", aupd_band, p.completed, p.total)
+             })?;
+-            discard_if_invalid(&partial, ipsw.validate_aupd_plaintext(&plaintext))?;
+-            save_or_keep(&cache_file, &plaintext, &partial, &plaintext)?;
+-            plaintext
++            let image = discard_if_invalid(&partial, ipsw.validate_aupd_plaintext(plaintext))?;
++            save_or_keep(&cache_file, image.bytes(), &partial, image.bytes())?;
++            image
+         }
+         Err(e) => return Err(e.into()),
      };
-     job.emit("Validating Apple firmware", None);
-     let prepared = PreparedInputs::from_plaintext(ipsw, &osos, &aupd)?;
+-    job.emit("Validating Apple firmware", None);
+-    let prepared = PreparedInputs::from_plaintext(ipsw, &osos, &aupd)?;
 -    job.stage("assemble", "Preparing RepriseOS")?;
++    let prepared = PreparedInputs::from_plaintext(osos, aupd)?;
 +    job.stage("assemble", "Preparing RenewOS")?;
      let artifacts = assembly::assemble_with_hardware_policy(
          bundle,
-         &prepared.apple_inputs()?,
+-        &prepared.apple_inputs()?,
++        &prepared.into_apple_inputs()?,
+         nor,
+         hardware_policy,
+     )?;
+-    job.save_firmware(&artifacts)?;
+ 
+     Ok(artifacts)
+ }
 diff --git a/src-tauri/src/install/job/tests.rs b/src-tauri/src/install/job/tests.rs
-index dc1c3b3..67fcad3 100644
+index dc1c3b3..209d334 100644
 --- a/src-tauri/src/install/job/tests.rs
 +++ b/src-tauri/src/install/job/tests.rs
 @@ -5,7 +5,7 @@ fn job(state: &InstallState) -> Job<'_> {
@@ -2768,7 +4019,61 @@ index dc1c3b3..67fcad3 100644
      let directory = backup_directory(&std::env::temp_dir(), device.as_bytes()).unwrap();
      Job::new(state, Channel::new(|_| Ok(())), directory, operation).unwrap()
  }
-@@ -172,7 +172,7 @@ fn outcomes_preserve_result_files_and_recovery_details() {
+@@ -40,6 +40,53 @@ fn bootloader_handoff_honors_pending_cancellation_and_closes_further_requests()
+     fs::remove_dir_all(directory).unwrap();
+ }
+ 
++#[test]
++fn upload_cancellation_ends_before_the_first_write_and_never_reopens() {
++    for step in ["hash", "launch", "prepare"] {
++        let state = InstallState::default();
++        state.cancellation.lock().unwrap().allowed = true;
++        let mut run = job(&state);
++        let directory = run.directory.clone();
++        assert!(state.cancellation.lock().unwrap().request());
++        let error = run.upload_boundary(step).unwrap_err();
++        let failure = run
++            .finish(Err(error.into()))
++            .err()
++            .unwrap()
++            .downcast::<InstallFailure>()
++            .unwrap();
++        assert!(failure.cancelled && !failure.partial_upload);
++        fs::remove_dir_all(directory).unwrap();
++    }
++
++    let state = InstallState::default();
++    state.cancellation.lock().unwrap().allowed = true;
++    let mut run = job(&state);
++    let directory = run.directory.clone();
++    run.upload_boundary("prepare").unwrap();
++    for stage in [
++        "uploadLoader",
++        "uploadOsos",
++        "uploadExtensions",
++        "uploadExtensions",
++    ] {
++        assert!(!state.cancellation.lock().unwrap().request());
++        run.stage(stage, "Next file").unwrap();
++        run.upload_boundary("prepare").unwrap();
++        assert!(!run.cancellable);
++    }
++    let error = reprise_device::Error::TimedOut("DFU return timed out".into());
++    let failure = run
++        .finish(Err(error.into()))
++        .err()
++        .unwrap()
++        .downcast::<InstallFailure>()
++        .unwrap();
++    assert!(failure.device_stopped && failure.partial_upload && !failure.cancelled);
++    assert!(failure.detail.contains("before booting RenewOS"));
++    fs::remove_dir_all(directory).unwrap();
++}
++
+ #[test]
+ fn file_removal_closes_cancelling_without_counting_as_a_handoff() {
+     let state = InstallState::default();
+@@ -172,7 +219,7 @@ fn outcomes_preserve_result_files_and_recovery_details() {
  #[test]
  fn backup_never_overwrites_a_previous_file() {
      let directory = std::env::temp_dir().join(format!(
@@ -2777,7 +4082,7 @@ index dc1c3b3..67fcad3 100644
          SystemTime::now()
              .duration_since(UNIX_EPOCH)
              .unwrap()
-@@ -188,7 +188,7 @@ fn backup_never_overwrites_a_previous_file() {
+@@ -188,7 +235,7 @@ fn backup_never_overwrites_a_previous_file() {
  
  #[test]
  fn nor_snapshots_are_reused_verified_and_separated_by_device_and_content() {
@@ -2786,29 +4091,123 @@ index dc1c3b3..67fcad3 100644
      let state = InstallState::default();
      let make_job = |device: &[u8]| {
          Job::new(
-@@ -255,7 +255,7 @@ fn nor_snapshots_are_reused_verified_and_separated_by_device_and_content() {
+@@ -253,48 +300,6 @@ fn nor_snapshots_are_reused_verified_and_separated_by_device_and_content() {
+     fs::remove_dir_all(root).unwrap();
+ }
  
- #[test]
- fn firmware_is_replaced_per_device_while_run_reports_remain() {
+-#[test]
+-fn firmware_is_replaced_per_device_while_run_reports_remain() {
 -    let root = backup_directory(&std::env::temp_dir(), b"reprise-firmware-test").unwrap();
-+    let root = backup_directory(&std::env::temp_dir(), b"renewos-firmware-test").unwrap();
+-    let state = InstallState::default();
+-    let mut artifacts = Artifacts {
+-        osos: b"first".to_vec(),
+-        companion: b"companion".to_vec(),
+-        nor_installer: b"installer".to_vec(),
+-    };
+-    let mut reports = Vec::new();
+-    for (device, osos) in [
+-        (b"a", b"first".as_slice()),
+-        (b"b", b"other"),
+-        (b"a", b"latest"),
+-    ] {
+-        let job = Job::new(
+-            &state,
+-            Channel::new(|_| Ok(())),
+-            backup_directory(&root, device).unwrap(),
+-            "install",
+-        )
+-        .unwrap();
+-        artifacts.osos = osos.to_vec();
+-        job.save_firmware(&artifacts).unwrap();
+-        assert!(!job.directory.join("firmware").exists());
+-        reports.push(job.directory.join("assembly.json"));
+-    }
+-    assert_eq!(
+-        fs::read(root.join("backups/61/firmware/reprise.bin")).unwrap(),
+-        b"latest"
+-    );
+-    assert_eq!(
+-        fs::read(root.join("backups/62/firmware/reprise.bin")).unwrap(),
+-        b"other"
+-    );
+-    for report in reports {
+-        let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+-        assert!(json["files"]["reprise.bin"]["sha256"].is_string());
+-    }
+-    fs::remove_dir_all(root).unwrap();
+-}
+-
+ #[test]
+ fn update_plan_and_completion_are_preserved_in_support_logs() {
      let state = InstallState::default();
-     let mut artifacts = Artifacts {
-         osos: b"first".to_vec(),
-@@ -357,7 +357,7 @@ fn a_kept_files_uninstall_plans_without_the_removal_phase() {
+@@ -356,8 +361,10 @@ fn a_kept_files_uninstall_plans_without_the_removal_phase() {
+         .lines()
          .map(|line| serde_json::from_str(line).unwrap())
          .collect();
-     assert!(events.iter().any(|event| event["detail"]
+-    assert!(events.iter().any(|event| event["detail"]
 -        == "UNINSTALL: keeping RepriseOS files; restoring Apple's bootloader"));
-+        == "UNINSTALL: keeping RenewOS files; restoring Apple's bootloader"));
++    assert!(events
++        .iter()
++        .any(|event| event["detail"]
++            == "UNINSTALL: keeping RenewOS files; restoring Apple's bootloader"));
      // Without the removal phase the backup ends just short of the handoff's share.
      let handoff = events.last().unwrap();
      assert_eq!(handoff["stage"], "bootloader");
 diff --git a/src-tauri/src/install/job.rs b/src-tauri/src/install/job.rs
-index caa7b02..08fd3c4 100644
+index caa7b02..81fdaf2 100644
 --- a/src-tauri/src/install/job.rs
 +++ b/src-tauri/src/install/job.rs
-@@ -237,7 +237,7 @@ impl<'a> Job<'a> {
+@@ -1,5 +1,5 @@
+ use super::{firmware::DecryptKept, InstallState, Result};
+-use reprise_bundle::assembly::{Artifacts, BootloaderAction};
++use reprise_bundle::assembly::BootloaderAction;
+ use reprise_device::{Identity, NorDump, SysCfg, NOR_SIZE};
+ use serde::Serialize;
+ use std::{
+@@ -80,6 +80,8 @@ pub struct InstallFailure {
+     kept_percent: Option<usize>,
+     /// The job stopped because the user cancelled while cancelling was allowed.
+     cancelled: bool,
++    /// The first file may have been published, but the full set is not verified.
++    partial_upload: bool,
+ }
+ 
+ impl InstallFailure {
+@@ -92,6 +94,7 @@ impl InstallFailure {
+             device_stopped: false,
+             kept_percent: None,
+             cancelled: false,
++            partial_upload: false,
+         }
+     }
+ }
+@@ -140,6 +143,8 @@ pub(super) struct Job<'a> {
+     /// What an uninstall could not delete; reported with the result.
+     pub(super) leftovers: Vec<&'static str>,
+     pub(super) check_extensions: bool,
++    partial_upload: bool,
++    cancellation_observed: std::cell::Cell<bool>,
+     /// The iPod took over: it is receiving a bootloader image or a restart request.
+     handed_off: bool,
+     started: Instant,
+@@ -188,6 +193,8 @@ impl<'a> Job<'a> {
+             bootloader_action: None,
+             leftovers: Vec::new(),
+             check_extensions: false,
++            partial_upload: false,
++            cancellation_observed: std::cell::Cell::new(false),
+             handed_off: false,
+             started: Instant::now(),
+             weights,
+@@ -198,6 +205,7 @@ impl<'a> Job<'a> {
+     }
+ 
+     fn cancelled_error(&self) -> Box<dyn std::error::Error + Send + Sync> {
++        self.cancellation_observed.set(true);
+         if self.operation == Some("uninstall") {
+             "Uninstall cancelled.".into()
+         } else {
+@@ -237,7 +245,7 @@ impl<'a> Job<'a> {
                      "UPDATE: bootloader matches package; updating disk files only"
                  }
                  BootloaderAction::Install => {
@@ -2817,7 +4216,7 @@ index caa7b02..08fd3c4 100644
                  }
                  BootloaderAction::Upgrade => {
                      "UPDATE: bootloader differs from package; installing new bootloader after a fresh NOR backup"
-@@ -266,11 +266,11 @@ impl<'a> Job<'a> {
+@@ -266,11 +274,11 @@ impl<'a> Job<'a> {
          )?;
          self.emit(
              match (apple_bootloader, keep_files) {
@@ -2832,7 +4231,62 @@ index caa7b02..08fd3c4 100644
              },
              None,
          );
-@@ -501,9 +501,9 @@ impl<'a> Job<'a> {
+@@ -474,17 +482,44 @@ impl<'a> Job<'a> {
+         Ok(None)
+     }
+ 
+-    pub(super) fn save_firmware(&self, artifacts: &Artifacts) -> Result<()> {
+-        let staged = self.directory.join("firmware");
+-        let report = artifacts.write(&staged)?;
+-        let latest = self.device_directory.join("firmware");
+-        match fs::remove_dir_all(&latest) {
+-            Ok(()) => {}
+-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+-            Err(error) => return Err(error.into()),
++    pub(super) fn plan_recovery(&mut self, digest: &str) -> Result<()> {
++        self.operation = Some("recovery");
++        self.bootloader_action = Some(BootloaderAction::Keep);
++        for phase in ["backup", "decrypt", "assemble"] {
++            self.set_weight(phase, 0);
+         }
+-        fs::rename(staged, latest)?;
+-        self.save_json("assembly.json", &report)
++        self.save_json(
++            "plan.json",
++            &serde_json::json!({
++                "operation": "recovery", "confirmed": digest,
++                "bootloader_action": BootloaderAction::Keep,
++            }),
++        )?;
++        self.emit(
++            "Restoring confirmed disk firmware only. NOR and extensions are unchanged.",
++            None,
++        );
++        Ok(())
++    }
++
++    /// `prepare` precedes START, even on the first file. Once it wins the
++    /// cancellation lock, stay committed across helpers and the receipt.
++    pub(super) fn upload_boundary(&mut self, step: &str) -> reprise_device::Result<()> {
++        let result = match step {
++            "hash" | "launch" => self.check(),
++            "prepare" if self.cancellable => self
++                .stop_cancelling(
++                    "uploadLoader",
++                    "Writing RenewOS files. Keep the iPod connected.",
++                )
++                .map(|()| self.partial_upload = true),
++            _ => return Ok(()),
++        };
++        result.map_err(|e| reprise_device::Error::Invalid(e.to_string()))
++    }
++
++    pub(super) fn files_verified(&mut self) {
++        self.partial_upload = false;
+     }
+ 
+     pub(super) fn begin_bootloader(&mut self) -> Result<()> {
+@@ -501,9 +536,9 @@ impl<'a> Job<'a> {
  
      /// File removal cannot be cancelled: once files are gone the bootloader has
      /// to be restored, and a cancel between the two would leave the iPod with
@@ -2844,12 +4298,64 @@ index caa7b02..08fd3c4 100644
      }
  
      fn begin_handoff(&mut self, stage: &str, detail: &str) -> Result<()> {
+@@ -562,6 +597,8 @@ impl<'a> Job<'a> {
+                 // After the handoff the iPod may be installing the bootloader.
+                 let next = if self.handed_off {
+                     "Leave the iPod connected until it restarts."
++                } else if self.partial_upload {
++                    "Files may be incomplete. Re-enter DFU and repeat the complete installation before booting RenewOS."
+                 } else {
+                     "Re-enter DFU before retrying."
+                 };
+@@ -575,7 +612,12 @@ impl<'a> Job<'a> {
+                 let _ = self.journal.sync_all();
+                 let _ = save_json(
+                     &self.directory.join("result.json"),
+-                    &serde_json::json!({"state": "failed", "operation": self.operation, "bootloader_action": self.bootloader_action, "stage": self.stage, "detail": detail}),
++                    &serde_json::json!({
++                        "state": "failed", "operation": self.operation,
++                        "bootloader_action": self.bootloader_action, "stage": self.stage,
++                        "detail": detail, "partial_upload": self.partial_upload,
++                        "cancelled": self.cancellation_observed.get(),
++                    }),
+                 );
+                 if let Ok(mut directory) = self.state.failed_directory.lock() {
+                     *directory = Some(self.directory.clone());
+@@ -587,20 +629,21 @@ impl<'a> Job<'a> {
+                     stage: Some(self.stage.clone()),
+                     device_stopped: device_stopped(&*error),
+                     kept_percent: kept.map(|kept| kept.percent),
+-                    cancelled: self
+-                        .state
+-                        .cancellation
+-                        .lock()
+-                        .is_ok_and(|cancellation| cancellation.requested),
++                    cancelled: self.cancellation_observed.get(),
++                    partial_upload: self.partial_upload,
+                 }))
+             }
+         }
+     }
+ }
+ 
+-pub(super) fn backup_directory(data: &Path, hardware_id: &[u8]) -> Result<PathBuf> {
++pub(super) fn device_directory(data: &Path, hardware_id: &[u8]) -> PathBuf {
+     let device_key: String = hardware_id.iter().map(|b| format!("{b:02x}")).collect();
+-    let backups = data.join("backups").join(device_key);
++    data.join("backups").join(device_key)
++}
++
++pub(super) fn backup_directory(data: &Path, hardware_id: &[u8]) -> Result<PathBuf> {
++    let backups = device_directory(data, hardware_id);
+     fs::create_dir_all(&backups)?;
+     let directory = backups.join(
+         SystemTime::now()
 diff --git a/src-tauri/src/install/migration/tests/renewos.rs b/src-tauri/src/install/migration/tests/renewos.rs
 new file mode 100644
-index 0000000..b81ce15
+index 0000000..530ee88
 --- /dev/null
 +++ b/src-tauri/src/install/migration/tests/renewos.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,382 @@
 +use super::*;
 +use reprise_bundle::{sha256, Asset, Component, Manifest, Purpose};
 +use reprise_device::firmware::Compatibility;
@@ -3093,7 +4599,14 @@ index 0000000..b81ce15
 +    let fresh: BTreeMap<_, _> = CORE
 +        .iter()
 +        .copied()
-+        .chain(["library_sorting", "playback_log", "renewos", "usb_debug", "codec", "flac"])
++        .chain([
++            "library_sorting",
++            "playback_log",
++            "renewos",
++            "usb_debug",
++            "codec",
++            "flac",
++        ])
 +        .map(|key| {
 +            (
 +                format!("/Reprise/Extensions/{}.rvx", key.replace('_', "-")),
@@ -3194,9 +4707,24 @@ index 0000000..b81ce15
 +            .unwrap();
 +    let inventory = ExtensionInventory::default();
 +    let fresh = plan(&bundle, Some(&inventory), None).unwrap();
-+    assert_eq!(fresh.files.len(), 16);
++    let components = &bundle.manifest().components;
++    let expected = |upgrade: bool| {
++        components["extensions"]
++            .files
++            .keys()
++            .filter(|key| !upgrade || matches!(key.as_str(), "album_artists" | "playback_queue"))
++            .chain(components["renewos_assets"].files.keys())
++            .map(|key| {
++                if key == "theme" {
++                    (THEME_PATH.into(), true)
++                } else {
++                    (format!("{PRIMARY}{}.rvx", key.replace('_', "-")), false)
++                }
++            })
++            .collect::<BTreeMap<_, _>>()
++    };
++    assert_eq!(planned(&fresh), expected(false));
 +    assert!(fresh.record);
-+    assert!(fresh.files.iter().any(|file| file.name == "clicker_modes"));
 +
 +    let repeat = plan(
 +        &bundle,
@@ -3207,42 +4735,57 @@ index 0000000..b81ce15
 +        None,
 +    )
 +    .unwrap();
-+    assert_eq!(repeat.files.len(), 9);
++    assert_eq!(planned(&repeat), expected(true));
 +    assert!(!repeat.record);
-+    assert!(repeat
-+        .files
-+        .iter()
-+        .any(|file| file.destination == THEME_PATH));
 +}
 diff --git a/src-tauri/src/install/migration.rs b/src-tauri/src/install/migration.rs
-index 6152466..b6ad99a 100644
+index 6152466..77b00c6 100644
 --- a/src-tauri/src/install/migration.rs
 +++ b/src-tauri/src/install/migration.rs
-@@ -1,10 +1,22 @@
+@@ -1,10 +1,17 @@
 -use super::{transfer::Upload, Result};
+-use crate::extensions::package::{parse, Package};
 +use super::{private_assets::PrivateAssets, transfer::Upload, Result};
- use crate::extensions::package::{parse, Package};
++use crate::extensions::{
++    compatible,
++    package::{parse, Package},
++};
  use reprise_bundle::VerifiedBundle;
  use reprise_device::{DiskExtension, ExtensionInventory, UploadOptions};
  use std::collections::BTreeSet;
  
  const PRIMARY: &str = "/Reprise/Extensions/";
 +const LEGACY: &str = "/Revola/Extensions/";
-+const MANAGED: &[&str] = &[
-+    "appearance",
-+    "renewos",
-+    "usb-debug",
-+    "codec",
-+    "flac",
-+    "album-artists",
-+    "library-sorting",
-+    "playback-log",
-+    "playback-queue",
-+];
++// Only these core defaults are updated after the initial migration. All
++// extension packages in the verified RenewOS assets travel with the shell.
++const MANAGED_CORE: &[&str] = &["appearance", "album-artists", "playback-queue"];
  
  // The core advertises its service API and firmware ID in the compiled recipe data.
  fn target(bundle: &VerifiedBundle) -> Result<(u32, u32)> {
-@@ -59,9 +71,42 @@ fn destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool
+@@ -13,6 +20,7 @@ fn target(bundle: &VerifiedBundle) -> Result<(u32, u32)> {
+         .ok_or_else(|| "Firmware lacks an RVX capability record".into())
+ }
+ 
++#[derive(Default)]
+ pub(super) struct Migration<'a> {
+     pub files: Vec<Upload<'a>>,
+     pub record: bool,
+@@ -20,14 +28,6 @@ pub(super) struct Migration<'a> {
+     pub summary: Vec<String>,
+ }
+ 
+-fn compatible(sdk: u32, minimum: u32, target: u32, api: u32, firmware: u32) -> bool {
+-    target == firmware
+-        && sdk >> 16 == api >> 16
+-        && minimum >> 16 == api >> 16
+-        && minimum <= api
+-        && crate::extensions::sdk_floor(api).is_none_or(|floor| sdk >= floor)
+-}
+-
+ fn destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool)> {
+     let mut matches = inventory
+         .files
+@@ -59,39 +59,81 @@ fn destination(id: &str, inventory: &ExtensionInventory) -> Result<(String, bool
      Err("No free filename for bundled extension".into())
  }
  
@@ -3283,14 +4826,18 @@ index 6152466..b6ad99a 100644
      inventory: Option<&ExtensionInventory>,
 +    private: Option<&'a PrivateAssets>,
  ) -> Result<Migration<'a>> {
-     let mut migration = Migration {
-         files: vec![],
-@@ -72,26 +117,35 @@ pub(super) fn plan<'a>(
+-    let mut migration = Migration {
+-        files: vec![],
+-        summary: vec![],
+-        record: false,
+-        check_extensions: false,
+-    };
++    let mut migration = Migration::default();
      let Some(component) = bundle.manifest().components.get("extensions") else {
          return Ok(migration);
      };
 +    let renewos = bundle.manifest().components.get("renewos_assets");
-+    let managed = |id: &str| renewos.is_some() && MANAGED.contains(&id);
++    let mut managed = BTreeSet::new();
      let inventory = inventory.ok_or("This firmware migration needs an extension inventory")?;
      let (api, firmware) = target(bundle)?;
      let allowed = |f: &DiskExtension| compatible(f.sdk, f.minimum, f.target, api, firmware);
@@ -3329,21 +4876,26 @@ index 6152466..b6ad99a 100644
 +            if pkg.library {
 +                libraries.insert(pkg.id.clone());
 +            }
++            if renewos.is_some()
++                && (group == "renewos_assets" || MANAGED_CORE.contains(&pkg.id.as_str()))
++            {
++                managed.insert(pkg.id.clone());
++            }
 +            defaults.push((key, data, pkg));
          }
 -        defaults.push((key, data, pkg));
      }
      for (_, _, pkg) in &defaults {
          for lib in &pkg.requires {
-@@ -107,6 +161,7 @@ pub(super) fn plan<'a>(
+@@ -107,6 +149,7 @@ pub(super) fn plan<'a>(
                  .summary
                  .push(format!("Preserving unrecognized file {}", old.path));
          } else if !allowed(old)
-+            && !managed(&old.id)
++            && !managed.contains(&old.id)
              && (inventory.migrated || !defaults.iter().any(|(_, _, p)| p.id == old.id))
          {
              migration.check_extensions = true;
-@@ -120,17 +175,23 @@ pub(super) fn plan<'a>(
+@@ -120,17 +163,23 @@ pub(super) fn plan<'a>(
          migration
              .summary
              .push("Core extensions were already migrated.".into());
@@ -3358,7 +4910,7 @@ index 6152466..b6ad99a 100644
 -            continue;
 -        }
 -        let (path, overwrite) = destination(&pkg.id, inventory)?;
-+        let (path, overwrite) = if managed(&pkg.id) {
++        let (path, overwrite) = if managed.contains(&pkg.id) {
 +            managed_destination(&pkg.id, inventory)?
 +        } else {
 +            if inventory.migrated {
@@ -3375,7 +4927,7 @@ index 6152466..b6ad99a 100644
          let verb = if overwrite { "Replacing" } else { "Installing" };
          migration
              .summary
-@@ -143,22 +204,43 @@ pub(super) fn plan<'a>(
+@@ -143,22 +192,43 @@ pub(super) fn plan<'a>(
              bytes: data,
          });
      }
@@ -3423,7 +4975,7 @@ index 6152466..b6ad99a 100644
          assert_eq!(fresh.files.len(), 10);
          assert!(fresh.record);
          assert!(!fresh.check_extensions);
-@@ -177,7 +259,7 @@ mod tests {
+@@ -177,7 +247,7 @@ mod tests {
              file("/Reprise/Extensions/HOMEBREW.rvx", "", 0),
              file("/Reprise/Extensions/custom.rvx", "third-party", 0x20001),
          ];
@@ -3432,7 +4984,7 @@ index 6152466..b6ad99a 100644
          assert_eq!(migrated.files.len(), 9);
          let eq = migrated
              .files
-@@ -195,7 +277,7 @@ mod tests {
+@@ -195,7 +265,7 @@ mod tests {
          assert_eq!(hb.destination, "/Reprise/Extensions/homebrew-bundled-1.rvx");
          assert!(migrated.summary.iter().any(|s| s.contains("custom.rvx")));
          inventory.migrated = true;
@@ -3576,26 +5128,331 @@ index 0000000..d13bf20
 +        assert_eq!(assets.extra_disk_bytes(19).unwrap(), 12);
 +    }
 +}
+diff --git a/src-tauri/src/install/recovery.rs b/src-tauri/src/install/recovery.rs
+new file mode 100644
+index 0000000..6019e80
+--- /dev/null
++++ b/src-tauri/src/install/recovery.rs
+@@ -0,0 +1,271 @@
++//! A USB transfer is not proof of boot. A recovery point needs both a successful
++//! install receipt and a later, user-confirmed boot with matching mounted bytes.
++use super::{job, Result};
++use reprise_bundle::{assembly::Artifacts, sha256};
++use reprise_device::{BootloaderFingerprint, Identity};
++use serde::{Deserialize, Serialize};
++use std::{
++    fs,
++    io::Write,
++    path::{Path, PathBuf},
++};
++
++#[derive(Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Candidate {
++    identity: serde_json::Value,
++    bootloader: BootloaderFingerprint,
++    version: String,
++    bundle: String,
++    loader: String,
++    osos: String,
++}
++
++#[derive(Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Confirmation {
++    run: u128,
++    digest: String,
++}
++
++#[derive(Serialize)]
++pub(crate) struct Offer {
++    pub digest: String,
++    version: String,
++    osos: String,
++}
++
++pub(crate) struct Pair {
++    pub loader: Vec<u8>,
++    pub osos: Vec<u8>,
++}
++
++pub(super) fn archive(
++    run: &Path,
++    identity: &Identity,
++    bootloader: &BootloaderFingerprint,
++    version: &str,
++    bundle: &str,
++    artifacts: &Artifacts,
++) -> Result<()> {
++    // Never replace the previous assembly, including when a new run fails.
++    let report = artifacts.write(&run.join("firmware"))?;
++    job::save_json(&run.join("assembly.json"), &report)?;
++    let candidate = Candidate {
++        identity: serde_json::to_value(identity)?,
++        bootloader: bootloader.clone(),
++        version: version.into(),
++        bundle: bundle.into(),
++        loader: report.files["loader.bin"].sha256.clone(),
++        osos: report.files["reprise.bin"].sha256.clone(),
++    };
++    job::save_json(&run.join("candidate.json"), &candidate)
++}
++
++fn read_json(path: &Path) -> Result<serde_json::Value> {
++    Ok(serde_json::from_slice(&fs::read(path)?)?)
++}
++
++fn verify_receipts(run: &Path, candidate: &Candidate) -> Result<()> {
++    let result = read_json(&run.join("result.json"))?;
++    if !matches!(
++        result["state"].as_str(),
++        Some("installer_sent" | "files_updated")
++    ) || read_json(&run.join("inputs.json"))?["bundle"] != candidate.bundle
++        || read_json(&run.join("device.json"))?["identity"] != candidate.identity
++    {
++        return Err("No matching successful install for this iPod.".into());
++    }
++    for (name, destination, digest) in [
++        (
++            "uploadLoader.json",
++            "/Reprise/Firmware/loader.bin",
++            &candidate.loader,
++        ),
++        (
++            "uploadOsos.json",
++            "/Reprise/Firmware/reprise.bin",
++            &candidate.osos,
++        ),
++    ] {
++        let report = read_json(&run.join(name))?;
++        if report["destination"] != destination || report["sha256"] != *digest {
++            return Err("Firmware transfer report does not match this recovery point.".into());
++        }
++    }
++    Ok(())
++}
++
++fn read_verified(path: &Path, digest: &str) -> Result<Vec<u8>> {
++    let meta = fs::symlink_metadata(path)?;
++    if !meta.is_file() || meta.len() == 0 || meta.len() > 32 * 1024 * 1024 {
++        return Err("Invalid recovery image.".into());
++    }
++    let bytes = fs::read(path)?;
++    if sha256(&bytes) != digest {
++        return Err("Saved firmware failed its SHA-256 check.".into());
++    }
++    Ok(bytes)
++}
++
++fn read_pair(run: &Path, candidate: &Candidate) -> Result<Pair> {
++    verify_receipts(run, candidate)?;
++    let files = run.join("firmware");
++    Ok(Pair {
++        loader: read_verified(&files.join("loader.bin"), &candidate.loader)?,
++        osos: read_verified(&files.join("reprise.bin"), &candidate.osos)?,
++    })
++}
++
++/// Only use local run names. Neither the mounted volume nor IPC supplies a path.
++fn candidates(data: &Path) -> Result<Vec<(u128, PathBuf)>> {
++    let mut runs = Vec::new();
++    let backups = data.join("backups");
++    if !backups.try_exists()? {
++        return Ok(runs);
++    }
++    for device in fs::read_dir(backups)? {
++        let device = device?;
++        if !device.file_type()?.is_dir() {
++            continue;
++        }
++        for run in fs::read_dir(device.path())? {
++            let run = run?;
++            if let Ok(number) = run.file_name().to_string_lossy().parse::<u128>() {
++                if run.file_type()?.is_dir() && run.path().join("candidate.json").is_file() {
++                    runs.push((number, run.path()));
++                }
++            }
++        }
++    }
++    runs.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
++    Ok(runs)
++}
++
++pub(crate) fn confirm(data: &Path, loader: &str, osos: &str) -> Result<String> {
++    for (number, run) in candidates(data)? {
++        let bytes = fs::read(run.join("candidate.json"))?;
++        let candidate: Candidate = serde_json::from_slice(&bytes)?;
++        if candidate.loader != loader
++            || candidate.osos != osos
++            || !run.join("result.json").is_file()
++        {
++            continue;
++        }
++        if read_json(&run.join("result.json"))?["state"] == "failed" {
++            continue;
++        }
++        read_pair(&run, &candidate)?;
++        let confirmed = Confirmation {
++            run: number,
++            digest: sha256(&bytes),
++        };
++        let device = run.parent().unwrap();
++        let mut tmp = tempfile::NamedTempFile::new_in(device)?;
++        tmp.write_all(&serde_json::to_vec(&confirmed)?)?;
++        tmp.as_file().sync_all()?;
++        tmp.persist(device.join("confirmed.json"))?;
++        return Ok(candidate.version);
++    }
++    Err(
++        "These firmware files do not match a successful installation saved on this computer."
++            .into(),
++    )
++}
++
++pub(crate) fn load(
++    data: &Path,
++    identity: &Identity,
++) -> Result<Option<(Offer, BootloaderFingerprint, Pair)>> {
++    let device = job::device_directory(data, &identity.hardware_id);
++    let path = device.join("confirmed.json");
++    if !path.try_exists()? {
++        return Ok(None);
++    }
++    let confirmed: Confirmation = serde_json::from_slice(&fs::read(path)?)?;
++    let run = device.join(confirmed.run.to_string());
++    let bytes = fs::read(run.join("candidate.json"))?;
++    if sha256(&bytes) != confirmed.digest {
++        return Err("The confirmed recovery record changed.".into());
++    }
++    let candidate: Candidate = serde_json::from_slice(&bytes)?;
++    if candidate.identity != serde_json::to_value(identity)? {
++        return Err("Recovery point belongs to another iPod.".into());
++    }
++    candidate.bootloader.validate()?;
++    let pair = read_pair(&run, &candidate)?;
++    Ok(Some((
++        Offer {
++            digest: confirmed.digest,
++            version: candidate.version,
++            osos: candidate.osos,
++        },
++        candidate.bootloader,
++        pair,
++    )))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn a_confirmed_boot_survives_other_runs_but_not_corruption_or_a_device_change() {
++        let temp = tempfile::tempdir().unwrap();
++        let data = temp.path();
++        let identity = Identity {
++            model: "MC293".into(),
++            serial: "TEST".into(),
++            hardware_id: [12; 16],
++            hardware_version: 0x130300,
++            recorded_firmware: "2.0.5".into(),
++        };
++        let fingerprint = BootloaderFingerprint::from_code(&[1; 64], 0);
++        let save_run =
++            |image: &[u8], state| {
++                let run = job::backup_directory(data, &identity.hardware_id).unwrap();
++                let artifacts = Artifacts {
++                    companion: b"device-specific".to_vec(),
++                    osos: image.to_vec(),
++                    nor_installer: vec![1],
++                };
++                archive(&run, &identity, &fingerprint, "2.1", "bundle", &artifacts).unwrap();
++                job::save_json(&run.join("device.json"), &json!({"identity": identity})).unwrap();
++                job::save_json(&run.join("inputs.json"), &json!({"bundle": "bundle"})).unwrap();
++                job::save_json(&run.join("result.json"), &json!({"state": state})).unwrap();
++                for (name, dest, bytes) in [
++                    (
++                        "uploadLoader.json",
++                        "loader.bin",
++                        artifacts.companion.as_slice(),
++                    ),
++                    ("uploadOsos.json", "reprise.bin", image),
++                ] {
++                    job::save_json(&run.join(name), &json!({
++                    "sha256": sha256(bytes), "destination": format!("/Reprise/Firmware/{dest}")
++                })).unwrap();
++                }
++                run
++            };
++        let loader = sha256(b"device-specific");
++        let osos = sha256(b"first");
++        let run = save_run(b"first", "files_updated");
++        assert!(load(data, &identity).unwrap().is_none());
++        assert!(confirm(data, &sha256(b"different"), &osos).is_err());
++        confirm(data, &loader, &osos).unwrap();
++        save_run(b"second", "failed");
++        assert!(confirm(data, &loader, &sha256(b"second")).is_err());
++        save_run(b"third", "installer_sent");
++        let (_, bootloader, pair) = load(data, &identity).unwrap().unwrap();
++        assert_eq!(bootloader, fingerprint);
++        assert_eq!(pair.osos, b"first");
++        assert_eq!(pair.loader, b"device-specific");
++        let mut other = identity.clone();
++        other.serial = "OTHER".into();
++        assert!(load(data, &other).is_err());
++        fs::write(run.join("firmware/reprise.bin"), b"corrupt").unwrap();
++        assert!(load(data, &identity).is_err());
++        assert!(confirm(data, &loader, &osos).is_err());
++    }
++}
 diff --git a/src-tauri/src/install/transfer.rs b/src-tauri/src/install/transfer.rs
-index 93c4bab..60de27c 100644
+index 93c4bab..aee9fb6 100644
 --- a/src-tauri/src/install/transfer.rs
 +++ b/src-tauri/src/install/transfer.rs
-@@ -33,10 +33,13 @@ pub(super) fn inspect_storage(
+@@ -3,10 +3,7 @@ use super::{
+     migration::Migration,
+     Result,
+ };
+-use reprise_bundle::{
+-    assembly::{self, Artifacts},
+-    VerifiedBundle,
+-};
++use reprise_bundle::assembly;
+ use reprise_device::{Session, UploadFile, UploadHelper, UploadOptions};
+ use std::io::Cursor;
+ 
+@@ -32,11 +29,10 @@ fn band(stage: &str) -> Option<(f64, f64)> {
+ pub(super) fn inspect_storage(
      session: Session,
      helper: &UploadHelper,
-     bundle: &VerifiedBundle,
-+    extra_bytes: u32,
+-    bundle: &VerifiedBundle,
++    required: u32,
      job: &mut Job<'_>,
  ) -> Result<(Session, reprise_device::StorageReport)> {
      job.stage("storage", "Checking storage")?;
 -    let required = assembly::disk_bytes(bundle)?;
-+    let required = assembly::disk_bytes(bundle)?
-+        .checked_add(extra_bytes)
-+        .ok_or("Disk files exceed the supported upload size")?;
      let directory = job.directory.clone();
      let (returned, storage) =
          session.inspect_storage_with_diagnostics(helper, required, Some(&directory), |detail| {
-@@ -82,7 +85,7 @@ pub(super) fn install(
+@@ -67,9 +63,10 @@ pub(super) struct Upload<'a> {
+ pub(super) fn install(
+     mut session: Session,
+     helper: &UploadHelper,
+-    artifacts: &Artifacts,
++    companion: &[u8],
++    osos: &[u8],
+     migration: Migration<'_>,
+-    action: assembly::BootloaderAction,
++    nor_installer: Option<&[u8]>,
+     job: &mut Job<'_>,
+ ) -> Result<InstallOutcome> {
+     let mut uploads = vec![
+@@ -78,14 +75,14 @@ pub(super) fn install(
+             name: "companion loader",
+             destination: "/Reprise/Firmware/loader.bin".into(),
+             overwrite: true,
+-            bytes: &artifacts.companion,
++            bytes: companion,
          },
          Upload {
              stage: "uploadOsos",
@@ -3603,8 +5460,12 @@ index 93c4bab..60de27c 100644
 +            name: "RenewOS",
              destination: "/Reprise/Firmware/reprise.bin".into(),
              overwrite: true,
-             bytes: &artifacts.osos,
-@@ -96,7 +99,7 @@ pub(super) fn install(
+-            bytes: &artifacts.osos,
++            bytes: osos,
+         },
+     ];
+     uploads.extend(migration.files);
+@@ -96,7 +93,7 @@ pub(super) fn install(
              name: "migration receipt",
              destination: "/Reprise/Firmware/core-extensions-v1.done".into(),
              overwrite: false,
@@ -3613,6 +5474,36 @@ index 93c4bab..60de27c 100644
          });
      }
      let weights: Vec<u64> = uploads
+@@ -132,7 +129,8 @@ pub(super) fn install(
+             )?;
+         }
+     }
+-    if action == assembly::BootloaderAction::Keep {
++    job.files_verified();
++    let Some(nor_installer) = nor_installer else {
+         job.begin_restart()?;
+         session.restart()?;
+         job.emit(
+@@ -140,9 +138,9 @@ pub(super) fn install(
+             None,
+         );
+         return Ok(InstallOutcome::FilesUpdated);
+-    }
++    };
+     job.begin_bootloader()?;
+-    session.install_bootloader(&artifacts.nor_installer, |done, total| {
++    session.install_bootloader(nor_installer, |done, total| {
+         job.emit(
+             "Sending bootloader installer",
+             Some((done as u64, total as u64)),
+@@ -196,6 +194,7 @@ fn upload_batch(
+         |p| {
+             let Upload { stage, name, .. } = &uploads[p.file];
+             let mut job = log_job.borrow_mut();
++            job.upload_boundary(p.stage)?;
+             if p.stage != "hash" && current != p.file {
+                 current = p.file;
+                 job.stage(stage, &format!("Preparing {name}"))
 diff --git a/src-tauri/src/install/uninstall.rs b/src-tauri/src/install/uninstall.rs
 index beb81ea..b21bedc 100644
 --- a/src-tauri/src/install/uninstall.rs
@@ -3642,18 +5533,76 @@ index beb81ea..b21bedc 100644
                  ),
                  None,
 diff --git a/src-tauri/src/install.rs b/src-tauri/src/install.rs
-index be4d57c..8f9a4b1 100644
+index be4d57c..02d13a7 100644
 --- a/src-tauri/src/install.rs
 +++ b/src-tauri/src/install.rs
-@@ -2,6 +2,7 @@ pub(super) mod diagnostics;
+@@ -2,6 +2,8 @@ pub(super) mod diagnostics;
  mod firmware;
  mod job;
  mod migration;
 +mod private_assets;
++pub(crate) mod recovery;
  mod transfer;
  pub mod uninstall;
  
-@@ -173,6 +174,18 @@ fn run(
+@@ -44,14 +46,21 @@ impl Drop for Running<'_> {
+     }
+ }
+ 
+-#[tauri::command]
+-pub fn cancel_install(app: AppHandle) {
+-    let state = app.state::<InstallState>();
+-    if let Ok(mut cancellation) = state.cancellation.lock() {
+-        if cancellation.allowed {
+-            cancellation.requested = true;
++impl Cancellation {
++    fn request(&mut self) -> bool {
++        if self.allowed {
++            self.requested = true;
+         }
+-    };
++        self.allowed
++    }
++}
++
++#[tauri::command]
++pub fn cancel_install(app: AppHandle) -> bool {
++    app.state::<InstallState>()
++        .cancellation
++        .lock()
++        .is_ok_and(|mut state| state.request())
+ }
+ 
+ #[tauri::command]
+@@ -59,10 +68,18 @@ pub async fn install(
+     app: AppHandle,
+     firmware_sha256: String,
+     package_digest: String,
++    recovery_digest: Option<String>,
+     on_event: Channel<InstallEvent>,
+ ) -> std::result::Result<InstallResult, InstallFailure> {
+     start(app, move |app, state| {
+-        run(app, state, firmware_sha256, package_digest, on_event)
++        run(
++            app,
++            state,
++            firmware_sha256,
++            package_digest,
++            recovery_digest,
++            on_event,
++        )
+     })
+     .await
+ }
+@@ -161,6 +178,7 @@ fn run(
+     state: &InstallState,
+     firmware_sha256: String,
+     package_digest: String,
++    recovery_digest: Option<String>,
+     channel: Channel<InstallEvent>,
+ ) -> Result<InstallResult> {
+     let ipsw = app.state::<FirmwareState>().selected(&firmware_sha256)?;
+@@ -173,6 +191,13 @@ fn run(
      if !helper.supports_storage_inspection() {
          return Err("Choose a newer package with storage inspection support.".into());
      }
@@ -3664,38 +5613,99 @@ index be4d57c..8f9a4b1 100644
 +            "RenewOS installation requires extension inventory and batch upload support.".into(),
 +        );
 +    }
-+    let private = private_assets::load(app, bundle.digest())?;
-+    let extra_bytes = match &private {
-+        Some(assets) => assets.extra_disk_bytes(bundle.file("renewos_assets", "theme")?.len())?,
-+        None => 0,
-+    };
      let expected_bootloader = assembly::bootloader_fingerprint(&bundle)?;
      let checked = take_checked(app, &bundle)?;
      let identity = checked
-@@ -201,6 +214,9 @@ fn run(
-         bundle.digest(),
-         ipsw.sha256
-     ));
-+    if private.is_some() {
-+        job.log("Using private RenewOS device assets.");
-+    }
-     job.log(format!(
-         "Device: {} serial={} hardware_id={:02x?}; logs={}",
-         identity.model,
-@@ -245,9 +261,10 @@ fn run(
+@@ -237,6 +262,45 @@ fn run(
+         job.log(format!("Detected bootloader: apple={}; code_sha256={}; code_bytes={}; entrypoint={:#x}; NOR bytes inspected={}",
+             bootloader.apple, bootloader.fingerprint.sha256, bootloader.fingerprint.bytes,
+             bootloader.fingerprint.entrypoint, bootloader.read_bytes));
++        if let Some(digest) = recovery_digest {
++            if hardware_policy == reprise_device::firmware::HardwarePolicy::AllowUnknown {
++                return Err("Recovery requires supported hardware.".into());
++            }
++            let (offer, expected, pair) = recovery::load(&data, identity)?
++                .ok_or("No confirmed recovery point for this iPod.")?;
++            if digest != offer.digest || bootloader.apple || bootloader.fingerprint != expected {
++                return Err("Recovery point or bootloader changed. No files were written.".into());
++            }
++            job.plan_recovery(&digest)?;
++            let required = u32::try_from(pair.loader.len() + pair.osos.len())?;
++            let (session, storage) =
++                transfer::inspect_storage(session, &helper, required, &mut job)?;
++            if !storage.companion_exists || !storage.osos_exists {
++                return Err(
++                    "No complete firmware pair found. Run a full installation instead.".into(),
++                );
++            }
++            job.check_extensions = true;
++            return transfer::install(
++                session,
++                &helper,
++                &pair.loader,
++                &pair.osos,
++                migration::Migration::default(),
++                None,
++                &mut job,
++            );
++        }
++        let private = private_assets::load(app, bundle.digest())?;
++        let extra_bytes = match &private {
++            Some(assets) => {
++                assets.extra_disk_bytes(bundle.file("renewos_assets", "theme")?.len())?
++            }
++            None => 0,
++        };
++        let required = assembly::disk_bytes(&bundle)?
++            .checked_add(extra_bytes)
++            .ok_or("Disk files exceed the supported upload size")?;
+         let action = assembly::BootloaderAction::for_installed(&bootloader, &expected_bootloader);
+         if action == assembly::BootloaderAction::Install {
+             require_stock_loader_support(
+@@ -244,10 +308,13 @@ fn run(
+                 bundle.file("nor", "image")?,
              )?;
          }
++        if private.is_some() {
++            job.log("Using private RenewOS device assets.");
++        }
          job.plan(action, firmware::cached(&data))?;
 -        let (returned, storage) = transfer::inspect_storage(session, &helper, &bundle, &mut job)?;
-+        let (returned, storage) =
-+            transfer::inspect_storage(session, &helper, &bundle, extra_bytes, &mut job)?;
++        let (returned, storage) = transfer::inspect_storage(session, &helper, required, &mut job)?;
          session = returned;
 -        let migration = migration::plan(&bundle, storage.extensions.as_ref())?;
 +        let migration = migration::plan(&bundle, storage.extensions.as_ref(), private.as_ref())?;
          job.check_extensions = migration.check_extensions;
          for decision in &migration.summary {
              job.emit(decision, None);
-@@ -273,9 +290,9 @@ mod tests {
+@@ -263,7 +330,25 @@ fn run(
+             hardware_policy,
+             &mut job,
+         )?;
+-        transfer::install(session, &helper, &artifacts, migration, action, &mut job)
++        recovery::archive(
++            &job.directory,
++            identity,
++            &expected_bootloader,
++            &bundle.manifest().version,
++            bundle.digest(),
++            &artifacts,
++        )?;
++        let nor_installer = (action != assembly::BootloaderAction::Keep)
++            .then_some(artifacts.nor_installer.as_slice());
++        transfer::install(
++            session,
++            &helper,
++            &artifacts.companion,
++            &artifacts.osos,
++            migration,
++            nor_installer,
++            &mut job,
++        )
+     })();
+     job.finish(outcome)
+ }
+@@ -273,9 +358,9 @@ mod tests {
      use super::*;
  
      #[test]
@@ -3708,7 +5718,7 @@ index be4d57c..8f9a4b1 100644
          let affected = "44e05ac49253b1d2c1b417b00aabf9e67cdee466806f5929bb4a67c9d7edebdf";
          let supported = "7caf3863376cf7890adc73601d24fbf11bc9ce89c7b40366fd61b45a1d6633e8";
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 480bc2e..a9b7c89 100644
+index 480bc2e..7063591 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
 @@ -4,6 +4,7 @@ mod extensions;
@@ -3744,7 +5754,16 @@ index 480bc2e..a9b7c89 100644
              usb_permissions::usb_permissions_ready,
              usb_permissions::enable_usb_access,
              device::discover_devices,
-@@ -64,7 +70,7 @@ pub fn run() {
+@@ -50,6 +56,8 @@ pub fn run() {
+             package::prepare_package,
+             firmware::choose_firmware,
+             firmware::cached_firmware,
++            extensions::diagnostics::inspect_renewos,
++            extensions::diagnostics::confirm_boot,
+             extensions::read_extension_device,
+             extensions::eject::eject_and_reboot,
+             extensions::write_extension,
+@@ -64,7 +72,7 @@ pub fn run() {
              updates::open_installer_download,
              install::cancel_install
          ])
@@ -3890,7 +5909,7 @@ index 67645d6..0000000
 -    }
 -}
 diff --git a/src-tauri/src/package/tests.rs b/src-tauri/src/package/tests.rs
-index e908e3b..a54cfab 100644
+index e908e3b..1165e4f 100644
 --- a/src-tauri/src/package/tests.rs
 +++ b/src-tauri/src/package/tests.rs
 @@ -4,7 +4,9 @@ use reprise_bundle::{
@@ -3904,7 +5923,7 @@ index e908e3b..a54cfab 100644
  
  fn report(identity: Identity, bootrom: &str) -> CheckReport {
      CheckReport {
-@@ -19,6 +21,47 @@ fn report(identity: Identity, bootrom: &str) -> CheckReport {
+@@ -19,6 +21,50 @@ fn report(identity: Identity, bootrom: &str) -> CheckReport {
      }
  }
  
@@ -3938,7 +5957,10 @@ index e908e3b..a54cfab 100644
 +    let expected = format!("{:x}", Sha256::digest(&raw));
 +    let bundle = load_included_package(&path, Some(&expected)).unwrap();
 +    assert_eq!(bundle.file("osos", "data").unwrap(), asset);
-+    let compact = format!("{:x}", Sha256::digest(serde_json::to_vec(&manifest).unwrap()));
++    let compact = format!(
++        "{:x}",
++        Sha256::digest(serde_json::to_vec(&manifest).unwrap())
++    );
 +    assert!(matches!(
 +        load_included_package(&path, Some(&compact)),
 +        Err(error) if error.contains("does not match")
@@ -3952,7 +5974,7 @@ index e908e3b..a54cfab 100644
  #[test]
  fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware() {
      let target = firmware::current();
-@@ -57,16 +100,13 @@ fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware(
+@@ -57,28 +103,26 @@ fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware(
  }
  
  #[test]
@@ -3975,8 +5997,25 @@ index e908e3b..a54cfab 100644
      package_info(&bundle, None).unwrap();
      let ipsw = Ipsw::load(&root.join("inputs/ipsw/iPod_38.2.0.5.ipsw")).unwrap();
      let target = ipsw.metadata.target().unwrap();
+     require_target(&bundle.manifest().compatibility, target).unwrap();
+     let inputs = root.join("inputs/firmware-2.0.5");
+     let prepared = PreparedInputs::from_plaintext(
+-        &ipsw,
+-        &fs::read(inputs.join("osos.bin")).unwrap(),
+-        &fs::read(inputs.join("aupd.decrypted.body.bin")).unwrap(),
++        ipsw.validate_plaintext(fs::read(inputs.join("osos.bin")).unwrap())
++            .unwrap(),
++        ipsw.validate_aupd_plaintext(fs::read(inputs.join("aupd.decrypted.body.bin")).unwrap())
++            .unwrap(),
+     )
+     .unwrap();
+-    let apple = prepared.apple_inputs().unwrap();
++    let apple = prepared.into_apple_inputs().unwrap();
+ 
+     let mut companions = Vec::new();
+     for backup in ["inputs/nor.bin", "inputs/MB565-2.0.1/nor.bin"] {
 diff --git a/src-tauri/src/package.rs b/src-tauri/src/package.rs
-index bb63e88..3b25e49 100644
+index bb63e88..fa86247 100644
 --- a/src-tauri/src/package.rs
 +++ b/src-tauri/src/package.rs
 @@ -1,18 +1,18 @@
@@ -4527,7 +6566,7 @@ index 811e67e..62f0b22 100644
    assert.doesNotMatch(failure.message, /HwVr|0x/);
    assert.match(report.checks.find((check) => check.id === "model").detail, /HwVr/);
 diff --git a/tests/devScenarios.test.mjs b/tests/devScenarios.test.mjs
-index 03131d1..5a5b521 100644
+index 03131d1..eb0e626 100644
 --- a/tests/devScenarios.test.mjs
 +++ b/tests/devScenarios.test.mjs
 @@ -117,10 +117,17 @@ test("firmware and package failures reject through their service commands", asyn
@@ -4551,8 +6590,21 @@ index 03131d1..5a5b521 100644
      }
    }
  });
+@@ -153,9 +160,10 @@ test("installation scenarios report progress, failures, success and cancellation
+       }
+     }
+     assert.ok(events.some((event) => event.completed === 50));
+-    // Removal is a point of no return; an install closes cancelling only at the bootloader handoff.
+     for (const event of events) {
+-      const closed = event.stage === "bootloader" || (uninstall && event.stage === "removeFiles");
++      const closed = ["bootloader", "removeFiles", "uploadLoader", "uploadOsos"].includes(
++        event.stage,
++      );
+       assert.equal(event.cancellable, !closed, `${scenario.id} ${event.stage}`);
+     }
+   }
 diff --git a/tests/extensions.test.mjs b/tests/extensions.test.mjs
-index 48ed07f..fa31afb 100644
+index 48ed07f..d9fc3b0 100644
 --- a/tests/extensions.test.mjs
 +++ b/tests/extensions.test.mjs
 @@ -10,6 +10,7 @@ import {
@@ -4563,15 +6615,17 @@ index 48ed07f..fa31afb 100644
  } from "../src/lib/catalog.ts";
  import {
    availableUpdates,
-@@ -26,6 +27,7 @@ import {
+@@ -25,7 +26,9 @@ import {
+   loadExtensions,
    refreshCatalog,
    removeExtension,
++  updateAll,
  } from "../src/lib/extensions.ts";
 +import { parseHomebrewCatalog } from "../src/lib/homebrew.ts";
  
  const base = "https://example.test/catalog/catalog-v1.json";
  const packages = new Map();
-@@ -39,13 +41,13 @@ function entry(id, overrides = {}) {
+@@ -39,13 +42,13 @@ function entry(id, overrides = {}) {
      name: id[0].toUpperCase() + id.slice(1),
      description: `${id} description`,
      version: "0.1.0",
@@ -4587,7 +6641,7 @@ index 48ed07f..fa31afb 100644
      source_path: `extensions/${id}`,
      tag_prefix: `${id}/v`,
      details: "Details",
-@@ -68,7 +70,7 @@ const document = {
+@@ -68,7 +71,7 @@ const document = {
  };
  const device = {
    model: "iPod classic 7G",
@@ -4596,7 +6650,7 @@ index 48ed07f..fa31afb 100644
    api: "1.82",
    firmwareId: "660eb6ff",
  };
-@@ -152,7 +154,54 @@ test("catalog assets resolve relative to the catalog and versions compare numeri
+@@ -152,7 +155,54 @@ test("catalog assets resolve relative to the catalog and versions compare numeri
    assert.equal(compareVersions("1.82", "1.82"), 0);
  });
  
@@ -4652,7 +6706,7 @@ index 48ed07f..fa31afb 100644
    const catalog = parseCatalog(document, base);
    const byId = Object.fromEntries(catalog.map((item) => [item.id, item]));
    assert.deepEqual(checkCompatibility(byId.balance, device), { compatible: true });
-@@ -162,7 +211,7 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
+@@ -162,7 +212,7 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
      false,
    );
    assert.equal(
@@ -4661,7 +6715,7 @@ index 48ed07f..fa31afb 100644
      false,
    );
    assert.equal(
-@@ -171,16 +220,16 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
+@@ -171,16 +221,16 @@ test("compatibility follows firmware, API, RepriseOS version and models", () =>
    );
  });
  
@@ -4684,7 +6738,7 @@ index 48ed07f..fa31afb 100644
    );
  });
  
-@@ -203,7 +252,7 @@ test("installed copies are judged by their own API and the loader's choice", asy
+@@ -203,7 +253,7 @@ test("installed copies are judged by their own API and the loader's choice", asy
    );
    // The only crossfeed copy is too new: newer than the catalog, but not loaded.
    assert.equal(installedVersion("crossfeed"), "0.2.0");
@@ -4693,7 +6747,7 @@ index 48ed07f..fa31afb 100644
    assert.equal(installedCompatibility("dsp"), null);
    const crossfeed = getExtensionsState().catalog.entries.find((item) => item.id === "crossfeed");
    assert.equal(entryStatus(crossfeed).canReplace, true);
-@@ -262,7 +311,7 @@ test("an update the iPod cannot load leaves the installed copy compatible", asyn
+@@ -262,7 +312,7 @@ test("an update the iPod cannot load leaves the installed copy compatible", asyn
  });
  
  test("a firmware with an SDK floor refuses older builds and offers rebuilt releases", async () => {
@@ -4702,7 +6756,7 @@ index 48ed07f..fa31afb 100644
    const rebuilt = {
      ...document,
      extensions: document.extensions.map((item) =>
-@@ -284,7 +333,7 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
+@@ -284,7 +334,7 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
    });
    await loadExtensions();
    // The copy of Night Shift predates the floor; the catalog's rebuilt release loads.
@@ -4711,7 +6765,7 @@ index 48ed07f..fa31afb 100644
    const entries = getExtensionsState().catalog.entries;
    const nightShift = entries.find((item) => item.id === "night-shift");
    assert.deepEqual(entryStatus(nightShift).compatibility, { compatible: true });
-@@ -304,10 +353,10 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
+@@ -304,10 +354,10 @@ test("a firmware with an SDK floor refuses older builds and offers rebuilt relea
      entryStatus(entries.find((item) => item.id === "balance")).compatibility.summary,
      "Older build",
    );
@@ -4724,7 +6778,7 @@ index 48ed07f..fa31afb 100644
    );
  });
  
-@@ -323,15 +372,21 @@ test("a firmware without an SDK floor loads every build of its major", async ()
+@@ -323,15 +373,21 @@ test("a firmware without an SDK floor loads every build of its major", async ()
  
  test("development bypasses the OS release gate but respects known RVX requirements", () => {
    const balance = parseCatalog(document, base)[0];
@@ -4749,7 +6803,7 @@ index 48ed07f..fa31afb 100644
    assert.equal(checkCompatibility(balance, { ...device, api: null }).compatible, false);
  });
  
-@@ -361,7 +416,7 @@ test("search hides libraries and matches name, author and repo", () => {
+@@ -361,7 +417,7 @@ test("search hides libraries and matches name, author and repo", () => {
      searchCatalog(catalog, { query: "night" }).map((item) => item.id),
      ["night-shift"],
    );
@@ -4758,7 +6812,7 @@ index 48ed07f..fa31afb 100644
    assert.deepEqual(
      searchCatalog(catalog, { category: "system" }).map((item) => item.id),
      ["night-shift"],
-@@ -433,7 +488,7 @@ test("install adds libraries, updates replace legacy copies and removal respects
+@@ -433,10 +489,91 @@ test("install adds libraries, updates replace legacy copies and removal respects
    assert.equal(installedVersion("dsp"), "0.1.0");
  
    await installExtension("future");
@@ -4767,8 +6821,92 @@ index 48ed07f..fa31afb 100644
    assert.equal(installedVersion("future"), undefined);
  });
  
++test("Update all installs shared libraries once in either order and stops on a swap", async () => {
++  for (const order of ["dependent", "library", "swap"]) {
++    const mounted = simulatedDevice([
++      ["crossfeed", "0.0.1", "/Reprise/Extensions/"],
++      ["dsp", "0.0.1", "/Reprise/Extensions/"],
++    ]);
++    const listing = document.extensions.map((item) =>
++      item.id === "night-shift" ? { ...item, requires: ["dsp"] } : item,
++    );
++    if (order === "library") listing.reverse();
++    const writes = [];
++    const { write, read } = mounted;
++    mounted.write = async (pkg) => {
++      writes.push(pkg.id);
++      await write(pkg);
++    };
++    mounted.read = async () => {
++      const result = await read();
++      if (order === "swap" && writes.length) result.snapshot.device.token = "second";
++      return result;
++    };
++    const fetch = async (url) =>
++      url === base
++        ? new Response(JSON.stringify({ ...document, extensions: listing }))
++        : fakeFetch()(url);
++    configureExtensions({ fetch, device: mounted, catalogUrl: base });
++    await loadExtensions();
++    await updateAll();
++    assert.equal(writes[0], "dsp");
++    assert.deepEqual(
++      writes.sort(),
++      order === "swap" ? ["crossfeed", "dsp"] : ["crossfeed", "dsp", "night-shift"],
++    );
++  }
++});
++
++test("Update all skips a same-version replacement once its library is repaired", async () => {
++  const mounted = simulatedDevice([
++    ["dsp", "0.1.0", "/Reprise/Extensions/", "1.90"],
++    ["crossfeed", "0.1.0", "/Reprise/Extensions/"],
++    ["night-shift", "0.1.0", "/Reprise/Extensions/"],
++  ]);
++  const librariesFirst = [...document.extensions].reverse();
++  const writes = [];
++  const { write } = mounted;
++  mounted.write = async (pkg) => {
++    writes.push(pkg.id);
++    await write(pkg);
++  };
++  configureExtensions({
++    fetch: async (url) =>
++      url === base ? Response.json({ ...document, extensions: librariesFirst }) : fakeFetch()(url),
++    device: mounted,
++    catalogUrl: base,
++  });
++  await loadExtensions();
++  assert.equal(installedCompatibility("crossfeed").compatible, false);
++  await updateAll();
++  assert.deepEqual(writes, ["dsp"]);
++  assert.equal(installedCompatibility("crossfeed").compatible, true);
++});
++
++test("offline inventory reports dependency cycles without hiding installed copies", async () => {
++  const mounted = simulatedDevice([["dsp", "0.1.0", "/Reprise/Extensions/"]]);
++  const read = mounted.read;
++  mounted.read = async () => {
++    const result = await read();
++    result.snapshot.installed.find((copy) => copy.id === "dsp").requires = ["dsp"];
++    return result;
++  };
++  configureExtensions({
++    fetch: async () => new Response(null, { status: 503 }),
++    device: mounted,
++    catalogUrl: base,
++  });
++  await loadExtensions();
++  assert.equal(getExtensionsState().catalog.status, "error");
++  assert.equal(installedVersion("dsp"), "0.1.0");
++  assert.equal(installedCompatibility("dsp").summary, "Dependency cycle");
++});
++
+ test("a failed copy does not offer a retry on a different iPod", async () => {
+   let token = "first";
+   const mounted = {
 diff --git a/tests/installation.test.mjs b/tests/installation.test.mjs
-index 04de9b3..1918eb1 100644
+index 04de9b3..1050254 100644
 --- a/tests/installation.test.mjs
 +++ b/tests/installation.test.mjs
 @@ -38,8 +38,8 @@ test("starts once, forwards selected hashes, and waits for backend completion",
@@ -4782,3 +6920,58 @@ index 04de9b3..1918eb1 100644
      ["uploadOsos", "Reconnecting to iPod"],
      ["bootloader", "Sending bootloader installer"],
    ]) {
+@@ -95,7 +95,7 @@ test("cancellation waits for cleanup and is disabled during NOR installation", a
+   mockIPC((command, args) => {
+     if (command === "cancel_install") {
+       cancels++;
+-      return;
++      return true;
+     }
+     channel = args.onEvent;
+     return new Promise((_, fail) => {
+@@ -125,6 +125,27 @@ test("cancellation waits for cleanup and is disabled during NOR installation", a
+   await setImmediate();
+ });
+ 
++test("recovery requires an explicit point and never falls through to an automatic install", async () => {
++  mockIPC((command, args) => {
++    assert.equal(command, "install");
++    assert.equal(args.recoveryDigest, "confirmed-digest");
++    return Promise.reject({
++      stage: "checkBootloader",
++      error: "Disconnected",
++      detail: "Disconnected",
++      device_stopped: true,
++      partial_upload: false,
++      cancelled: false,
++      kept_percent: null,
++    });
++  });
++  startInstallation(firmware, "package-hash", "confirmed-digest");
++  await setImmediate();
++  const { operation, failure } = getInstallationState();
++  assert.equal(operation, "recovery");
++  assert.equal(failureMessage(failure, { recovery: true }).retry, false);
++});
++
+ test("disk-only update logs its outcome without claiming a bootloader install", async () => {
+   mockIPC((command) => {
+     assert.equal(command, "install");
+@@ -268,9 +289,15 @@ test("failure message says what happened, what changed and how to go on", () =>
+     );
+   }
+   assert.deepEqual(
+-    message({ stage: "uploadOsos", device_stopped: true, cancelled: true }),
+-    stop("You cancelled the installation."),
++    message({ stage: "uploadLoader", cancelled: true }),
++    stop("You cancelled the installation. Nothing on it was changed."),
+   );
++  for (const stage of ["uploadLoader", "uploadOsos", "uploadExtensions"]) {
++    const interrupted = message({ stage, device_stopped: true, partial_upload: true });
++    assert.match(interrupted.cause, /files may already have changed/);
++    assert.match(interrupted.next, /Re-enter DFU/);
++    assert.equal(interrupted.retry, false);
++  }
+   assert.deepEqual(
+     failureMessage(failure({ stage: "removeFiles", cancelled: true }), { uninstall: true }),
+     stop("You cancelled the uninstall."),

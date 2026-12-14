@@ -162,8 +162,11 @@ impl Manifest {
                     "Core extension migration requires installer 0.3.3 and the full default set",
                 ));
             }
+            // Older RenewOS packages predate the optional Ogg decoder. Do
+            // not allow an arbitrary extra RVX to join the managed set.
             if name == "renewos_assets"
-                && (component.files.len() != required.len()
+                && (component.files.len()
+                    != required.len() + usize::from(component.files.contains_key("ogg"))
                     || minimum < Version::new(0, 3, 6)
                     || !self.components.contains_key("extensions"))
             {

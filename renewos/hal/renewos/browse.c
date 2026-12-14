@@ -1,18 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "browse.h"
+#include "art_worker.h"
 
 #ifdef __arm__
 #include "../../../payload/rvx/directory.h"
 #include "rv_libc.h"
 #else
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #endif
 
-/* One mounted library. Opening a screen never allocates per row, and no file
- * system access or path indexing happens until Playlists is actually used. */
+struct decade {
+    uint16_t start;
+    char title[6]; /* "1980s" */
+};
+
+/* One mounted library. Filesystem discovery and the shared path index are
+ * lazy; neither is needed to browse the ordinary library views. */
 static struct {
     rv_extension_handle self;
     const struct rdb *db;
@@ -22,6 +29,10 @@ static struct {
     struct rv_sort_choices choices;
     ui_playlist_t *lists;
     unsigned list_capacity;
+    unsigned first_decade, fixed_count;
+    struct decade *decades;
+    const struct art_worker *worker;
+    void (*notice)(const char *);
     uint16_t *path_table;
     unsigned path_mask;
     ui_playlist_t *loaded;
@@ -144,20 +155,22 @@ struct line_reader {
 
 typedef int (*line_fn)(char *line, void *arg);
 
-/* Return -1 on I/O failure, 0 on end of file, or a callback's stop code. */
+/* An unopened optional Rockbox config is normal. A failure after opening
+ * it (including allocating the reader) should not hide a custom directory. */
+enum { NOT_OPENED = -2 };
 static int read_lines(const char *path, line_fn consume, void *arg)
 {
 #ifdef __arm__
     struct { uint16_t volume; char text[PATH_BYTES]; } legacy = {0};
     memcpy(legacy.text, path, strlen(path) + 1);
     void *file;
-    if (File_OpenLegacyPath(&legacy, 0x64617461u, 1, &file)) return -1;
+    if (File_OpenLegacyPath(&legacy, 0x64617461u, 1, &file)) return NOT_OPENED;
     uint32_t left;
     int status = File_GetLegacyHandleSize(file, &left) ? -1 : 0;
 #else
     /* The host integration test uses its own directory as the volume root. */
     FILE *file = fopen(path + 1, "rb");
-    if (!file) return -1;
+    if (!file) return errno == ENOENT ? NOT_OPENED : -1;
     int status = 0;
 #endif
     struct line_reader *reader = allocate(sizeof(*reader));
@@ -263,12 +276,13 @@ static int config_line(char *line, void *out)
     return slash(*value) && resolve(out, "", value);
 }
 
-static int reserve_list(void)
+static int reserve_lists(unsigned extra)
 {
     unsigned count = browse.lib->playlist_count;
-    if (count < browse.list_capacity) return 1;
-    if (count == UINT16_MAX) return 0;
+    if (count + extra <= browse.list_capacity) return 1;
+    if (count + extra > UINT16_MAX) return 0;
     unsigned capacity = count ? 2 * count : 8;
+    if (capacity < count + extra) capacity = count + extra;
     if (capacity > UINT16_MAX) capacity = UINT16_MAX;
     ui_playlist_t *lists = allocate(capacity * sizeof(*lists));
     if (!lists) return 0;
@@ -279,80 +293,62 @@ static int reserve_list(void)
     return 1;
 }
 
-static void add_file(const char *folder, const char *name)
+static int add_file(const char *folder, const char *name)
 {
-    if (!name || !*name || *name == '.') return;
+    if (!name || !*name || *name == '.') return 1;
     unsigned len = 0, dot = 0;
     while (name[len]) {
-        if (slash(name[len]) || name[len] == ':') return;
+        if (slash(name[len]) || name[len] == ':') return 1;
         if (name[len] == '.') dot = len;
         len++;
     }
     if (!dot || (rdb_strcasecmp_utf8(name + dot, ".m3u") &&
-                 rdb_strcasecmp_utf8(name + dot, ".m3u8"))) return;
+                 rdb_strcasecmp_utf8(name + dot, ".m3u8"))) return 1;
     unsigned prefix = folder[1] ? (unsigned)strlen(folder) : 0;
     unsigned path_size = prefix + 1 + len + 1;
-    if (path_size > PATH_BYTES || !reserve_list()) return;
+    if (path_size > PATH_BYTES) return 1;
+    if (!reserve_lists(1)) return 0;
     char *path = allocate(path_size + dot + 1);
-    if (!path) return;
+    if (!path) return 0;
     memcpy(path, folder, prefix);
     path[prefix] = '/';
     memcpy(path + prefix + 1, name, len + 1);
     char *title = path + path_size;
     memcpy(title, name, dot);
     title[dot] = 0;
-    unsigned at = browse.lib->playlist_count++;
-    while (at && rdb_strcasecmp_utf8(browse.lists[at - 1].name, title) > 0) {
-        browse.lists[at] = browse.lists[at - 1];
-        at--;
-    }
-    browse.lists[at] = (ui_playlist_t){.name = title, .path = path};
+    browse.lists[browse.lib->playlist_count++] = (ui_playlist_t){.name = title, .path = path};
+    return 1;
 }
 
-static void scan_folder(const char *folder)
+static int scan_folder(const char *folder)
 {
+    int ok = 1;
 #ifdef __arm__
     struct osos_directory_iterator dir;
     struct osos_native_path_string name;
     uint8_t is_dir;
     osos_path_string_init(&name);
     osos_directory_init(&dir, folder, 0);
-    while (osos_directory_next(&dir, &name, &is_dir)) {
-        if (!is_dir) add_file(folder, osos_path_string_text(&name));
+    while (ok && osos_directory_next(&dir, &name, &is_dir)) {
+        if (!is_dir) ok = add_file(folder, osos_path_string_text(&name));
     }
     osos_directory_destroy(&dir);
     osos_path_string_destroy(&name);
 #else
     DIR *dir = opendir(folder[1] ? folder + 1 : ".");
-    if (!dir) return;
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) add_file(folder, entry->d_name);
+    if (!dir) return errno == ENOENT || errno == ENOTDIR;
+    while (ok) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            ok = !errno;
+            break;
+        }
+        ok = add_file(folder, entry->d_name);
+    }
     closedir(dir);
 #endif
-}
-
-static void discover_playlists(void)
-{
-    browse.lib->discover_playlists = NULL;
-    char custom[PATH_BYTES];
-    if (read_lines("/.rockbox/config.cfg", config_line, custom) == 1 &&
-        rdb_strcasecmp_utf8(custom, "/Playlists") && rdb_strcasecmp_utf8(custom, "/.rockbox/playlists"))
-        scan_folder(custom);
-    scan_folder("/Playlists");
-    scan_folder("/.rockbox/playlists");
-    scan_folder("/");
-    /* Library-derived lists are useful even without any saved Rockbox lists. */
-    unsigned flags = 0;
-    for (unsigned i = 0; i < browse.db->track_count; i++) {
-        flags |= browse.db->tracks[i].flags;
-        if ((flags & (RDB_TRACK_FLAG_LOSSLESS | RDB_TRACK_FLAG_COMPILATION)) ==
-            (RDB_TRACK_FLAG_LOSSLESS | RDB_TRACK_FLAG_COMPILATION)) break;
-    }
-    if ((flags & RDB_TRACK_FLAG_LOSSLESS) && reserve_list())
-        browse.lists[browse.lib->playlist_count++] = (ui_playlist_t){.name = "Lossless"};
-    if ((flags & RDB_TRACK_FLAG_COMPILATION) && reserve_list())
-        browse.lists[browse.lib->playlist_count++] = (ui_playlist_t){.name = "Compilations"};
-    browse.lib->playlists = browse.lists;
+    return ok;
 }
 
 static const struct rdb_track *track_at(unsigned ui_index)
@@ -368,8 +364,9 @@ struct ordering {
     uint32_t (*added)(unsigned);
 };
 
-static int before(unsigned a, unsigned b, const struct ordering *order)
+static int before(unsigned a, unsigned b, const void *context)
 {
+    const struct ordering *order = context;
     if (order->mode >= RV_ALBUM_OLDEST) {
         uint32_t x = order->album_keys[a], y = order->album_keys[b];
         if (x != y) {
@@ -384,8 +381,9 @@ static int before(unsigned a, unsigned b, const struct ordering *order)
     return a < b;
 }
 
-static int song_before(unsigned a, unsigned b, const struct ordering *order)
+static int song_before(unsigned a, unsigned b, const void *context)
 {
+    const struct ordering *order = context;
     if (order->mode == RV_SONG_ALBUM) return a < b;
     const struct rdb_track *x = track_at(a), *y = track_at(b);
     if (order->mode == RV_SONG_YEAR || order->mode == RV_SONG_ARTIST) {
@@ -404,10 +402,7 @@ static int song_before(unsigned a, unsigned b, const struct ordering *order)
     return a < b;
 }
 
-typedef int (*before_fn)(unsigned, unsigned, const struct ordering *);
-
-/* In-place heapsort, including on the small task stack of the device. */
-static void sort_ids(uint16_t *ids, unsigned n, before_fn less, const struct ordering *order)
+void browse_sort_ids(uint16_t *ids, unsigned n, browse_less_fn less, const void *context)
 {
     if (n < 2) return;
     unsigned start = n / 2;
@@ -424,8 +419,8 @@ static void sort_ids(uint16_t *ids, unsigned n, before_fn less, const struct ord
         }
         while (2 * root + 1 < n) {
             unsigned child = 2 * root + 1;
-            if (child + 1 < n && less(ids[child], ids[child + 1], order)) ++child;
-            if (!less(value, ids[child], order)) break;
+            if (child + 1 < n && less(ids[child], ids[child + 1], context)) ++child;
+            if (!less(value, ids[child], context)) break;
             ids[root] = ids[child];
             root = child;
         }
@@ -433,18 +428,163 @@ static void sort_ids(uint16_t *ids, unsigned n, before_fn less, const struct ord
     }
 }
 
+static int playlist_before(unsigned a, unsigned b, const void *context)
+{
+    (void)context;
+    int cmp = rdb_strcasecmp_utf8(browse.lists[a].name, browse.lists[b].name);
+    return cmp ? cmp < 0 : a < b;
+}
+
+/* Sort discovery ordinals, then apply each permutation cycle once. Equal
+ * titles retain folder/iterator order; no descriptor moves during comparison. */
+static int sort_playlists(void)
+{
+    unsigned n = browse.lib->playlist_count;
+    unsigned i = 1;
+    while (i < n && playlist_before(i - 1, i, NULL)) ++i;
+    if (i >= n) return 1;
+    uint16_t *ids = allocate(n * sizeof(*ids));
+    if (!ids) return 0;
+    for (i = 0; i < n; ++i) ids[i] = i;
+    browse_sort_ids(ids, n, playlist_before, NULL);
+    for (i = 0; i < n; ++i) {
+        if (ids[i] == i) continue;
+        ui_playlist_t saved = browse.lists[i];
+        unsigned dest = i;
+        while (ids[dest] != i) {
+            unsigned from = ids[dest];
+            browse.lists[dest] = browse.lists[from];
+            ids[dest] = dest;
+            dest = from;
+        }
+        browse.lists[dest] = saved;
+        ids[dest] = dest;
+    }
+    release(ids);
+    return 1;
+}
+
+static const char lossless[] = "Lossless", compilations[] = "Compilations";
+static const char high_res[] = "High-Resolution Audio", long_form[] = "Long-Form Tracks";
+static const char missing_art[] = "Missing Artwork";
+
+static int high_resolution(const struct rdb_track *track)
+{
+    /* Do not infer resolution from a filename, bitrate or codec alone. */
+    return (track->flags & RDB_TRACK_FLAG_LOSSLESS) &&
+           (track->sample_rate > 48000 || track->bit_depth > 16);
+}
+
+static int long_track(const struct rdb_track *track)
+{
+    return track->duration_ms >= 10 * 60 * 1000;
+}
+
+static void add_smart(const char *name)
+{
+    browse.lists[browse.lib->playlist_count++] = (ui_playlist_t){.name = name};
+}
+
+static int smart_playlists(void)
+{
+    /* Only four-digit tag years are reliable. Store a bit per decade and
+     * allocate labels only for the ones actually present in this library. */
+    uint8_t decades[125] = {0};
+    unsigned flags = 0, count = 0;
+    int hires = 0, long_tracks = 0;
+    for (unsigned i = 0; i < browse.db->track_count; ++i) {
+        const struct rdb_track *t = &browse.db->tracks[i];
+        flags |= t->flags;
+        hires |= high_resolution(t);
+        long_tracks |= long_track(t);
+        unsigned d = t->year / 10;
+        if (d < 100 || d >= 1000 || (decades[d / 8] & (1u << (d % 8)))) continue;
+        decades[d / 8] |= 1u << (d % 8);
+        ++count;
+    }
+    int has_lossless = !!(flags & RDB_TRACK_FLAG_LOSSLESS);
+    int has_compilations = !!(flags & RDB_TRACK_FLAG_COMPILATION);
+    if (!reserve_lists(count + has_lossless + has_compilations + hires + long_tracks +
+                       (browse.worker != NULL))) return 0;
+    if (has_lossless) add_smart(lossless);
+    if (has_compilations) add_smart(compilations);
+    if (hires) add_smart(high_res);
+    if (long_tracks) add_smart(long_form);
+    browse.first_decade = browse.lib->playlist_count;
+    if (!count) return 1;
+    browse.decades = allocate(count * sizeof(*browse.decades));
+    if (!browse.decades) return 0;
+    struct decade *row = browse.decades;
+    for (unsigned d = 100; d < 1000; ++d) {
+        if (!(decades[d / 8] & (1u << (d % 8)))) continue;
+        row->start = d * 10;
+        row->title[0] = '0' + d / 100;
+        row->title[1] = '0' + d / 10 % 10;
+        row->title[2] = '0' + d % 10;
+        memcpy(row->title + 3, "0s", 3);
+        add_smart(row->title);
+        ++row;
+    }
+    return 1;
+}
+
+/* Recheck only the bounded negative cache on re-entry. The dynamic row is
+ * always last, so suspended saved/automatic playlist indices never shift. */
+static void refresh_missing(void)
+{
+    browse.lib->playlist_count = browse.fixed_count;
+    for (unsigned i = 0; i < ART_NEG_SLOTS; ++i) {
+        const struct art_neg_slot *slot = &browse.worker->neg[i];
+        if (slot->valid && slot->album_id < browse.db->album_count) {
+            add_smart(missing_art);
+            break;
+        }
+    }
+}
+
+static void clear_playlists(void)
+{
+    for (unsigned i = 0; i < browse.lib->playlist_count; ++i)
+        release((void *)browse.lists[i].path);
+    release(browse.lists);
+    release(browse.decades);
+    browse.lists = NULL;
+    browse.decades = NULL;
+    browse.list_capacity = browse.lib->playlist_count = 0;
+}
+
+static void discover_playlists(void)
+{
+    char custom[PATH_BYTES];
+    int config = read_lines("/.rockbox/config.cfg", config_line, custom);
+    int custom_folder = config == 1 && rdb_strcasecmp_utf8(custom, "/Playlists") &&
+                        rdb_strcasecmp_utf8(custom, "/.rockbox/playlists");
+    if (config == -1 || (custom_folder && !scan_folder(custom)) ||
+        !scan_folder("/Playlists") || !scan_folder("/.rockbox/playlists") ||
+        !scan_folder("/") || !sort_playlists() || !smart_playlists()) {
+        clear_playlists();
+        if (browse.notice) browse.notice("Could not load playlists");
+        return; /* No partial publication. Retry on the next visit. */
+    }
+    browse.lib->playlists = browse.lists;
+    browse.fixed_count = browse.lib->playlist_count;
+    browse.lib->discover_playlists = browse.worker ? refresh_missing : NULL;
+    if (browse.worker) refresh_missing();
+}
+
 static void sort_subsets(const ui_index_t *lists, unsigned count, const struct ordering *order)
 {
     for (unsigned i = 0; i < count; ++i) {
         /* These views point into the writable storage built by build_indices. */
-        sort_ids((uint16_t *)lists[i].order + lists[i].first, lists[i].count, before, order);
+        browse_sort_ids((uint16_t *)lists[i].order + lists[i].first, lists[i].count, before, order);
     }
 }
 
 int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
 {
     ui_library_t *lib = browse.lib;
-    if (!lib || !lib->track_count || !memcmp(&choices, &browse.choices, sizeof choices)) return 1;
+    if (!lib) return 0;
+    if (!lib->track_count || !memcmp(&choices, &browse.choices, sizeof choices)) return 1;
     static const uint8_t flow[] = {
         RV_ALBUM_ARTIST, RV_ALBUM_NAME, RV_ALBUM_OLDEST, RV_ALBUM_NEWEST, RV_ALBUM_ADDED
     };
@@ -507,7 +647,7 @@ int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
         } else {
             uint16_t *ids = maps[i];
             for (unsigned j = 0; j < albums; ++j) ids[j] = j;
-            sort_ids(ids, albums, before, &order);
+            browse_sort_ids(ids, albums, before, &order);
         }
     }
     release(keys);
@@ -518,10 +658,10 @@ int browse_sort(struct rv_sort_choices choices, uint32_t (*added)(unsigned))
         if (songs == RV_SONG_ALBUM) {
             for (unsigned i = 0; i < lib->track_count; ++i) browse.songs[i] = i;
         } else {
-            sort_ids(browse.songs, lib->track_count, song_before, &order);
+            browse_sort_ids(browse.songs, lib->track_count, song_before, &order);
         }
         if (browse.loaded && !browse.loaded->path)
-            sort_ids(browse.queue, browse.loaded->tracks.count, song_before, &order);
+            browse_sort_ids(browse.queue, browse.loaded->tracks.count, song_before, &order);
     }
     browse.choices = choices;
     return 1;
@@ -556,6 +696,18 @@ static int index_paths(void)
         browse.path_table[slot] = (uint16_t)(i + 1);
     }
     return 1;
+}
+
+int browse_track_path(const char *absolute)
+{
+    if (!browse.db || !index_paths()) return -2;
+    unsigned slot = bucket(absolute);
+    while (browse.path_table[slot]) {
+        unsigned song = browse.path_table[slot] - 1;
+        if (!strcmp(absolute, track_path(song))) return (int)song;
+        slot = (slot + 1) & browse.path_mask;
+    }
+    return -1;
 }
 
 static int append_song(ui_playlist_t *list, uint16_t song)
@@ -596,26 +748,50 @@ static int playlist_line(char *line, void *arg)
     return alias >= 0 ? append_song(list, (uint16_t)alias) : 0;
 }
 
+static int load_smart(ui_playlist_t *list, unsigned index)
+{
+    uint8_t *missing = NULL;
+    unsigned start = 0;
+    if (list->name == missing_art) {
+        /* Querying the full negative LRU per song is prohibitively expensive. */
+        missing = allocate((browse.db->album_count + 7) / 8);
+        if (!missing) return -1;
+        for (unsigned i = 0; i < ART_NEG_SLOTS; ++i) {
+            const struct art_neg_slot *slot = &browse.worker->neg[i];
+            unsigned a = slot->album_id;
+            if (slot->valid && a < browse.db->album_count) missing[a / 8] |= 1u << (a % 8);
+        }
+    } else if (index >= browse.first_decade) {
+        start = browse.decades[index - browse.first_decade].start;
+    }
+    int status = 0;
+    for (unsigned i = 0; i < browse.lib->track_count && !status; ++i) {
+        uint16_t song = browse.lib->title_order[i];
+        const struct rdb_track *track = track_at(song);
+        int include;
+        if (missing) include = missing[track->album_id / 8] & (1u << (track->album_id % 8));
+        else if (start) include = track->year >= start && track->year < start + 10;
+        else if (list->name == lossless) include = track->flags & RDB_TRACK_FLAG_LOSSLESS;
+        else if (list->name == compilations) include = track->flags & RDB_TRACK_FLAG_COMPILATION;
+        else if (list->name == high_res) include = high_resolution(track);
+        else include = long_track(track);
+        if (include) status = append_song(list, song);
+    }
+    release(missing);
+    return status;
+}
+
 static void load_playlist(unsigned index)
 {
     ui_playlist_t *list = &browse.lists[index];
-    if (browse.loaded == list) return;
+    if (browse.loaded == list && list->name != missing_art) return;
     if (browse.loaded) browse.loaded->tracks = (ui_index_t){0};
     browse.loaded = NULL;
-    int status = 0;
-    if (list->path) {
-        if (!index_paths()) return;
-        status = read_lines(list->path, playlist_line, list);
-    } else {
-        unsigned flag = !strcmp(list->name, "Lossless") ? RDB_TRACK_FLAG_LOSSLESS
-                                                        : RDB_TRACK_FLAG_COMPILATION;
-        for (unsigned i = 0; i < browse.lib->track_count && !status; i++) {
-            uint16_t song = browse.lib->title_order[i];
-            if (track_at(song)->flags & flag) status = append_song(list, song);
-        }
-    }
+    int status = list->path ? (index_paths() ? read_lines(list->path, playlist_line, list) : -1)
+                            : load_smart(list, index);
     if (status) {
         list->tracks.count = 0;
+        if (browse.notice) browse.notice("Could not load playlist");
         return;
     }
     list->tracks.order = browse.queue;
@@ -636,12 +812,17 @@ int browse_open(rv_extension_handle self, const struct rdb *db, ui_library_t *li
     return 1;
 }
 
+void browse_providers(const struct art_worker *worker, void (*notice)(const char *))
+{
+    browse.worker = worker;
+    browse.notice = notice;
+}
+
 void browse_close(void)
 {
     ui_library_t *lib = browse.lib;
     if (!lib) return;
-    for (unsigned i = 0; i < lib->playlist_count; i++) release((void *)browse.lists[i].path);
-    release(browse.lists);
+    clear_playlists();
     release(browse.queue);
     release(browse.path_table);
     release(browse.indices);

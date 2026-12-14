@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "native_ui.h"
 #include "patch.h"
+#include "usb_mode.h"
+#include "../../rvx-sdk/rv_libc.h"
 
 /* OSOS 2.0.5: the powered idle path at 0819b694 calls 081c05f8. It opens
  * ChargingMode_Progress_Screen on Charged only for charger state 3 (081c0694).
@@ -93,6 +95,7 @@ static void layout(uint8_t *scratch, uint32_t id, uint32_t active)
 
 void rvx_power_screen_bind(void)
 {
+    cfw_power_screen_bound = 0;
     uint32_t bytes;
     const void *full =
         osos_resource_get(rvx_bank, Resource_View, RES_FullScreenImage_Template, &bytes);
@@ -116,6 +119,11 @@ void rvx_power_screen_bind(void)
         core_write_block_end(&w, view);
     }
     native_set(Resource_View, RES_ChargingMode_Progress_Template, scratch, w.at);
+    /* SetResource has no result. Suppress bar notifications only when the
+     * bank actually serves the two-toggle template without the bar. */
+    const void *installed =
+        osos_resource_get(rvx_bank, Resource_View, RES_ChargingMode_Progress_Template, &bytes);
+    int replaced = installed && bytes == w.at && !memcmp(installed, scratch, bytes);
     layout(scratch, RES_ChargingMode_Progress_Layout_Charging,
            RES_ChargingMode_Toggle_View_Charging);
     layout(scratch, RES_ChargingMode_Progress_Layout_Charged,
@@ -125,4 +133,5 @@ void rvx_power_screen_bind(void)
     core_strip_status_bar(RES_ChargingMode_Progress_ScreenLayout_Charged,
                           RES_ChargingMode_Progress_ScreenLayout_Charged_Instances, scratch);
     osos_import_free(scratch);
+    cfw_power_screen_bound = replaced;
 }

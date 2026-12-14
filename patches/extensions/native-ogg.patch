@@ -1,0 +1,80 @@
+--- a/extensions/codec/manifest.toml
++++ b/extensions/codec/manifest.toml
+@@ -10,6 +10,7 @@
+ library = true
+ exports = [
+     "codec_bind",
++    "codec_bind_checked",
+     "codec_unbind",
+     "codec_read",
+     "codec_file_size",
+--- a/extensions/codec/codec.h
++++ b/extensions/codec/codec.h
+@@ -150,6 +150,9 @@
+ /* Puts a codec in play, from the extension's entry. The library reads the
+  * codec until codec_unbind. */
+ void (codec_bind)(const struct codec *codec);
++/* For an extension providing several formats: nonzero on success, so its
++ * entry can unwind partial registration before the library scanner runs. */
++int (codec_bind_checked)(const struct codec *codec, codec_pcm16_decoder pcm16);
+ /* For the extension's unload: takes the codec out of play, stops playback
+  * while a stream of it is open and waits up to 2 s until Apple has closed
+  * every one. A stream open after that loses its framer, and its reads
+--- a/extensions/codec/main.c
++++ b/extensions/codec/main.c
+@@ -47,7 +47,7 @@
+     rv_irq_restore(state);
+ }
+ 
+-static void bind_pcm16(const struct codec *codec, codec_pcm16_decoder pcm16)
++int codec_bind_checked(const struct codec *codec, codec_pcm16_decoder pcm16)
+ {
+     int placed = 0;
+     uint32_t state = rv_irq_save();
+@@ -61,6 +61,12 @@
+     rv_irq_restore(state);
+     if (!placed)
+         rv_log("codec: no room to bind a codec");
++    return placed;
++}
++
++static void bind_pcm16(const struct codec *codec, codec_pcm16_decoder pcm16)
++{
++    codec_bind_checked(codec, pcm16);
+ }
+ 
+ void codec_bind(const struct codec *codec)
+--- a/extensions/codec/decode.c
++++ b/extensions/codec/decode.c
+@@ -222,6 +222,13 @@
+         return -1;
+     }
+     d->decode_pcm16 = !stages && f.depth == 16 && f.bits <= 16 ? decoder_pcm16_for(codec) : 0;
++    /* A packed-only decoder can have been unbound while the parser is
++     * held. Do not schedule a decode through a missing planar entry. */
++    if (!d->decode_pcm16 && !codec->decoder.decode) {
++        stream_unhold(d->stream_id);
++        rate_free(&d->rate);
++        return -1;
++    }
+     int started = codec->decoder.start(&d->state, &f, framer);
+     stream_unhold(d->stream_id);
+     if (started) {
+--- a/extensions/codec/stream.c
++++ b/extensions/codec/stream.c
+@@ -397,8 +397,13 @@
+     stream->input.framer = &codec->framer;
+     stream->input.state = state;
+     stream->input.rate = f.rate;
+-    stream->input.position = 0;
+-    stream->input.frame = 0;
++    /* Do not ask block_fill to hold a whole comment or artwork packet
++     * before it sees any audio. Open already located the first frame. */
++    if (codec->framer.seek(state, 0, &stream->input.position, &stream->input.frame)) {
++        codec->framer.close(state);
++        stream->input.state = 0;
++        return CODEC_OPEN_APPLE;
++    }
+     stream->input.first = 1;
+     uint64_t second = stream->input.size * f.rate / f.frames * FIRST_BLOCK_MS / 1000;
+     /* At most one block, with room for its trailer and descriptors. */

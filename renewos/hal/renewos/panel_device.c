@@ -8,9 +8,10 @@
 #include "player.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
+#include "volume.h"
 
-extern int panel_volume(struct rv_panel *, int event, int arg);
 extern int panel_basics(struct rv_panel *, int event, int arg);
+extern void renew_language_close(void);
 extern unsigned panel_media_count(unsigned index);
 extern uint64_t panel_shared_bytes(void);
 extern unsigned panel_sort_value(unsigned list);
@@ -313,9 +314,8 @@ int panel_device(struct rv_panel *p, int event, int arg)
             device(p);
         } else if (page == CONFIRM) {
             if (arg == 1) {
-                for (unsigned i = 0; i < RV_SORT_COUNT; ++i)
-                    if (panel_sort_value(i) && !panel_sort_set(i, 0)) return RV_PANEL_UNAVAILABLE;
-                SettingsModel_ResetAllSettings(model);
+                if (rv_settings_reset_all() != RV_OK) return RV_PANEL_UNAVAILABLE;
+                renew_language_close();
                 page = LANGUAGE;
                 *p = (struct rv_panel){.meter = -1};
                 return child(p, RV_PANEL_OPEN, UI_SETTING_LANGUAGE);

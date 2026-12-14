@@ -13,6 +13,7 @@ import argparse
 import io
 import os
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -67,6 +68,14 @@ assert _ALBUM_STRUCT.size == 32
 assert _GENRE_STRUCT.size == 12
 
 # --- Discovery constants ---
+
+# catalog.c, shared_path.h, shared_paths.c and rockbox_music_tree.c.
+_MAX_TRACKS = 65535
+_MAX_DB_BYTES = 16 * 1024 * 1024
+_MAX_PATH_BYTES = 257
+_PATH_PAGE_BYTES = 4096
+_PATH_PAGES = 2048
+_MAX_DEPTH = 16
 
 ALWAYS_SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -1726,47 +1735,75 @@ def parse_rockbox_scan_paths(config_path: Path) -> list[str]:
         with config_path.open("rb") as cfg:
             raw_config = cfg.read(65537)
     except FileNotFoundError:
+        if config_path.is_symlink() or config_path.parent.is_symlink():
+            raise
         return ["/"]
     if len(raw_config) > 65536:
         raise ValueError("Rockbox configuration exceeds the device's 64 KiB limit")
-    text = raw_config.decode("utf-8", errors="replace")
+    setting = None
+    key = b"database scan paths"
+    for line in re.split(rb"[\r\n]", raw_config.removeprefix(b"\xef\xbb\xbf")):
+        line = line.lstrip(b" \t")
+        if line[: len(key)].lower() != key:
+            continue
+        tail = line[len(key) :].lstrip(b" \t")
+        if not tail.startswith(b":") or setting is not None:
+            raise ValueError("Malformed or duplicate Rockbox database scan paths")
+        setting = tail[1:].strip(b" \t")
 
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        key, sep, val = stripped.partition(":")
-        if not sep:
-            continue
-        if key.strip().lower() == "database scan paths":
-            raw = val.strip()
-            if not raw:
-                return ["/"]
-            if len(raw.encode("utf-8")) > 160:
-                raise ValueError(
-                    "Rockbox scan paths exceed the device's 160-byte limit"
-                )
-            parts = []
-            for entry in raw.split(":"):
-                path = entry.strip()
-                if path == "/":
-                    return ["/"]
-                path = path.rstrip("/")
-                if (
-                    not path.startswith("/")
-                    or "\\" in path
-                    or "\ufffd" in path
-                    or any(part in ("", ".", "..") for part in path[1:].split("/"))
-                    or path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS
-                ):
-                    continue
-                parts.append(path)
-                if len(parts) == 12:
-                    break
-            if not parts:
-                raise ValueError("No valid Rockbox scan paths")
-            return parts
-    return ["/"]
+    if setting is None:
+        return ["/"]
+    if len(setting) > 160:
+        raise ValueError("Rockbox scan paths exceed the device's 160-byte limit")
+    entries = setting.decode("utf-8").split(":")
+    if len(entries) > 12:
+        raise ValueError("Rockbox allows at most 12 scan paths")
+    roots: dict[bytes, str] = {}
+    for entry in entries:
+        path = entry.strip(" \t")
+        if path != "/":
+            path = path.removesuffix("/")
+            if not _valid_path(path):
+                raise ValueError(f"Invalid Rockbox scan path: {entry!r}")
+            if path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS:
+                continue
+        roots.setdefault(path.encode("utf-8").lower(), path)
+    if not roots:
+        raise ValueError("No usable Rockbox scan paths")
+    # A parent root subsumes its descendants, even if listed after them.
+    return [
+        path
+        for root, path in roots.items()
+        if not any(
+            root != parent and root.startswith(parent.rstrip(b"/") + b"/")
+            for parent in roots
+        )
+    ]
+
+
+def _valid_path(path: str) -> bool:
+    return (
+        path.startswith("/")
+        and not re.search(r"[\x00-\x1f\x7f:\\]", path)
+        and not any(part in ("", ".", "..") for part in path[1:].split("/"))
+    )
+
+
+def _preflight_paths(paths: Iterator[str]) -> None:
+    """Account for NULs and unused page tails exactly as rvx_shared_path_set."""
+    used = 0
+    for path in paths:
+        size = len(path.encode("utf-8"))
+        if size > _MAX_PATH_BYTES:
+            raise ValueError(f"Shared path exceeds the 257-byte device limit: {path!r}")
+        if not _valid_path(path) or path.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS:
+            raise ValueError(f"Invalid shared path: {path!r}")
+        remaining = _PATH_PAGE_BYTES - used % _PATH_PAGE_BYTES
+        if size + 1 > remaining:
+            used += remaining
+        used += size + 1
+        if used > _PATH_PAGE_BYTES * _PATH_PAGES:
+            raise ValueError("Shared paths exceed the device's 8 MiB page pool")
 
 
 def _normalize_rel_posix(base_dir: Path, path: Path) -> str:
@@ -1780,16 +1817,13 @@ def _dir_markers(dir_path: Path) -> tuple[bool, bool]:
     """Check whether dir_path contains ignore / unignore markers (case-insensitive)."""
     has_ignore = False
     has_unignore = False
-    try:
-        with os.scandir(dir_path) as it:
-            for entry in it:
-                nl = entry.name.lower()
-                if nl in IGNORE_MARKERS:
-                    has_ignore = True
-                elif nl in UNIGNORE_MARKERS:
-                    has_unignore = True
-    except OSError:
-        pass
+    with os.scandir(dir_path) as it:
+        for entry in it:
+            nl = entry.name.lower()
+            if nl in IGNORE_MARKERS:
+                has_ignore = True
+            elif nl in UNIGNORE_MARKERS:
+                has_unignore = True
     return has_ignore, has_unignore
 
 
@@ -1834,27 +1868,27 @@ def discover_audio_files(
     scan_paths: Sequence[str] | None = None,
 ) -> list[tuple[Path, str]]:
     """Discover supported audio files under `base_dir` respecting Rockbox markers."""
-    base_resolved = base_dir.resolve()
-    raw_paths = list(scan_paths) if scan_paths else ["/"]
+    base_resolved = base_dir.resolve(strict=True)
+    if not base_resolved.is_dir():
+        raise NotADirectoryError(base_resolved)
+    raw_paths = scan_paths if scan_paths is not None else ["/"]
 
-    seen_files: set[str] = set()
     visited_dirs: set[tuple[int, int]] = set()
     results: list[tuple[Path, str]] = []
 
-    def walk(dir_path: Path, inherited_include: bool) -> None:
-        try:
-            st = dir_path.stat()
-        except OSError:
-            return
+    def walk(dir_path: Path, inherited_include: bool, depth: int) -> None:
+        if depth > _MAX_DEPTH:
+            raise ValueError(
+                f"Scan exceeds 16 directory levels from a root: {dir_path}"
+            )
+        st = dir_path.stat()
         dir_key = (st.st_dev, st.st_ino)
         if dir_key in visited_dirs:
             return
         visited_dirs.add(dir_key)
 
-        try:
-            entries = sorted(os.scandir(dir_path), key=lambda e: e.name)
-        except OSError:
-            return
+        with os.scandir(dir_path) as it:
+            entries = sorted(it, key=lambda e: e.name)
 
         has_ignore = False
         has_unignore = False
@@ -1872,55 +1906,43 @@ def discover_audio_files(
                 continue
             if name.startswith("._"):
                 continue
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    if nl in ALWAYS_SKIP_DIRS:
-                        continue
-                    subdirs.append(Path(entry.path))
-                elif entry.is_file(follow_symlinks=False):
-                    if Path(name).suffix.lower() in SUPPORTED_EXTENSIONS:
-                        files.append(Path(entry.path))
-            except OSError:
-                continue
+            if entry.is_dir(follow_symlinks=False):
+                if dir_path == base_resolved and nl in ALWAYS_SKIP_DIRS:
+                    continue
+                subdirs.append(Path(entry.path))
+            elif Path(name).suffix.lower() in SUPPORTED_EXTENSIONS and entry.is_file(
+                follow_symlinks=False
+            ):
+                files.append(Path(entry.path))
 
         include_here = _apply_markers(inherited_include, has_ignore, has_unignore)
         if include_here:
             for fp in files:
                 rel_posix = _normalize_rel_posix(base_resolved, fp)
-                if rel_posix not in seen_files:
-                    seen_files.add(rel_posix)
-                    results.append((fp, rel_posix))
+                results.append((fp, rel_posix))
+                if len(results) > _MAX_TRACKS:
+                    raise ValueError("Library exceeds the 65,535-track RenewOS limit")
 
         for sd in subdirs:
-            walk(sd, include_here)
+            walk(sd, include_here, depth + 1)
 
     for sp in raw_paths:
-        clean = sp.replace("\\", "/").strip()
-        rel_part = clean.lstrip("/")
-        target = (base_resolved / rel_part).resolve() if rel_part else base_resolved
-        # Prevent escaping base_dir
-        try:
-            rel_to_base = target.relative_to(base_resolved)
-        except ValueError:
+        if sp != "/" and not _valid_path(sp):
+            raise ValueError(f"Invalid scan root: {sp!r}")
+        if sp.split("/", 2)[1].lower() in ALWAYS_SKIP_DIRS:
             continue
-        if not target.is_dir():
+        target = base_resolved / sp[1:]
+        if not target.is_dir() or target.resolve() != target:
             continue
 
-        # Inherit marker policy from volume root down to scan root (excluding target itself)
+        # A configured subfolder still inherits all its ancestors' markers.
         include = True
         cur = base_resolved
-        skip_target = False
-        for part in rel_to_base.parts:
-            if part.lower() in ALWAYS_SKIP_DIRS:
-                skip_target = True
-                break
+        for part in target.relative_to(base_resolved).parts:
             hi, hu = _dir_markers(cur)
             include = _apply_markers(include, hi, hu)
             cur = cur / part
-        if skip_target:
-            continue
-
-        walk(target, include)
+        walk(target, include, 1)
 
     return results
 
@@ -2006,13 +2028,16 @@ class _StringPool:
         if existing is not None:
             return existing
         off = len(self._buf)
+        if off + len(raw) >= _MAX_DB_BYTES:
+            raise ValueError("String pool exceeds the 16 MiB RenewOS database limit")
         self._buf.extend(raw)
         self._buf.append(0)
         self._map[raw] = off
         return off
 
-    def to_bytes(self) -> bytes:
-        return bytes(self._buf)
+    @property
+    def buffer(self) -> bytearray:
+        return self._buf
 
 
 def _align4(n: int) -> int:
@@ -2021,8 +2046,9 @@ def _align4(n: int) -> int:
 
 def rdb_compute_blob_crc(blob: bytes | bytearray) -> int:
     """IEEE 802.3 CRC32 over header (excluding crc32 field at [16:20]) + payload."""
-    crc = zlib.crc32(blob[:16])
-    crc = zlib.crc32(blob[20:], crc)
+    view = memoryview(blob)
+    crc = zlib.crc32(view[:16])
+    crc = zlib.crc32(view[20:], crc)
     return crc & 0xFFFFFFFF
 
 
@@ -2030,6 +2056,9 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
     """Serialize TrackInput sequence into a validated RDB1 binary blob."""
     pool = _StringPool()
     track_count = len(tracks)
+    if track_count > _MAX_TRACKS:
+        raise ValueError("Library exceeds the 65,535-track RenewOS limit")
+    _preflight_paths(tr.path for tr in tracks)
 
     # Internal record storage
     # track_rows: list of mutable dicts matching rdb_track
@@ -2332,7 +2361,7 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
         title_order = sorted(range(track_count), key=title_track_key)
 
     # Pass 4: compute aligned section layout and serialize contiguous blob
-    pool_bytes = pool.to_bytes()
+    pool_bytes = pool.buffer
     string_pool_size = len(pool_bytes)
 
     cur = _HEADER_STRUCT.size
@@ -2356,6 +2385,8 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
     title_order_off = place(track_count, 4)
     string_pool_off = place(string_pool_size, 1)
     total_size = _align4(cur)
+    if total_size > _MAX_DB_BYTES:
+        raise ValueError(f"RDB1 size {total_size} exceeds the 16 MiB RenewOS limit")
 
     blob = bytearray(total_size)
 
@@ -2430,21 +2461,45 @@ def build_rdb(tracks: Sequence[TrackInput]) -> bytes:
     return bytes(blob)
 
 
-def write_rdb_atomic(blob: bytes, output_path: Path) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".rdb_tmp_", dir=str(output_path.parent))
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(blob)
-            f.flush()
-            os.fsync(f.fileno())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _ensure_directory(directory: Path) -> None:
+    if not directory.is_dir():
+        _ensure_directory(directory.parent)
+        directory.mkdir(exist_ok=True)
+        _sync_directory(directory.parent)
+
+
+def _write_verified(f: BinaryIO, data: bytes | bytearray) -> None:
+    if f.write(data) != len(data):
+        raise OSError("Short write while staging RenewOS library")
+    f.flush()
+    os.fsync(f.fileno())
+    f.seek(0)
+    view = memoryview(data)
+    for start in range(0, len(view), 65536):
+        chunk = view[start : start + 65536]
+        if f.read(len(chunk)) != chunk:
+            raise OSError("RenewOS library failed readback verification")
+
+
+def write_rdb_atomic(blob: bytes | bytearray, output_path: Path) -> None:
+    """Replace the index only after its new cover files are durable."""
+    _ensure_directory(output_path.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=".rdb_tmp_", dir=output_path.parent)
+    try:
+        with os.fdopen(fd, "w+b") as f:
+            _write_verified(f, blob)
         os.replace(tmp_name, output_path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+        _sync_directory(output_path.parent)
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
 
 
 def _blob_cstr(blob: bytes, pool_off: int, str_off: int) -> str:
@@ -2452,7 +2507,7 @@ def _blob_cstr(blob: bytes, pool_off: int, str_off: int) -> str:
     end = blob.find(b"\x00", start)
     if end < 0:
         end = len(blob)
-    return blob[start:end].decode("utf-8", errors="replace")
+    return blob[start:end].decode("utf-8")
 
 
 def _rgb_bytes_to_rgb565_le(rgb: bytes) -> bytes:
@@ -2553,15 +2608,21 @@ def _art_candidates(
     album: tuple[int, ...],
     root: Path,
     tracks: Sequence[TrackInput] | None,
+    allowed: set[str] | None,
 ) -> Iterator[tuple[str, int, int]]:
-    """Fast path: the RDB slice. Only inspect alternatives if it fails."""
+    """Use fresh tags directly. A seed must still match the current library."""
 
     def text(offset: int) -> str:
         return _blob_cstr(blob, hdr[22], offset)
 
     preferred = (text(album[4]), album[5], album[6])
-    if album[8] in (RDB_ART_EMBEDDED, RDB_ART_FOLDER) and album[4]:
-        yield preferred
+    checked_folder = None
+    if tracks is not None:
+        if album[8] == RDB_ART_NONE:
+            return  # scan_library already checked every track and folder
+        if album[8] == RDB_ART_FOLDER:
+            checked_folder = preferred[0]
+            yield preferred
     dirs: dict[Path, None] = {}
     for pos in range(album[2], album[2] + album[3]):
         tid = _U32_STRUCT.unpack_from(blob, hdr[17] + pos * 4)[0]
@@ -2571,21 +2632,22 @@ def _art_candidates(
         else:
             row = _TRACK_STRUCT.unpack_from(blob, hdr[12] + tid * _TRACK_STRUCT.size)
             rel = text(row[0])
-            path = (root / rel.lstrip("/")).resolve()
-            if not path.is_relative_to(root):
-                continue
+            assert allowed is not None
+            path = root / rel[1:]
             artist, title = text(row[3]), text(row[4])
-            recovered = not path.is_file() and len(path.relative_to(root).parts) >= 3
+            recovered = rel not in allowed
             if recovered:
                 # A stale scanner index may contain abbreviated directories.
                 # Only recover by exact tags and original filename, never a
                 # prefix, title-only match, or an arbitrary neighbouring album.
-                if any(not s or "/" in s or s in (".", "..") for s in (artist, title)):
+                if len(path.relative_to(root).parts) < 3 or any(
+                    not s or "/" in s or s in (".", "..") for s in (artist, title)
+                ):
                     continue
-                path = (path.parents[2] / artist / title / path.name).resolve()
-                if not path.is_relative_to(root) or not path.is_file():
-                    continue
+                path = path.parents[2] / artist / title / path.name
                 rel = _normalize_rel_posix(root, path)
+                if rel not in allowed:
+                    continue
             tr = extract_track_metadata(path, rel)
             if tr and any(
                 (actual or recovered)
@@ -2596,82 +2658,193 @@ def _art_candidates(
                 continue
             dirs[path.parent] = None
         if tr and tr.art_kind == RDB_ART_EMBEDDED:
-            candidate = (tr.art_path, tr.art_offset, tr.art_length)
-            if candidate != preferred:
-                yield candidate
+            yield tr.art_path, tr.art_offset, tr.art_length
+        elif tracks is None and album[8] == RDB_ART_EMBEDDED and rel == preferred[0]:
+            # Some older seeds contain locators for containers we cannot parse.
+            yield preferred
+    if tracks is None and album[8] == RDB_ART_FOLDER and _valid_path(preferred[0]):
+        if (root / preferred[0][1:]).parent in dirs:
+            checked_folder = preferred[0]
+            yield preferred
     for directory in dirs:
         for rel, length in _folder_images(directory, root):
-            if rel != preferred[0]:
+            if rel != checked_folder:
                 yield rel, 0, length
 
 
-def _check_destination(base_dir: Path, destination: Path) -> None:
+def _check_destination(base_dir: Path, destination: Path) -> Path:
     path = destination.resolve()
-    if path.is_relative_to(base_dir.resolve()) or any(
-        p.lower() in (".rockbox", "ipod_control") for p in path.parts
+    root = base_dir.resolve(strict=True)
+    # Host path comparisons are case-sensitive even on a case-insensitive FAT
+    # volume. Compare existing ancestors by file identity as well as spelling.
+    if (
+        destination.is_symlink()
+        or path.is_relative_to(root)
+        or any(
+            p.lower() in (".rockbox", "ipod_control")
+            for p in (*destination.parts, *path.parts)
+        )
+        or any(parent.exists() and parent.samefile(root) for parent in path.parents)
     ):
         raise ValueError(
             "Stage database and cover output outside the source and system directories"
         )
+    return path
 
 
 def _cover_intact(path: Path, size: int) -> bool:
     try:
-        return not path.is_symlink() and path.stat().st_size == 2 * size * size
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and info.st_size == 2 * size * size
     except FileNotFoundError:
         return False
 
 
-def _export_art(
+def _seed_header(blob: bytes) -> tuple[int, ...]:
+    if not _HEADER_STRUCT.size <= len(blob) <= _MAX_DB_BYTES:
+        raise ValueError("Expected an RDB1 seed database of at most 16 MiB")
+    hdr = _HEADER_STRUCT.unpack_from(blob)
+    if hdr[:4] != (RDB_MAGIC, RDB_VERSION, _HEADER_STRUCT.size, len(blob)) or hdr[
+        4
+    ] != rdb_compute_blob_crc(blob):
+        raise ValueError("Expected an intact RDB1 seed database")
+
+    n, aa, artists, albums, genres, pool = hdr[6:12]
+    if n > _MAX_TRACKS:
+        raise ValueError("Seed exceeds the 65,535-track RenewOS limit")
+    sizes = (
+        n * _TRACK_STRUCT.size,
+        aa * _ALBUM_ARTIST_STRUCT.size,
+        artists * _ARTIST_STRUCT.size,
+        albums * _ALBUM_STRUCT.size,
+        genres * _GENRE_STRUCT.size,
+        n * 4,
+        n * 4,
+        albums * 4,
+        n * 4,
+        n * 4,
+        pool,
+    )
+    end = _HEADER_STRUCT.size
+    for start, size in zip(hdr[12:], sizes):
+        if start != end:
+            raise ValueError("Invalid RDB1 section layout")
+        end = _align4(start + size)
+    if end != len(blob) or not pool or blob[hdr[22] + pool - 1]:
+        raise ValueError("Invalid RDB1 string pool")
+
+    def paths() -> Iterator[str]:
+        for tid in range(n):
+            row = _TRACK_STRUCT.unpack_from(blob, hdr[12] + tid * _TRACK_STRUCT.size)
+            if max(row[:6]) >= pool or row[6] >= albums:
+                raise ValueError("Invalid RDB1 track reference")
+            yield _blob_cstr(blob, hdr[22], row[0])
+
+    _preflight_paths(paths())
+    first = 0
+    for i in range(albums):
+        album = _ALBUM_STRUCT.unpack_from(blob, hdr[15] + i * _ALBUM_STRUCT.size)
+        if (
+            album[2] != first
+            or not album[3]
+            or first + album[3] > n
+            or album[4] >= pool
+            or album[8] > RDB_ART_CACHE
+        ):
+            raise ValueError("Invalid RDB1 album")
+        for pos in range(first, first + album[3]):
+            tid = _U32_STRUCT.unpack_from(blob, hdr[17] + pos * 4)[0]
+            if (
+                tid >= n
+                or _TRACK_STRUCT.unpack_from(blob, hdr[12] + tid * _TRACK_STRUCT.size)[
+                    6
+                ]
+                != i
+            ):
+                raise ValueError("Invalid RDB1 album membership")
+        first += album[3]
+    if first != n:
+        raise ValueError("Incomplete RDB1 album index")
+    return hdr
+
+
+def _cache_ids(blob: bytes, hdr: tuple[int, ...]) -> Iterator[int]:
+    for i in range(hdr[9]):
+        album = _ALBUM_STRUCT.unpack_from(blob, hdr[15] + i * _ALBUM_STRUCT.size)
+        if album[8] == RDB_ART_CACHE:
+            yield album[5]
+
+
+_COVER_FILE = re.compile(r"(?:np|th)_([0-9]{1,10})\.565", re.ASCII | re.I)
+
+
+def _publish_pair(
+    art_dir: Path,
+    cache_id: int,
+    images: tuple[bytes, bytes],
+    np_size: int,
+    thumb_size: int,
+) -> None:
+    # The RDB rename is the commit point for both files. Never replace a file
+    # visible to an older database. Even a torn or orphaned half reserves its ID.
+    for prefix, size, data in (
+        ("np", np_size, images[0]),
+        ("th", thumb_size, images[1]),
+    ):
+        if len(data) != size * size * 2:
+            raise ValueError("Unexpected RGB565 cover size")
+        with (art_dir / f"{prefix}_{cache_id}.565").open("x+b") as f:
+            _write_verified(f, data)
+
+
+def export_rgb565_art_cache(
     blob: bytes,
     base_dir: Path,
     art_dir: Path,
-    np_size: int,
-    thumb_size: int,
+    np_size: int = 128,
+    thumb_size: int = 40,
+    *,
     tracks: Sequence[TrackInput] | None = None,
-    fill: bytearray | None = None,
-) -> tuple[int, int]:
-    hdr = _HEADER_STRUCT.unpack_from(blob)
-    _check_destination(base_dir, art_dir)
-    art_dir.mkdir(parents=True, exist_ok=True)
-    exported = failed = 0
-    root = base_dir.resolve()
-    reserved = set()
-    if fill is not None:
-        for i in range(hdr[9]):
-            old = _ALBUM_STRUCT.unpack_from(blob, hdr[15] + i * _ALBUM_STRUCT.size)
-            if old[8] == RDB_ART_CACHE:
-                reserved.add(old[5])
-    extra_id = hdr[9]
-    for album_id in range(hdr[9]):
-        off = hdr[15] + album_id * _ALBUM_STRUCT.size
+    scan_paths: Sequence[str] | None = None,
+    reserved: set[int] | None = None,
+) -> tuple[bytearray, int, int]:
+    """Return the RDB referencing only intact or newly verified RGB565 pairs."""
+    hdr = _seed_header(blob) if tracks is None else _HEADER_STRUCT.unpack_from(blob)
+    root = base_dir.resolve(strict=True)
+    art_dir = _check_destination(root, art_dir)
+    _ensure_directory(art_dir)
+    used = set(_cache_ids(blob, hdr))
+    if reserved:
+        used.update(reserved)
+    with os.scandir(art_dir) as entries:
+        for entry in entries:
+            match = _COVER_FILE.fullmatch(entry.name)
+            if match:
+                used.add(int(match[1]))
+
+    updated = bytearray(blob)
+    next_id = exported = failed = 0
+    allowed = None
+    for i in range(hdr[9]):
+        off = hdr[15] + i * _ALBUM_STRUCT.size
         album = _ALBUM_STRUCT.unpack_from(blob, off)
         cached = album[8] == RDB_ART_CACHE
-        if cached:
-            if fill is None:
-                continue
-            cache_id = album[5]
-            if _cover_intact(art_dir / f"np_{cache_id}.565", np_size) and _cover_intact(
-                art_dir / f"th_{cache_id}.565", thumb_size
-            ):
-                continue
-        elif (album[8] == RDB_ART_NONE) != (fill is not None):
+        if (
+            cached
+            and _cover_intact(art_dir / f"np_{album[5]}.565", np_size)
+            and _cover_intact(art_dir / f"th_{album[5]}.565", thumb_size)
+        ):
             continue
-        else:
-            cache_id = album_id
-        if not cached and cache_id in reserved:
-            while extra_id in reserved:
-                extra_id += 1
-            cache_id = extra_id
-            extra_id += 1
-        np_path, th_path = (
-            art_dir / f"{prefix}_{cache_id}.565" for prefix in ("np", "th")
-        )
-        for rel, start, length in _art_candidates(blob, hdr, album, root, tracks):
-            src = (root / rel.lstrip("/")).resolve()
-            if not src.is_relative_to(root):
+        if tracks is None and allowed is None:
+            allowed = {rel for _, rel in discover_audio_files(root, scan_paths)}
+        candidates = _art_candidates(blob, hdr, album, root, tracks, allowed)
+        for rel, start, length in candidates:
+            if not _valid_path(rel):
                 continue
+            src = root / rel[1:]
             try:
+                if src.resolve() != src or not src.is_file():
+                    continue
                 if not start:
                     length = src.stat().st_size
                 if length <= 0 or length > _MAX_ART_BYTES:
@@ -2692,52 +2865,36 @@ def _export_art(
                 )
             if not images:
                 continue
-            write_rdb_atomic(images[0], np_path)
-            write_rdb_atomic(images[1], th_path)
-            if fill is not None:
-                # Keep track records, sort order and all old cache IDs intact.
-                # RDB_ART_CACHE identifies the two verified files by ID only.
-                fields = list(album)
-                fields[4:7] = 0, cache_id, 0
-                fields[8] = RDB_ART_CACHE
-                _ALBUM_STRUCT.pack_into(fill, off, *fields)
+            while next_id in used:
+                next_id += 1
+            _publish_pair(art_dir, next_id, images, np_size, thumb_size)
+            kind, cache_id = RDB_ART_CACHE, next_id
+            next_id += 1
             exported += 1
             break
         else:
-            if fill is None:
-                # A previous export may have assigned this number to a
-                # different album. Never let those pixels mask a decode miss.
-                np_path.unlink(missing_ok=True)
-                th_path.unlink(missing_ok=True)
             failed += 1
-    return exported, failed
+            if not cached:
+                continue  # retain the source locator for on-device fallback
+            kind, cache_id = RDB_ART_NONE, 0
 
+        fields = list(album)
+        fields[4:7] = 0, cache_id, 0
+        fields[8] = kind
+        _ALBUM_STRUCT.pack_into(updated, off, *fields)
 
-def export_rgb565_art_cache(
-    blob: bytes,
-    base_dir: Path,
-    art_dir: Path,
-    np_size: int = 128,
-    thumb_size: int = 40,
-    *,
-    tracks: Sequence[TrackInput] | None = None,
-) -> tuple[int, int]:
-    """Export paired RGB565 covers, falling back to other songs or folder art on failure."""
-    return _export_art(blob, base_dir, art_dir, np_size, thumb_size, tracks)
-
-
-def _fill_missing_art(
-    blob: bytes, root: Path, art_dir: Path
-) -> tuple[bytearray, int, int]:
-    hdr = _HEADER_STRUCT.unpack_from(blob)
-    if hdr[:4] != (RDB_MAGIC, RDB_VERSION, _HEADER_STRUCT.size, len(blob)) or hdr[
-        4
-    ] != rdb_compute_blob_crc(blob):
-        raise ValueError("Expected an intact RDB1 seed database")
-    updated = bytearray(blob)
-    exp, fail = _export_art(blob, root, art_dir, 128, 40, fill=updated)
+    if exported:
+        _sync_directory(art_dir)
     _U32_STRUCT.pack_into(updated, 16, rdb_compute_blob_crc(updated))
-    return updated, exp, fail
+    return updated, exported, failed
+
+
+def _read_seed(path: Path) -> bytes:
+    with path.open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > _MAX_DB_BYTES:
+            raise ValueError("Seed exceeds the 16 MiB RenewOS database limit")
+        return f.read(size + 1)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2779,34 +2936,53 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--fill-missing-art",
         type=Path,
         metavar="SEED",
-        help="Preserve intact cover pairs, repair missing or truncated covers in --art-dir, "
-        "and write the updated database to --output.",
+        help="Keep intact cache IDs, export missing, embedded and folder covers into "
+        "--art-dir, and save the resulting index to a separate --output.",
     )
     args = parser.parse_args(argv)
     base_dir = args.volume if args.volume is not None else args.root
     try:
-        _check_destination(base_dir, args.output)
+        output = _check_destination(base_dir, args.output)
         if args.art_dir:
-            _check_destination(base_dir, args.art_dir)
-    except ValueError as error:
+            art_dir = _check_destination(base_dir, args.art_dir)
+            if output == art_dir or (
+                output.parent == art_dir and _COVER_FILE.fullmatch(output.name)
+            ):
+                raise ValueError("Database output collides with the cover cache")
+        tracks = scan_paths = None
+        if args.fill_missing_art:
+            if not args.art_dir or (
+                output.exists() and output.samefile(args.fill_missing_art)
+            ):
+                raise ValueError(
+                    "--fill-missing-art requires --art-dir and a separate --output"
+                )
+            if args.volume:
+                scan_paths = parse_rockbox_scan_paths(base_dir / ".rockbox/config.cfg")
+            blob = _read_seed(args.fill_missing_art)
+        else:
+            tracks = scan_library(volume=args.volume, root=args.root)
+            blob = build_rdb(tracks)
+        art_msg = ""
+        if args.art_dir:
+            reserved = set()
+            if output.is_file():
+                # A previous publication may still refer to missing files.
+                old = _read_seed(output)
+                if old.startswith(b"RDB1"):
+                    reserved.update(_cache_ids(old, _seed_header(old)))
+                del old
+            blob, exp, fail = export_rgb565_art_cache(
+                blob,
+                base_dir,
+                art_dir,
+                tracks=tracks,
+                scan_paths=scan_paths,
+                reserved=reserved,
+            )
+        write_rdb_atomic(blob, output)
+    except (ValueError, OSError) as error:
         parser.error(str(error))
-    art_msg = ""
-    if args.fill_missing_art:
-        if not args.art_dir or args.output.resolve() == args.fill_missing_art.resolve():
-            parser.error(
-                "--fill-missing-art requires --art-dir and a separate --output"
-            )
-        blob, exp, fail = _fill_missing_art(
-            args.fill_missing_art.read_bytes(), base_dir, args.art_dir
-        )
-    else:
-        tracks = scan_library(volume=args.volume, root=args.root)
-        blob = build_rdb(tracks)
-        if args.art_dir is not None:
-            exp, fail = export_rgb565_art_cache(
-                blob, base_dir, args.art_dir, tracks=tracks
-            )
-    write_rdb_atomic(blob, args.output)
     if args.art_dir is not None:
         art_msg = f"; art cache: {exp} exported, {fail} skipped"
 

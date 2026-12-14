@@ -17,11 +17,12 @@
 #define RV_API_H
 #include "rv_text.h"
 #include "rv_panel.h"
+#include "rv_shared_catalog.h"
 #include <stddef.h>
 #include <stdint.h>
 
 #define RV_API_MAJOR 2
-#define RV_API_MINOR 18
+#define RV_API_MINOR 19
 #define RV_API_VERSION ((RV_API_MAJOR << 16) | RV_API_MINOR)
 
 /* A field of an Apple struct at an offset of the symbols header:
@@ -736,6 +737,14 @@ int (rv_setting_write)(rv_extension_handle self, uint16_t key, uint8_t type, con
                        uint32_t bytes);
 /* Writes the settings store to disk when it holds unsaved changes. */
 void (rv_setting_flush)(void);
+/* API 2.19. Write this extension's changes and check them by reopening the
+ * records, including changes written by a prior flush. An error leaves the
+ * unverified change pending. */
+int (rv_setting_commit)(rv_extension_handle self);
+/* API 2.19. UI task, after confirmation only. The same Reset All Settings as
+ * Classic, including protected volume limits. RV_CONFLICT during disk mode.
+ * The caller must present the language picker after success. */
+int (rv_settings_reset_all)(void);
 
 /* Zeroed memory from the Apple heap, counted against the extension. On a
  * core that turns extensions off while it runs, what is not freed when the
@@ -937,8 +946,9 @@ const char *(rv_text_locale)(void);
  * of that tag, then its language, then English. Apple's language preference
  * stays as stored. A NULL tag returns to Apple's language. On a core that
  * unloads extensions, the tag ends when the extension unloads. RV_CONFLICT
- * while another extension holds a tag, RV_BAD_ARGUMENT for a bad tag. UI
- * task. */
+ * while another extension holds a tag, RV_BAD_ARGUMENT for a bad tag.
+ * RV_NO_MEMORY or RV_NOT_FOUND leaves the owner, locale and text pools
+ * unchanged. UI task. */
 int (rv_language_set)(rv_extension_handle self, const char *tag);
 
 /* Apple's music reload, as after disk mode: playback stops, the core's

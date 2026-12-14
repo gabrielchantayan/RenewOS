@@ -1,0 +1,55 @@
+--- a/codebook.c
++++ b/codebook.c
+@@ -36,7 +36,7 @@
+   /* first the basic parameters */
+   s->dim=oggpack_read(opb,16);
+   s->entries=oggpack_read(opb,24);
+-  if(s->entries==-1)goto _eofout;
++  if(s->dim<1 || s->entries<1)goto _eofout;
+ 
+   if(_ilog(s->dim)+_ilog(s->entries)>24)goto _eofout;
+ 
+--- a/floor1.c
++++ b/floor1.c
+@@ -107,6 +107,7 @@
+ 
+   for(j=0,k=0;j<info->partitions;j++){
+     count+=info->class_dim[info->partitionclass[j]]; 
++    if(count>VIF_POSIT)goto err_out;
+     for(;k<count;k++){
+       int t=info->postlist[k+2]=oggpack_read(opb,rangebits);
+       if(t<0 || t>=(1<<rangebits))
+--- a/sharedbook.c
++++ b/sharedbook.c
+@@ -167,9 +167,11 @@
+     long acc=1;
+     long acc1=1;
+     int i;
++    /* Both products are only compared with entries. Saturate above it
++       before the next multiplication can wrap on a large dimension. */
+     for(i=0;i<b->dim;i++){
+-      acc*=vals;
+-      acc1*=vals+1;
++      if(acc<=b->entries)acc*=vals;
++      if(acc1<=b->entries)acc1*=vals+1;
+     }
+     if(acc<=b->entries && acc1>b->entries){
+       return(vals);
+@@ -226,7 +228,7 @@
+             int index= (j/indexdiv)%quantvals;
+             ogg_int32_t point=0;
+             int val=VFLOAT_MULTI(delta,delpoint,
+-                                 abs(b->quantlist[index]),&point);
++                                 labs(b->quantlist[index]),&point);
+ 
+             val=VFLOAT_ADD(mindel,minpoint,val,point,&point);
+             val=VFLOAT_ADD(last,lastpoint,val,point,&point);
+@@ -260,7 +262,7 @@
+           for(k=0;k<b->dim;k++){
+             ogg_int32_t point=0;
+             int val=VFLOAT_MULTI(delta,delpoint,
+-                                 abs(b->quantlist[j*b->dim+k]),&point);
++                                 labs(b->quantlist[j*b->dim+k]),&point);
+ 
+             val=VFLOAT_ADD(mindel,minpoint,val,point,&point);
+             val=VFLOAT_ADD(last,lastpoint,val,point,&point);

@@ -11,7 +11,8 @@ typedef void (*ListFn)(const char *, int, void *);
 #define NATIVE_CALL(name) ((__typeof__(&name))ADDR_##name)
 
 struct rvx_hook {
-    u32 site, value;
+    u32 site;
+    uintptr_t value; /* handler address or literal word */
     int16_t priority;
     uint8_t mode, reserved;
 };
@@ -59,7 +60,7 @@ enum {
     RVX_MODULES = 15,
     RVX_FIRMWARE_ID = 0x660eb6ff,
     RVX_API_MAJOR = 2,
-    RVX_API = (RVX_API_MAJOR << 16) | 18,
+    RVX_API = (RVX_API_MAJOR << 16) | 19,
     /* 2.12 makes every descriptor text a text id: an image an older SDK packed
      * holds pointers there. */
     RVX_API_LAYOUT = (RVX_API_MAJOR << 16) | 12
@@ -135,6 +136,8 @@ struct rvx_package {
     /* Its text pool in the iPod's language from its start, the newest first
      * (text.c); NULL for a refused file. */
     struct rvx_pool *pool;
+    struct rvx_pool *pending_pool; /* UI task only, during a language switch */
+    u32 verified_generation; /* volume generation of the last full body check */
     uint8_t failure, library; /* enum rvx_failure; the manifest's library it names */
     char id[33], path[];
 };
@@ -198,7 +201,7 @@ void rvx_disk_bind(void);
 int rvx_shared_paths_bind(void);
 void rvx_shared_paths_clear(void *track_data);
 /* Called on a newly allocated music record by the in-device importer. */
-int rvx_shared_path_set(void *record, const char *path, int lossless);
+int rvx_shared_path_set(void *record, const char *path, unsigned length, int lossless);
 void rvx_shared_library_bind(void);
 int rvx_shared_catalog_import(void *track_data);
 void rvx_usb_mode_bind(void);
@@ -226,6 +229,7 @@ int rvx_firmware_open(Pkg *, File **);
 int rvx_asset_open(Pkg *, const char *, File **);
 void *rvx_asset_load(Pkg *, const char *, u32 *);
 int rvx_asset_read(Pkg *, const char *, u32, void *, u32, u32 *);
+int rvx_package_current(Pkg *, void *handle);
 int rvx_open_entry(Pkg *, const struct entry *, File **);
 /* reprise.bin open on its asset trailer (files.c), its entries in `catalog`
  * with file offsets and their number in *count; NULL without a valid trailer.
@@ -239,6 +243,7 @@ int32_t rvx_cached_int(Pkg *, uint16_t);
 int rvx_set_int(Pkg *, uint16_t, int32_t);
 u32 rvx_read_setting(Pkg *, uint16_t, void *, u32);
 int rvx_write_setting(Pkg *, uint16_t, uint8_t, const void *, u32);
+int rvx_commit(Pkg *);
 void cfw_rvx_flush(void);
 void rvx_stop_timers(Pkg *, const struct rvx_module *);
 

@@ -161,10 +161,10 @@ pub(super) fn run(args: Args, json: bool) -> CliResult<u8> {
             let osos = if osos.len() == ipsw.ciphertext().len() {
                 ipsw.wrap_plaintext(&osos)?
             } else {
-                osos
+                ipsw.validate_plaintext(osos)?
             };
-            let aupd = read_bounded(aupd, 0x200000)?;
-            let prepared = PreparedInputs::from_plaintext(&ipsw, &osos, &aupd)?;
+            let aupd = ipsw.validate_aupd_plaintext(read_bounded(aupd, 0x200000)?)?;
+            let prepared = PreparedInputs::from_plaintext(osos, aupd)?;
             prepared.write(Path::new(&out))?;
             serde_json::json!({
                 "directory": out,

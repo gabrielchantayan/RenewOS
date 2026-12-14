@@ -23,14 +23,13 @@ static struct paths {
 
 /* Called before the new record is added to the master list. The retained path
  * is copied once. Only pages that are used consume heap space. */
-int rvx_shared_path_set(void *record, const char *path, int lossless)
+int rvx_shared_path_set(void *record, const char *path, unsigned len, int lossless)
 {
     static const char hex[] = "0123456789abcdef";
     char native[] = ":iPod_Control:Music:000000";
     const unsigned key_at = sizeof native - 1 - KEY_BYTES;
     void *owner = RV_FIELD(record, MediaRecord_track_data, void *);
-    unsigned len = strlen(path);
-    if (!shared_path_valid((const uint8_t *)path, len))
+    if (!shared_path_valid((const uint8_t *)path, len) || path[len])
         return 0;
     if (!live) {
         struct paths *pool = osos_import_alloc(sizeof *pool);

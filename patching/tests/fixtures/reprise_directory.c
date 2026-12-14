@@ -11,6 +11,10 @@ static void *task = threads;
 static void *get_thread(void) { return task; }
 #undef ADDR_Thread_GetCurrentRecord
 #define ADDR_Thread_GetCurrentRecord get_thread
+static uint32_t now = UINT32_MAX - 1;
+static uint32_t clock_us(void) { return now; }
+#undef ADDR_Clock_GetMicroseconds
+#define ADDR_Clock_GetMicroseconds clock_us
 
 #define CFW_PATCH_H
 #define PATCH_ARM
@@ -95,6 +99,7 @@ static struct directory_ref *lookup_child(void *cursor, struct directory_ref *di
     else {
         seeded_from = start;
         seeded++;
+        now += 7;
         if (miss_seed)
             return NULL;
     }
@@ -154,10 +159,13 @@ int main(void)
     seeded_from = 0;
     find_name("Reprise");
     assert(seeded_from == 91 && released == 3 && reprise.start == 401);
+    uint32_t epoch = cfw_reprise_generation();
     cfw_reprise_invalidate_volume(parent.volume);
-    assert(!reprise.volume);
+    assert(!reprise.volume && epoch != cfw_reprise_generation());
+    epoch = cfw_reprise_generation();
     find_name("Reprise");
     assert(cfw_reprise_reload_database(parent.volume) == 7 && !reprise.volume);
+    assert(epoch != cfw_reprise_generation());
 
     absent = 1;
     assert(!find_name("Reprise") && !reprise.volume);
@@ -181,6 +189,7 @@ int main(void)
     };
     cfw_reprise_scan(&scan, 1);
     full = seeded = released = 0;
+    now = UINT32_MAX - 1;
     assert(find_name(album) == &child && seeded_from == 333 && !full && scan.seeded == 1);
     assert(find_name("Very Long Album Name 2") == &child);
     task = threads + 1;
@@ -193,6 +202,7 @@ int main(void)
     assert(find_name(album) == &child);
     parent.volume = child.volume;
     assert(full == 4 && seeded == 1);
+    assert(scan.seeded_us == 7 && !scan.missed && !scan.missed_us);
 
     miss_seed = 1;
     assert(find_name(album) == &child && full == 5 && seeded == 2);
@@ -206,6 +216,8 @@ int main(void)
     change_during_search = 1;
     assert(find_name(album) == &child && released == 3 && full == 8 && scan.stale);
     assert(find_name(album) == &child && full == 9 && scan.seeded == 1);
+    /* An invalidated scan cannot receive any more timing updates. */
+    assert(scan.missed == 3 && scan.missed_us == 21 && scan.seeded_us == 7);
     cfw_reprise_scan(&scan, 0);
     scan.stale = 0;
     cfw_reprise_scan(&scan, 1);
@@ -245,6 +257,7 @@ int main(void)
     assert(scan.seeded == 2 + SIBLINGS);
     strcpy(name, "Deleted directory name");
     assert(!find_name(name));
+    assert(scan.missed == 4 && scan.missed_us == 28 && scan.seeded_us == 7 * scan.seeded);
     cfw_reprise_scan(&scan, 0);
     printf("FAT fixture: %u siblings, %u full-search sectors vs %u hinted\n",
            SIBLINGS, SIBLINGS * (SIBLINGS + 1), 2 * SIBLINGS);

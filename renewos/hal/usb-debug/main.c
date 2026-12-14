@@ -25,6 +25,7 @@
 #include "rv_menus.h"
 #include "rv_sites.h"
 #include "rv_ui.h"
+#include "events.h"
 #include "files.h"
 #include "../../../payload/native/bindings.h"
 #include "../../../payload/usb_mode.h"
@@ -36,6 +37,8 @@
 #define INFO_DISK_MODE 1 /* INFO flags: a computer may mount the iPod */
 #define INFO_FILES 2 /* staged uploads, readback and bootstrap retirement */
 #define INFO_RESET_CHECK 4 /* physical Hold/button preflight on the UI task */
+#define INFO_FILE_PROGRESS 8 /* BUSY COMMIT reports phase and local bytes */
+#define INFO_BOOT_LOG 16 /* stable prefix includes post-USB imports */
 #define SCREEN_BYTES 2048
 #define SCREEN_RECORD 17 /* bytes of a record before its text */
 #define CAPTURE_MS 50 /* period of `timer`: capture steps and queued work, RESET too */
@@ -95,9 +98,6 @@ enum { FAULT_UNDEFINED = 1, FAULT_ABORT, FAULT_DATA_ABORT };
 enum { HOLD_RELEASE, HOLD_LOCKED, HOLD_UNLOCKED };
 
 enum { RESULT_IDLE, RESULT_PENDING, RESULT_DONE };
-
-/* EVENT_LOG kinds beyond rv_trace_kind, from the poll on `timer`. */
-enum { EVENT_DISK_POWER = 0x100, EVENT_UNDERRUN };
 
 #define TIMED_SLOTS 8
 #define NAME_BYTES 32
@@ -266,7 +266,7 @@ struct info {
     uint32_t clock_hz;
     uint32_t extension_name; /* where the host writes EXTENSION's file name */
     uint32_t flags;          /* INFO_DISK_MODE */
-    uint32_t unused;
+    uint32_t boot_log;
 };
 
 _Static_assert(sizeof(struct info) == INFO_BYTES, "INFO is 64 bytes");
@@ -283,7 +283,11 @@ static void *info(void)
     b->display = DISPLAY_PIPE_BASE;
     b->clock_hz = CLOCK_HZ;
     b->extension_name = (uint32_t)extension_name;
-    b->flags = INFO_FILES | INFO_RESET_CHECK | (disk_mode ? INFO_DISK_MODE : 0);
+    b->flags = INFO_FILES | INFO_RESET_CHECK | INFO_FILE_PROGRESS |
+               (disk_mode ? INFO_DISK_MODE : 0);
+    b->boot_log = rv_debug_boot_log ? (uint32_t)(rv_debug_boot_log)() : 0;
+    if (b->boot_log)
+        b->flags |= INFO_BOOT_LOG;
     const struct rv_debug_info *d = rv_debug_info(); /* NULL on a core without one */
     if (d) {
         b->core_build = d->core_build;
@@ -878,134 +882,6 @@ static void *timings(uint32_t *bytes)
     return b;
 }
 
-/* Event log: the core's tracepoints, and what the poll on `timer` sees change:
- * the ATA controller's clock gate (open while the disk can be accessed; a
- * powered disk may still be in standby) and the audio output queue's underrun
- * count (one per output buffer filled with silence because the queue was
- * empty). Written on the UI task and drained on the USB task; one slot stays
- * free to tell full from empty. */
-
-struct event {
-    uint32_t time; /* µs */
-    uint32_t kind; /* rv_trace_kind or EVENT_* */
-    uint32_t argument;
-};
-
-struct event_ring {
-    uint32_t head, tail, slots, dropped, reported;
-    uint32_t powered, underruns; /* as the last poll saw them */
-    struct event events[];
-};
-
-static struct event_ring *volatile events;
-
-static void event_add(uint32_t kind, uint32_t argument)
-{
-    struct event_ring *r = events;
-    if (!r)
-        return;
-    uint32_t state = rv_irq_save();
-    uint32_t head = r->head, following = head + 1 == r->slots ? 0 : head + 1;
-    if (following == r->tail) {
-        r->dropped++;
-    } else {
-        r->events[head] = (struct event){Clock_GetMicroseconds(), kind, argument};
-        r->head = following;
-    }
-    rv_irq_restore(state);
-}
-
-static void on_trace(uint32_t kind, uint32_t argument)
-{
-    event_add(kind, argument);
-}
-
-static uint32_t disk_powered(void)
-{
-    return !(word((const void *)ClockRegister_PowerGate0, 0) & PowerGate0_ATA);
-}
-
-static uint32_t underruns(void)
-{
-    return word(AudioOutputQueue, AudioOutputQueue_underruns);
-}
-
-static void events_poll(void)
-{
-    struct event_ring *r = events;
-    if (!r)
-        return;
-    uint32_t powered = disk_powered(), count = underruns();
-    if (powered != r->powered)
-        event_add(EVENT_DISK_POWER, r->powered = powered);
-    if (count != r->underruns)
-        event_add(EVENT_UNDERRUN, r->underruns = count);
-}
-
-/* UI task, like the tracepoints, so the probe is never cleared under one. A
- * drain runs with interrupts masked, so it never holds the ring freed here. */
-static void events_stop(void)
-{
-    rv_trace_probe volatile *slot = rv_debug_trace_slot();
-    if (slot)
-        *slot = 0;
-    uint32_t state = rv_irq_save();
-    struct event_ring *r = events;
-    events = 0;
-    rv_irq_restore(state);
-    if (r)
-        rv_free(self, r);
-}
-
-static int events_start(uint32_t entries)
-{
-    events_stop();
-    if (!entries)
-        return 1;
-    struct event_ring *r =
-        rv_alloc(self, sizeof *r + (entries + 1) * sizeof(struct event));
-    if (!r)
-        return 0;
-    r->slots = entries + 1;
-    r->powered = disk_powered();
-    r->underruns = underruns();
-    events = r;
-    rv_trace_probe volatile *slot =
-        rv_debug_trace_slot(); /* NULL on a core without tracepoints */
-    if (slot)
-        *slot = on_trace;
-    return 1;
-}
-
-/* {count, dropped since the last drain}, then the events. */
-static void *event_log(uint32_t capacity)
-{
-    uint32_t *b = new_reply(capacity);
-    if (!b)
-        return 0;
-    uint32_t state = rv_irq_save();
-    struct event_ring *r = events;
-    uint32_t count = 0, dropped = 0;
-    if (r) {
-        uint32_t head = r->head;
-        count = head >= r->tail ? head - r->tail : r->slots - r->tail + head;
-        if (count > (capacity - 8) / sizeof(struct event))
-            count = (capacity - 8) / sizeof(struct event);
-        dropped = r->dropped - r->reported;
-        r->reported += dropped;
-    }
-    b[0] = count;
-    b[1] = dropped;
-    struct event *out = (struct event *)(b + 2);
-    for (uint32_t i = 0, tail = r ? r->tail : 0; i < count; i++) {
-        out[i] = r->events[tail];
-        tail = tail + 1 == r->slots ? 0 : tail + 1;
-        r->tail = tail;
-    }
-    rv_irq_restore(state);
-    return b;
-}
-
 /* Hold: Input_HandleButton and idle sleep read the state for themselves, and the
  * system dispatcher compares it with its cached state when a change is posted,
  * which updates the lock icon and releases held keys. So a forced state
@@ -1081,7 +957,10 @@ static int on_file_timer(void *recipient, uint8_t *event)
     (void)recipient;
     if (word(event, Event_kind) != Event_Timer)
         return 0;
-    files_apply(files_allowed());
+    if (files_apply(files_allowed()))
+        Timer_Start(file_timer);
+    else if (disk_mode) /* delayed handoff after rollback */
+        disk_mode_apply(1);
     return 1;
 }
 
@@ -1161,7 +1040,7 @@ static void do_work(void)
     }
     if (pending_events) {
         pending_events = 0;
-        events_start(events_request);
+        events_start(self, events_request);
     }
     if (pending_disk_mode) {
         int requested = disk_mode_request;
@@ -1183,8 +1062,7 @@ static void do_work(void)
         }
     }
     files_expire();
-    events_poll();
-    if (events || files_active() || pending_disk_mode)
+    if (events_poll(self) || files_active() || pending_disk_mode)
         Timer_Start(timer);
     if (pending_fault) {
         pending_fault = 0;
@@ -1321,9 +1199,9 @@ static int handle_request(const struct setup *s, void **data, uint32_t *length,
     case EVENT_LOG:
         if (bytes < 8)
             return 0;
-        b = event_log(bytes);
+        b = new_reply(bytes);
         if (b)
-            bytes = 8 + word(b, 0) * sizeof(struct event);
+            bytes = events_drain((uint32_t *)b, bytes);
         break;
     case EXTENSION_RESULT:
         b = extension_reply();
@@ -1468,8 +1346,12 @@ static void disk_mode_apply(int allowed)
     reset_check = CHECK_IDLE;
     if (allowed) {
         disk_mode = 1;
-        files_stop();
-        rv_hook_unbind(self, &yield_hook);
+        /* Reject new work immediately, but don't let SCSI take a partially
+         * replaced volume. The file timer finishes any necessary rollback. */
+        if (files_stop())
+            Timer_Start(file_timer);
+        else
+            rv_hook_unbind(self, &yield_hook);
         return;
     }
     int result = rv_hook_bind(self, &yield_hook);
@@ -1484,8 +1366,8 @@ static void debug_stop(void)
     Timer_Stop(timer);
     pending_stack = pending_fault = pending_reset = pending_flush = pending_time =
         pending_hold = pending_extension = pending_events = pending_disk_mode = 0;
-    Timer_Stop(file_timer);
-    files_stop();
+    /* disk_mode_apply owns file cancellation. Its rollback timer must keep
+     * running after Debugging is disabled, up to the actual disk handoff. */
     reset_check = CHECK_IDLE;
     if (extension_state == RESULT_PENDING)
         extension_state = RESULT_IDLE;
@@ -1496,7 +1378,7 @@ static void debug_stop(void)
     if (rv_hook_unbind(self, &hold_hook) == RV_OK)
         post_hold_change();
     time_stop_all();
-    events_stop();
+    events_start(self, 0);
     reset_armed = 0;
     profile_stop();
     irq_unbind_unused();
@@ -1652,6 +1534,11 @@ static const struct {
 static void unload(void)
 {
     stopping = 1;
+    Timer_Stop(file_timer);
+    /* The loader frees this module on return. Only forced unload during
+     * replacement must drain rollback here instead of on subsequent ticks. */
+    while (files_stop())
+        ;
 #ifdef USB_DEBUG_MAILBOX
     Timer_Stop(mailbox_timer);
 #endif

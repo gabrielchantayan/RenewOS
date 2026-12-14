@@ -4,12 +4,23 @@
 #include <stdint.h>
 #include "ui_draw.h"
 
+#ifdef RENEW_RVX
+#include "rv_api.h"
+/* Acquire the atlas before drawing the canvas, release it on close. */
+int ui_font_open(rv_extension_handle self);
+void ui_font_close(rv_extension_handle self);
+#endif
+
 typedef enum {
     UI_FONT_12 = 0,
     UI_FONT_14 = 1,
     UI_FONT_16 = 2,
     UI_FONT_20 = 3
 } ui_font_id_t;
+
+/* Borrow a validated four-face theme atlas until replacement or reset
+ * (NULL). Returns zero on rejection and leaves the current font intact. */
+int ui_font_set_custom(const void *data, unsigned bytes);
 
 /* Select Japanese forms of unified Han for the active UI language. */
 void ui_font_set_japanese(int enabled);
@@ -33,6 +44,12 @@ int ui_font_draw_ellipsis(ui_fb_t *fb, ui_font_id_t id, int x, int y, int max_w,
 /* Draw UTF-8 string right-aligned so its right edge is at rx (with optional max_w clip). */
 int ui_font_draw_right(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
                        uint16_t color, const char *utf8);
+
+/* Reserve min(advance, max_w) to the left of rx. Fitting names are right
+ * aligned; overflow starts at rx - max_w and ellipsizes at the reading end.
+ * Return the reserved width, measuring only if fb is NULL. */
+int ui_font_draw_name(ui_fb_t *fb, ui_font_id_t id, int rx, int y, int max_w,
+                      uint16_t color, const char *utf8);
 
 /* Draw UTF-8 string centered horizontally around cx (truncated to max_w). */
 int ui_font_draw_center(ui_fb_t *fb, ui_font_id_t id, int cx, int y, int max_w,

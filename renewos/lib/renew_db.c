@@ -175,6 +175,11 @@ static uint32_t rdb_fold_cp(uint32_t cp)
     return cp;
 }
 
+uint32_t rdb_fold_next(const char **p)
+{
+    return rdb_fold_cp(rdb_utf8_next(p));
+}
+
 int rdb_strcasecmp_utf8(const char *a, const char *b)
 {
     if (!a) {
@@ -184,8 +189,8 @@ int rdb_strcasecmp_utf8(const char *a, const char *b)
         b = "";
     }
     while (*a != '\0' && *b != '\0') {
-        uint32_t ca = rdb_fold_cp(rdb_utf8_next(&a));
-        uint32_t cb = rdb_fold_cp(rdb_utf8_next(&b));
+        uint32_t ca = rdb_fold_next(&a);
+        uint32_t cb = rdb_fold_next(&b);
         if (ca != cb) {
             return (ca < cb) ? -1 : 1;
         }
@@ -268,7 +273,7 @@ static uint32_t rdb_fnv1a_ci_utf8(const char *s)
 {
     uint32_t h = RDB_FNV_OFFSET;
     while (*s != '\0') {
-        uint32_t cp = rdb_fold_cp(rdb_utf8_next(&s));
+        uint32_t cp = rdb_fold_next(&s);
         h ^= (cp & 0xFFu);
         h *= RDB_FNV_PRIME;
         if (cp >= 0x100u) {
@@ -457,6 +462,15 @@ static void rdb_heapsort_u32(uint32_t *arr,
     }
 }
 
+static void rdb_sorted_ids(uint32_t *ids, uint32_t n, rdb_idx_cmp_fn cmp,
+                           const void *ctx)
+{
+    for (uint32_t i = 0u; i < n; i++) {
+        ids[i] = i;
+    }
+    rdb_heapsort_u32(ids, n, cmp, ctx);
+}
+
 /* --- Allocator helpers --- */
 
 static void *rdb_alloc(const struct rdb_allocator *a, size_t size)
@@ -491,11 +505,9 @@ struct rdb_entity_ht {
     uint32_t count;
 };
 
-struct rdb_track_art_stage {
-    uint32_t str_off;
-    uint32_t offset;
-    uint32_t length;
-    uint8_t kind;
+struct rdb_track_order {
+    const struct rdb_track *tracks;
+    const char *pool;
 };
 
 struct rdb_builder {
@@ -503,8 +515,6 @@ struct rdb_builder {
     struct rdb_strpool pool;
 
     struct rdb_track *tracks;
-    struct rdb_track_art_stage *track_art;
-    uint32_t track_count;
 
     struct rdb_album_artist *aa;
     uint32_t aa_count;
@@ -525,28 +535,6 @@ struct rdb_builder {
     uint32_t gn_count;
     uint32_t gn_cap;
     struct rdb_entity_ht gn_ht;
-
-    /* Sorted outputs & remap scratch */
-    struct rdb_album_artist *aa_sorted;
-    struct rdb_artist *ar_sorted;
-    struct rdb_album *al_sorted;
-    struct rdb_genre *gn_sorted;
-
-    uint32_t *aa_order;
-    uint32_t *aa_remap;
-    uint32_t *ar_order;
-    uint32_t *ar_remap;
-    uint32_t *al_order;
-    uint32_t *al_remap;
-    uint32_t *gn_order;
-    uint32_t *gn_remap;
-
-    uint32_t *album_tracks;
-    uint32_t *artist_tracks;
-    uint32_t *album_artist_albums;
-    uint32_t *genre_tracks;
-    uint32_t *title_order;
-    uint32_t *cursor;
 };
 
 static enum rdb_status strpool_init(struct rdb_strpool *p,
@@ -730,21 +718,29 @@ static enum rdb_status builder_grow_array(const struct rdb_allocator *alloc,
     return RDB_OK;
 }
 
+static uint32_t builder_aa_slot(const struct rdb_builder *b, const char *name)
+{
+    uint32_t mask = b->aa_ht.cap - 1u;
+    uint32_t slot = rdb_fnv1a_ci_utf8(name) & mask;
+    while (b->aa_ht.slots[slot] != RDB_INVALID_ID) {
+        uint32_t id = b->aa_ht.slots[slot];
+        if (rdb_strcasecmp_utf8(b->pool.buf + b->aa[id].name_off, name) == 0) {
+            break;
+        }
+        slot = (slot + 1u) & mask;
+    }
+    return slot;
+}
+
 static enum rdb_status builder_intern_aa(struct rdb_builder *b,
                                          uint32_t name_off,
                                          uint32_t *out_id)
 {
     const char *name = b->pool.buf + name_off;
-    uint32_t h = rdb_fnv1a_ci_utf8(name);
-    uint32_t mask = b->aa_ht.cap - 1u;
-    uint32_t slot = h & mask;
-    while (b->aa_ht.slots[slot] != RDB_INVALID_ID) {
-        uint32_t id = b->aa_ht.slots[slot];
-        if (rdb_strcasecmp_utf8(b->pool.buf + b->aa[id].name_off, name) == 0) {
-            *out_id = id;
-            return RDB_OK;
-        }
-        slot = (slot + 1u) & mask;
+    uint32_t slot = builder_aa_slot(b, name);
+    if (b->aa_ht.slots[slot] != RDB_INVALID_ID) {
+        *out_id = b->aa_ht.slots[slot];
+        return RDB_OK;
     }
 
     if ((uint64_t)(b->aa_ht.count + 1u) * 2u > (uint64_t)b->aa_ht.cap) {
@@ -773,11 +769,7 @@ static enum rdb_status builder_intern_aa(struct rdb_builder *b,
         rdb_free(b->alloc, b->aa_ht.slots);
         b->aa_ht.slots = new_slots;
         b->aa_ht.cap = new_cap;
-        mask = nmask;
-        slot = h & mask;
-        while (b->aa_ht.slots[slot] != RDB_INVALID_ID) {
-            slot = (slot + 1u) & mask;
-        }
+        slot = builder_aa_slot(b, name);
     }
 
     enum rdb_status st = builder_grow_array(
@@ -922,23 +914,32 @@ static enum rdb_status builder_intern_genre(struct rdb_builder *b,
     return RDB_OK;
 }
 
+static uint32_t builder_album_slot(const struct rdb_builder *b, const char *name,
+                                   uint32_t raw_aa_id)
+{
+    uint32_t mask = b->al_ht.cap - 1u;
+    uint32_t slot = rdb_hash_mix_u32(rdb_fnv1a_ci_utf8(name), raw_aa_id) & mask;
+    while (b->al_ht.slots[slot] != RDB_INVALID_ID) {
+        uint32_t id = b->al_ht.slots[slot];
+        if (b->al[id].album_artist_id == raw_aa_id &&
+            rdb_strcasecmp_utf8(b->pool.buf + b->al[id].name_off, name) == 0) {
+            break;
+        }
+        slot = (slot + 1u) & mask;
+    }
+    return slot;
+}
+
 static enum rdb_status builder_intern_album(struct rdb_builder *b,
                                             uint32_t album_name_off,
                                             uint32_t raw_aa_id,
                                             uint32_t *out_id)
 {
     const char *name = b->pool.buf + album_name_off;
-    uint32_t h = rdb_hash_mix_u32(rdb_fnv1a_ci_utf8(name), raw_aa_id);
-    uint32_t mask = b->al_ht.cap - 1u;
-    uint32_t slot = h & mask;
-    while (b->al_ht.slots[slot] != RDB_INVALID_ID) {
-        uint32_t id = b->al_ht.slots[slot];
-        if (b->al[id].album_artist_id == raw_aa_id &&
-            rdb_strcasecmp_utf8(b->pool.buf + b->al[id].name_off, name) == 0) {
-            *out_id = id;
-            return RDB_OK;
-        }
-        slot = (slot + 1u) & mask;
+    uint32_t slot = builder_album_slot(b, name, raw_aa_id);
+    if (b->al_ht.slots[slot] != RDB_INVALID_ID) {
+        *out_id = b->al_ht.slots[slot];
+        return RDB_OK;
     }
 
     if ((uint64_t)(b->al_ht.count + 1u) * 2u > (uint64_t)b->al_ht.cap) {
@@ -969,11 +970,7 @@ static enum rdb_status builder_intern_album(struct rdb_builder *b,
         rdb_free(b->alloc, b->al_ht.slots);
         b->al_ht.slots = new_slots;
         b->al_ht.cap = new_cap;
-        mask = nmask;
-        slot = h & mask;
-        while (b->al_ht.slots[slot] != RDB_INVALID_ID) {
-            slot = (slot + 1u) & mask;
-        }
+        slot = builder_album_slot(b, name, raw_aa_id);
     }
 
     enum rdb_status st = builder_grow_array(
@@ -1055,53 +1052,28 @@ static int cmp_al_idx(uint32_t a, uint32_t b, const void *ctx)
 
 static int cmp_album_track(uint32_t a, uint32_t b, const void *ctx)
 {
-    const struct rdb_builder *bd = (const struct rdb_builder *)ctx;
-    const struct rdb_track *ta = &bd->tracks[a];
-    const struct rdb_track *tb = &bd->tracks[b];
+    const struct rdb_track_order *order = ctx;
+    const struct rdb_track *ta = &order->tracks[a];
+    const struct rdb_track *tb = &order->tracks[b];
     if (ta->disc_number != tb->disc_number) {
         return (ta->disc_number < tb->disc_number) ? -1 : 1;
     }
     if (ta->track_number != tb->track_number) {
         return (ta->track_number < tb->track_number) ? -1 : 1;
     }
-    int c = cmp_str_off_ci(bd->pool.buf, ta->title_off, tb->title_off);
+    int c = cmp_str_off_ci(order->pool, ta->title_off, tb->title_off);
     if (c != 0) {
         return c;
     }
     return (a < b) ? -1 : ((a > b) ? 1 : 0);
 }
 
-static int cmp_artist_track(uint32_t a, uint32_t b, const void *ctx)
-{
-    const struct rdb_builder *bd = (const struct rdb_builder *)ctx;
-    const struct rdb_track *ta = &bd->tracks[a];
-    const struct rdb_track *tb = &bd->tracks[b];
-    if (ta->album_id != tb->album_id) {
-        return (ta->album_id < tb->album_id) ? -1 : 1;
-    }
-    return cmp_album_track(a, b, ctx);
-}
-
-static int cmp_genre_track(uint32_t a, uint32_t b, const void *ctx)
-{
-    const struct rdb_builder *bd = (const struct rdb_builder *)ctx;
-    const struct rdb_track *ta = &bd->tracks[a];
-    const struct rdb_track *tb = &bd->tracks[b];
-    if (ta->album_artist_id != tb->album_artist_id) {
-        return (ta->album_artist_id < tb->album_artist_id) ? -1 : 1;
-    }
-    if (ta->album_id != tb->album_id) {
-        return (ta->album_id < tb->album_id) ? -1 : 1;
-    }
-    return cmp_album_track(a, b, ctx);
-}
-
 static int cmp_title_track(uint32_t a, uint32_t b, const void *ctx)
 {
-    const struct rdb_builder *bd = (const struct rdb_builder *)ctx;
-    const struct rdb_track *ta = &bd->tracks[a];
-    const struct rdb_track *tb = &bd->tracks[b];
-    int c = cmp_str_off_ci(bd->pool.buf, ta->title_off, tb->title_off);
+    const struct rdb_track_order *order = ctx;
+    const struct rdb_track *ta = &order->tracks[a];
+    const struct rdb_track *tb = &order->tracks[b];
+    int c = cmp_str_off_ci(order->pool, ta->title_off, tb->title_off);
     if (c != 0) {
         return c;
     }
@@ -1141,71 +1113,213 @@ static bool rdb_place_section(uint32_t *cursor,
     return true;
 }
 
-static void builder_destroy(struct rdb_builder *b)
+static void builder_release_hashes(struct rdb_builder *b)
 {
-    if (!b || !b->alloc) {
-        return;
-    }
-    rdb_free(b->alloc, b->pool.buf);
     rdb_free(b->alloc, b->pool.ht);
-    rdb_free(b->alloc, b->tracks);
-    rdb_free(b->alloc, b->track_art);
-    rdb_free(b->alloc, b->aa);
     rdb_free(b->alloc, b->aa_ht.slots);
-    rdb_free(b->alloc, b->ar);
     rdb_free(b->alloc, b->ar_ht.slots);
-    rdb_free(b->alloc, b->al);
     rdb_free(b->alloc, b->al_ht.slots);
-    rdb_free(b->alloc, b->gn);
     rdb_free(b->alloc, b->gn_ht.slots);
-    rdb_free(b->alloc, b->aa_sorted);
-    rdb_free(b->alloc, b->ar_sorted);
-    rdb_free(b->alloc, b->al_sorted);
-    rdb_free(b->alloc, b->gn_sorted);
-    rdb_free(b->alloc, b->aa_order);
-    rdb_free(b->alloc, b->aa_remap);
-    rdb_free(b->alloc, b->ar_order);
-    rdb_free(b->alloc, b->ar_remap);
-    rdb_free(b->alloc, b->al_order);
-    rdb_free(b->alloc, b->al_remap);
-    rdb_free(b->alloc, b->gn_order);
-    rdb_free(b->alloc, b->gn_remap);
-    rdb_free(b->alloc, b->album_tracks);
-    rdb_free(b->alloc, b->artist_tracks);
-    rdb_free(b->alloc, b->album_artist_albums);
-    rdb_free(b->alloc, b->genre_tracks);
-    rdb_free(b->alloc, b->title_order);
-    rdb_free(b->alloc, b->cursor);
+    b->pool.ht = NULL;
+    b->aa_ht.slots = b->ar_ht.slots = b->al_ht.slots = b->gn_ht.slots = NULL;
 }
 
-/* Album IDs are sorted positions, not stable cover identities. The host
- * exporter sorts by case-folded title first; inspect the entire equal-title
- * run for compilations and same-name albums by different artists. */
-static void inherit_art(struct rdb_builder *b, struct rdb_album *album,
-                        const struct rdb *seed)
+static void builder_destroy(struct rdb_builder *b)
 {
-    const char *title = b->pool.buf + album->name_off;
-    const char *artist = b->pool.buf + b->aa_sorted[album->album_artist_id].name_off;
-    uint32_t lo = 0, hi = seed->album_count;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        if (rdb_strcasecmp_utf8(rdb_str(seed, seed->albums[mid].name_off), title) < 0)
-            lo = mid + 1;
-        else
-            hi = mid;
+    builder_release_hashes(b);
+    rdb_free(b->alloc, b->pool.buf);
+    rdb_free(b->alloc, b->tracks);
+    rdb_free(b->alloc, b->aa);
+    rdb_free(b->alloc, b->ar);
+    rdb_free(b->alloc, b->al);
+    rdb_free(b->alloc, b->gn);
+}
+
+/* Keep only the first valid locator in album-track order. Until indexing,
+ * first_track_idx is free to remember the winning input track. Intern even
+ * losing paths in input order: their offsets are part of the RDB1 bytes. */
+static enum rdb_status consider_art(struct rdb_builder *b, uint32_t tid,
+                                    const struct rdb_track_input *in)
+{
+    const struct rdb_track *tr = &b->tracks[tid];
+    uint32_t path = 0u;
+    if (in->art_kind == RDB_ART_EMBEDDED || in->art_kind == RDB_ART_FOLDER) {
+        if (!rdb_is_blank(in->art_path)) {
+            enum rdb_status st = strpool_intern(&b->pool, b->alloc, in->art_path, &path);
+            if (st != RDB_OK) {
+                return st;
+            }
+        } else if (in->art_kind == RDB_ART_EMBEDDED) {
+            path = tr->path_off;
+        }
+        if (path == 0u) {
+            return RDB_OK;
+        }
+    } else if (in->art_kind != RDB_ART_CACHE) {
+        return RDB_OK;
     }
-    for (; lo < seed->album_count; lo++) {
-        const struct rdb_album *old = &seed->albums[lo];
-        if (rdb_strcasecmp_utf8(rdb_str(seed, old->name_off), title))
-            break;
+
+    struct rdb_album *al = &b->al[tr->album_id];
+    const struct rdb_track_order order = {b->tracks, b->pool.buf};
+    if (al->art_kind == RDB_ART_NONE || cmp_album_track(tid, al->first_track_idx, &order) < 0) {
+        al->first_track_idx = tid;
+        al->art_kind = in->art_kind;
+        al->art_str_off = path;
+        al->art_offset = in->art_kind == RDB_ART_FOLDER ? 0u : in->art_offset;
+        al->art_length = in->art_kind == RDB_ART_CACHE ? 0u : in->art_length;
+    }
+    return RDB_OK;
+}
+
+/* Probe the live intern tables once per cached seed album. Even a library
+ * full of "Unknown Album" needs no repeated scans of equal-title runs. */
+static void inherit_art(struct rdb_builder *b, const struct rdb *seed)
+{
+    for (uint32_t i = 0u; i < seed->album_count; i++) {
+        const struct rdb_album *old = &seed->albums[i];
+        if (old->art_kind != RDB_ART_CACHE) {
+            continue;
+        }
         const struct rdb_album_artist *aa = &seed->album_artists[old->album_artist_id];
-        if (old->art_kind != RDB_ART_NONE &&
-            !rdb_strcasecmp_utf8(rdb_str(seed, aa->name_off), artist)) {
-            album->art_kind = RDB_ART_CACHE;
-            album->art_offset = old->art_kind == RDB_ART_CACHE ? old->art_offset : lo;
-            return;
+        const char *artist = rdb_str(seed, aa->name_off);
+        uint32_t aa_id = b->aa_ht.slots[builder_aa_slot(b, artist)];
+        if (aa_id == RDB_INVALID_ID) {
+            continue;
+        }
+        const char *title = rdb_str(seed, old->name_off);
+        uint32_t id = b->al_ht.slots[builder_album_slot(b, title, aa_id)];
+        if (id != RDB_INVALID_ID && b->al[id].art_kind == RDB_ART_NONE) {
+            b->al[id].art_kind = RDB_ART_CACHE;
+            b->al[id].art_offset = old->art_offset;
         }
     }
+}
+
+/* Every entity has at least one track, so title_order can hold any one
+ * permutation. Copy straight to the final table and leave the reverse map
+ * in the raw row's now-unused first_* field until we fix the foreign keys. */
+static void write_entities(struct rdb_builder *b, uint8_t *blob,
+                           const struct rdb_header *h)
+{
+    struct rdb_album_artist *aa = (struct rdb_album_artist *)(blob + h->album_artists_off);
+    struct rdb_artist *ar = (struct rdb_artist *)(blob + h->artists_off);
+    struct rdb_album *al = (struct rdb_album *)(blob + h->albums_off);
+    struct rdb_genre *gn = (struct rdb_genre *)(blob + h->genres_off);
+    struct rdb_track *tracks = (struct rdb_track *)(blob + h->tracks_off);
+    uint32_t *order = (uint32_t *)(blob + h->title_order_off);
+
+    rdb_sorted_ids(order, b->aa_count, cmp_aa_idx, b);
+    for (uint32_t i = 0u; i < b->aa_count; i++) {
+        aa[i] = b->aa[order[i]];
+        b->aa[order[i]].first_album = i;
+    }
+
+    rdb_sorted_ids(order, b->ar_count, cmp_ar_idx, b);
+    for (uint32_t i = 0u; i < b->ar_count; i++) {
+        ar[i] = b->ar[order[i]];
+        b->ar[order[i]].first_track_idx = i;
+    }
+
+    rdb_sorted_ids(order, b->gn_count, cmp_gn_idx, b);
+    for (uint32_t i = 0u; i < b->gn_count; i++) {
+        gn[i] = b->gn[order[i]];
+        b->gn[order[i]].first_track_idx = i;
+    }
+
+    /* Equal album names break ties by sorted album artist. */
+    for (uint32_t i = 0u; i < b->al_count; i++) {
+        b->al[i].album_artist_id = b->aa[b->al[i].album_artist_id].first_album;
+    }
+    rdb_sorted_ids(order, b->al_count, cmp_al_idx, b);
+    for (uint32_t i = 0u; i < b->al_count; i++) {
+        al[i] = b->al[order[i]];
+        b->al[order[i]].first_track_idx = i;
+        aa[al[i].album_artist_id].album_count++;
+    }
+
+    rdb_memcpy(tracks, b->tracks, (size_t)h->track_count * sizeof(*tracks));
+    for (uint32_t i = 0u; i < h->track_count; i++) {
+        struct rdb_track *tr = &tracks[i];
+        tr->album_artist_id = b->aa[tr->album_artist_id].first_album;
+        tr->artist_id = b->ar[tr->artist_id].first_track_idx;
+        tr->album_id = b->al[tr->album_id].first_track_idx;
+        tr->genre_id = b->gn[tr->genre_id].first_track_idx;
+    }
+}
+
+static void write_indexes(uint8_t *blob, const struct rdb_header *h)
+{
+    struct rdb_album_artist *aa = (struct rdb_album_artist *)(blob + h->album_artists_off);
+    struct rdb_artist *ar = (struct rdb_artist *)(blob + h->artists_off);
+    struct rdb_album *al = (struct rdb_album *)(blob + h->albums_off);
+    struct rdb_genre *gn = (struct rdb_genre *)(blob + h->genres_off);
+    const struct rdb_track *tracks = (const struct rdb_track *)(blob + h->tracks_off);
+    const struct rdb_track_order order = {tracks, (const char *)(blob + h->string_pool_off)};
+    uint32_t *aa_albums = (uint32_t *)(blob + h->album_artist_albums_off);
+    uint32_t *album_tracks = (uint32_t *)(blob + h->album_tracks_off);
+    uint32_t *artist_tracks = (uint32_t *)(blob + h->artist_tracks_off);
+    uint32_t *genre_tracks = (uint32_t *)(blob + h->genre_tracks_off);
+    uint32_t *title_order = (uint32_t *)(blob + h->title_order_off);
+    uint32_t *cursor = title_order; /* Reuse until the last sort. */
+
+    uint32_t pos = 0u;
+    for (uint32_t i = 0u; i < h->album_artist_count; i++) {
+        aa[i].first_album = pos;
+        cursor[i] = pos;
+        pos += aa[i].album_count;
+    }
+    for (uint32_t i = 0u; i < h->album_count; i++) {
+        aa_albums[cursor[al[i].album_artist_id]++] = i;
+    }
+
+    pos = 0u;
+    for (uint32_t i = 0u; i < h->album_count; i++) {
+        al[i].first_track_idx = pos;
+        cursor[i] = pos;
+        pos += al[i].track_count;
+    }
+    for (uint32_t i = 0u; i < h->track_count; i++) {
+        album_tracks[cursor[tracks[i].album_id]++] = i;
+    }
+
+    /* Artist order is album ID, then the album's own disc/track/title/ID
+     * order. Scatter each sorted slice without disturbing that order. */
+    pos = 0u;
+    for (uint32_t i = 0u; i < h->artist_count; i++) {
+        ar[i].first_track_idx = pos;
+        cursor[i] = pos;
+        pos += ar[i].track_count;
+    }
+    for (uint32_t i = 0u; i < h->album_count; i++) {
+        uint32_t *slice = album_tracks + al[i].first_track_idx;
+        rdb_heapsort_u32(slice, al[i].track_count, cmp_album_track, &order);
+        for (uint32_t j = 0u; j < al[i].track_count; j++) {
+            uint32_t tid = slice[j];
+            if (!al[i].year) {
+                al[i].year = tracks[tid].year;
+            }
+            artist_tracks[cursor[tracks[tid].artist_id]++] = tid;
+        }
+    }
+
+    /* Genre order adds album artist before album ID. Walk its album index,
+     * still bucketing individual tracks for albums with multiple genres. */
+    pos = 0u;
+    for (uint32_t i = 0u; i < h->genre_count; i++) {
+        gn[i].first_track_idx = pos;
+        cursor[i] = pos;
+        pos += gn[i].track_count;
+    }
+    for (uint32_t i = 0u; i < h->album_count; i++) {
+        const struct rdb_album *album = &al[aa_albums[i]];
+        const uint32_t *slice = album_tracks + album->first_track_idx;
+        for (uint32_t j = 0u; j < album->track_count; j++) {
+            uint32_t tid = slice[j];
+            genre_tracks[cursor[tracks[tid].genre_id]++] = tid;
+        }
+    }
+
+    rdb_sorted_ids(title_order, h->track_count, cmp_title_track, &order);
 }
 
 static const struct rdb_track_input *array_track(void *ctx, uint32_t index)
@@ -1238,30 +1352,26 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
     *out_blob = NULL;
     *out_size = 0u;
 
+    /* Even without entities and strings, four index entries accompany each track. */
+    if (track_count > (UINT32_MAX - sizeof(struct rdb_header)) /
+                          (sizeof(struct rdb_track) + 4u * sizeof(uint32_t))) {
+        return RDB_ERR_OVERFLOW;
+    }
+
     struct rdb_builder b;
     rdb_memset(&b, 0u, sizeof(b));
     b.alloc = alloc;
-    b.track_count = track_count;
-
+    b.pool.size = 1u; /* Empty DB still stores the empty string. */
     enum rdb_status st = RDB_OK;
-    uint8_t *blob = NULL;
-
-    /* Initialize string pool (even for empty DB so offset 0 == ""). */
-    st = strpool_init(&b.pool, alloc, 4096u, 256u);
-    if (st != RDB_OK) {
-        goto cleanup;
-    }
 
     if (track_count > 0u) {
-        if ((size_t)track_count > SIZE_MAX / sizeof(struct rdb_track)) {
-            st = RDB_ERR_OVERFLOW;
+        st = strpool_init(&b.pool, alloc, 4096u, 256u);
+        if (st != RDB_OK) {
             goto cleanup;
         }
         b.tracks =
             (struct rdb_track *)rdb_alloc(alloc, (size_t)track_count * sizeof(*b.tracks));
-        b.track_art = (struct rdb_track_art_stage *)rdb_alloc(
-            alloc, (size_t)track_count * sizeof(*b.track_art));
-        if (!b.tracks || !b.track_art) {
+        if (!b.tracks) {
             st = RDB_ERR_NOMEM;
             goto cleanup;
         }
@@ -1291,7 +1401,6 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
                 goto cleanup;
             }
             struct rdb_track *tr = &b.tracks[i];
-            rdb_memset(tr, 0u, sizeof(*tr));
 
             const char *path_str = in->path ? in->path : "";
             const char *title_str =
@@ -1380,262 +1489,21 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
                 b.al[raw_al].flags |= (uint8_t)RDB_ALBUM_FLAG_COMPILATION;
             }
 
-            /* Stage per-track artwork locator for deterministic post-sort selection. */
-            struct rdb_track_art_stage *art = &b.track_art[i];
-            art->kind = (uint8_t)RDB_ART_NONE;
-            art->str_off = 0u;
-            art->offset = 0u;
-            art->length = 0u;
-            if (in->art_kind == RDB_ART_CACHE) {
-                art->kind = RDB_ART_CACHE;
-                art->offset = in->art_offset;
-            } else if (in->art_kind == (uint8_t)RDB_ART_EMBEDDED) {
-                uint32_t aoff = tr->path_off;
-                if (!rdb_is_blank(in->art_path)) {
-                    st = strpool_intern(&b.pool, alloc, in->art_path, &aoff);
-                    if (st != RDB_OK) {
-                        goto cleanup;
-                    }
-                }
-                if (aoff != 0u) {
-                    art->kind = (uint8_t)RDB_ART_EMBEDDED;
-                    art->str_off = aoff;
-                    art->offset = in->art_offset;
-                    art->length = in->art_length;
-                }
-            } else if (in->art_kind == (uint8_t)RDB_ART_FOLDER &&
-                       !rdb_is_blank(in->art_path)) {
-                uint32_t aoff = 0u;
-                st = strpool_intern(&b.pool, alloc, in->art_path, &aoff);
+            if (in->art_kind != RDB_ART_NONE) {
+                st = consider_art(&b, i, in);
                 if (st != RDB_OK) {
                     goto cleanup;
                 }
-                art->kind = (uint8_t)RDB_ART_FOLDER;
-                art->str_off = aoff;
-                art->offset = 0u;
-                art->length = in->art_length;
             }
         }
 
-        /* No further interning. Return the hash tables before the sort and
-         * final blob compete for the device's main heap. */
-        rdb_free(alloc, b.pool.ht);
-        b.pool.ht = NULL;
-        rdb_free(alloc, b.aa_ht.slots);
-        rdb_free(alloc, b.ar_ht.slots);
-        rdb_free(alloc, b.al_ht.slots);
-        rdb_free(alloc, b.gn_ht.slots);
-        b.aa_ht.slots = b.ar_ht.slots = b.al_ht.slots = b.gn_ht.slots = NULL;
-
-        /* Pass 2: sort album_artists, artists, genres, then albums. */
-        b.aa_order =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.aa_count * sizeof(uint32_t));
-        b.aa_remap =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.aa_count * sizeof(uint32_t));
-        b.aa_sorted = (struct rdb_album_artist *)rdb_alloc(
-            alloc, (size_t)b.aa_count * sizeof(*b.aa_sorted));
-
-        b.ar_order =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.ar_count * sizeof(uint32_t));
-        b.ar_remap =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.ar_count * sizeof(uint32_t));
-        b.ar_sorted = (struct rdb_artist *)rdb_alloc(
-            alloc, (size_t)b.ar_count * sizeof(*b.ar_sorted));
-
-        b.al_order =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.al_count * sizeof(uint32_t));
-        b.al_remap =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.al_count * sizeof(uint32_t));
-        b.al_sorted = (struct rdb_album *)rdb_alloc(
-            alloc, (size_t)b.al_count * sizeof(*b.al_sorted));
-
-        b.gn_order =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.gn_count * sizeof(uint32_t));
-        b.gn_remap =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.gn_count * sizeof(uint32_t));
-        b.gn_sorted = (struct rdb_genre *)rdb_alloc(
-            alloc, (size_t)b.gn_count * sizeof(*b.gn_sorted));
-
-        if (!b.aa_order || !b.aa_remap || !b.aa_sorted || !b.ar_order || !b.ar_remap ||
-            !b.ar_sorted || !b.al_order || !b.al_remap || !b.al_sorted || !b.gn_order ||
-            !b.gn_remap || !b.gn_sorted) {
-            st = RDB_ERR_NOMEM;
-            goto cleanup;
+        if (artwork) {
+            inherit_art(&b, artwork);
         }
-
-        for (uint32_t i = 0u; i < b.aa_count; i++) {
-            b.aa_order[i] = i;
-        }
-        rdb_heapsort_u32(b.aa_order, b.aa_count, cmp_aa_idx, &b);
-        for (uint32_t i = 0u; i < b.aa_count; i++) {
-            uint32_t old_id = b.aa_order[i];
-            b.aa_remap[old_id] = i;
-            b.aa_sorted[i] = b.aa[old_id];
-        }
-
-        for (uint32_t i = 0u; i < b.ar_count; i++) {
-            b.ar_order[i] = i;
-        }
-        rdb_heapsort_u32(b.ar_order, b.ar_count, cmp_ar_idx, &b);
-        for (uint32_t i = 0u; i < b.ar_count; i++) {
-            uint32_t old_id = b.ar_order[i];
-            b.ar_remap[old_id] = i;
-            b.ar_sorted[i] = b.ar[old_id];
-        }
-
-        for (uint32_t i = 0u; i < b.gn_count; i++) {
-            b.gn_order[i] = i;
-        }
-        rdb_heapsort_u32(b.gn_order, b.gn_count, cmp_gn_idx, &b);
-        for (uint32_t i = 0u; i < b.gn_count; i++) {
-            uint32_t old_id = b.gn_order[i];
-            b.gn_remap[old_id] = i;
-            b.gn_sorted[i] = b.gn[old_id];
-        }
-
-        /* Remap album->album_artist_id before sorting albums so ties break cleanly. */
-        for (uint32_t i = 0u; i < b.al_count; i++) {
-            b.al[i].album_artist_id = b.aa_remap[b.al[i].album_artist_id];
-            b.al_order[i] = i;
-        }
-        rdb_heapsort_u32(b.al_order, b.al_count, cmp_al_idx, &b);
-        for (uint32_t i = 0u; i < b.al_count; i++) {
-            uint32_t old_id = b.al_order[i];
-            b.al_remap[old_id] = i;
-            b.al_sorted[i] = b.al[old_id];
-            b.aa_sorted[b.al_sorted[i].album_artist_id].album_count++;
-        }
-
-        /* Remap all track entity foreign keys. */
-        for (uint32_t i = 0u; i < track_count; i++) {
-            struct rdb_track *tr = &b.tracks[i];
-            tr->album_artist_id = b.aa_remap[tr->album_artist_id];
-            tr->artist_id = b.ar_remap[tr->artist_id];
-            tr->album_id = b.al_remap[tr->album_id];
-            tr->genre_id = b.gn_remap[tr->genre_id];
-        }
-
-        /* Pass 3: build pre-sorted index tables via counting scatter + bucket sort. */
-        b.album_tracks =
-            (uint32_t *)rdb_alloc(alloc, (size_t)track_count * sizeof(uint32_t));
-        b.artist_tracks =
-            (uint32_t *)rdb_alloc(alloc, (size_t)track_count * sizeof(uint32_t));
-        b.album_artist_albums =
-            (uint32_t *)rdb_alloc(alloc, (size_t)b.al_count * sizeof(uint32_t));
-        b.genre_tracks =
-            (uint32_t *)rdb_alloc(alloc, (size_t)track_count * sizeof(uint32_t));
-        b.title_order =
-            (uint32_t *)rdb_alloc(alloc, (size_t)track_count * sizeof(uint32_t));
-
-        uint32_t max_buckets = b.al_count;
-        if (b.aa_count > max_buckets) {
-            max_buckets = b.aa_count;
-        }
-        if (b.ar_count > max_buckets) {
-            max_buckets = b.ar_count;
-        }
-        if (b.gn_count > max_buckets) {
-            max_buckets = b.gn_count;
-        }
-        b.cursor =
-            (uint32_t *)rdb_alloc(alloc, (size_t)max_buckets * sizeof(uint32_t));
-
-        if (!b.album_tracks || !b.artist_tracks || !b.album_artist_albums ||
-            !b.genre_tracks || !b.title_order || !b.cursor) {
-            st = RDB_ERR_NOMEM;
-            goto cleanup;
-        }
-
-        /* 3a. album_artist_albums[] (albums already sorted alphabetically!). */
-        uint32_t pos = 0u;
-        for (uint32_t i = 0u; i < b.aa_count; i++) {
-            b.aa_sorted[i].first_album = pos;
-            b.cursor[i] = pos;
-            pos += b.aa_sorted[i].album_count;
-        }
-        for (uint32_t al_id = 0u; al_id < b.al_count; al_id++) {
-            uint32_t aa_id = b.al_sorted[al_id].album_artist_id;
-            b.album_artist_albums[b.cursor[aa_id]++] = al_id;
-        }
-
-        /* 3b. album_tracks[] sorted by (disc_number, track_number, title). */
-        pos = 0u;
-        for (uint32_t i = 0u; i < b.al_count; i++) {
-            b.al_sorted[i].first_track_idx = pos;
-            b.cursor[i] = pos;
-            pos += b.al_sorted[i].track_count;
-        }
-        for (uint32_t t = 0u; t < track_count; t++) {
-            uint32_t al_id = b.tracks[t].album_id;
-            b.album_tracks[b.cursor[al_id]++] = t;
-        }
-        for (uint32_t al_id = 0u; al_id < b.al_count; al_id++) {
-            struct rdb_album *al = &b.al_sorted[al_id];
-            uint32_t *slice = b.album_tracks + al->first_track_idx;
-            rdb_heapsort_u32(slice, al->track_count, cmp_album_track, &b);
-
-            /* Deterministically pick album artwork and year from sorted tracks. */
-            for (uint32_t j = 0u; j < al->track_count; j++) {
-                uint32_t tid = slice[j];
-                if (al->year == 0u && b.tracks[tid].year != 0u) {
-                    al->year = b.tracks[tid].year;
-                }
-                if (al->art_kind == (uint8_t)RDB_ART_NONE &&
-                    b.track_art[tid].kind != (uint8_t)RDB_ART_NONE) {
-                    al->art_kind = b.track_art[tid].kind;
-                    al->art_str_off = b.track_art[tid].str_off;
-                    al->art_offset = b.track_art[tid].offset;
-                    al->art_length = b.track_art[tid].length;
-                }
-            }
-            if (artwork && al->art_kind == RDB_ART_NONE)
-                inherit_art(&b, al, artwork);
-        }
-        rdb_free(alloc, b.track_art);
-        b.track_art = NULL;
-
-        /* 3c. artist_tracks[]. */
-        pos = 0u;
-        for (uint32_t i = 0u; i < b.ar_count; i++) {
-            b.ar_sorted[i].first_track_idx = pos;
-            b.cursor[i] = pos;
-            pos += b.ar_sorted[i].track_count;
-        }
-        for (uint32_t t = 0u; t < track_count; t++) {
-            uint32_t ar_id = b.tracks[t].artist_id;
-            b.artist_tracks[b.cursor[ar_id]++] = t;
-        }
-        for (uint32_t ar_id = 0u; ar_id < b.ar_count; ar_id++) {
-            struct rdb_artist *ar = &b.ar_sorted[ar_id];
-            rdb_heapsort_u32(b.artist_tracks + ar->first_track_idx, ar->track_count,
-                             cmp_artist_track, &b);
-        }
-
-        /* 3d. genre_tracks[]. */
-        pos = 0u;
-        for (uint32_t i = 0u; i < b.gn_count; i++) {
-            b.gn_sorted[i].first_track_idx = pos;
-            b.cursor[i] = pos;
-            pos += b.gn_sorted[i].track_count;
-        }
-        for (uint32_t t = 0u; t < track_count; t++) {
-            uint32_t gn_id = b.tracks[t].genre_id;
-            b.genre_tracks[b.cursor[gn_id]++] = t;
-        }
-        for (uint32_t gn_id = 0u; gn_id < b.gn_count; gn_id++) {
-            struct rdb_genre *gn = &b.gn_sorted[gn_id];
-            rdb_heapsort_u32(b.genre_tracks + gn->first_track_idx, gn->track_count,
-                             cmp_genre_track, &b);
-        }
-
-        /* 3e. title_order[] (all tracks sorted by title). */
-        for (uint32_t t = 0u; t < track_count; t++) {
-            b.title_order[t] = t;
-        }
-        rdb_heapsort_u32(b.title_order, track_count, cmp_title_track, &b);
+        builder_release_hashes(&b);
     }
 
-    /* Pass 4: compute aligned section layout and serialize contiguous blob. */
+    /* The layout is now fixed. No scratch allocations after this point. */
     struct rdb_header hdr;
     rdb_memset(&hdr, 0u, sizeof(hdr));
     hdr.magic = RDB_MAGIC;
@@ -1686,7 +1554,7 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
         goto cleanup;
     }
 
-    blob = (uint8_t *)rdb_alloc(alloc, (size_t)hdr.total_size);
+    uint8_t *blob = (uint8_t *)rdb_alloc(alloc, (size_t)hdr.total_size);
     if (!blob) {
         st = RDB_ERR_NOMEM;
         goto cleanup;
@@ -1700,29 +1568,10 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
     }
 
     rdb_memcpy(blob, &hdr, sizeof(hdr));
-    if (track_count > 0u) {
-        rdb_memcpy(blob + hdr.tracks_off, b.tracks,
-                   (size_t)track_count * sizeof(struct rdb_track));
-        rdb_memcpy(blob + hdr.album_artists_off, b.aa_sorted,
-                   (size_t)b.aa_count * sizeof(struct rdb_album_artist));
-        rdb_memcpy(blob + hdr.artists_off, b.ar_sorted,
-                   (size_t)b.ar_count * sizeof(struct rdb_artist));
-        rdb_memcpy(blob + hdr.albums_off, b.al_sorted,
-                   (size_t)b.al_count * sizeof(struct rdb_album));
-        rdb_memcpy(blob + hdr.genres_off, b.gn_sorted,
-                   (size_t)b.gn_count * sizeof(struct rdb_genre));
-        rdb_memcpy(blob + hdr.album_tracks_off, b.album_tracks,
-                   (size_t)track_count * sizeof(uint32_t));
-        rdb_memcpy(blob + hdr.artist_tracks_off, b.artist_tracks,
-                   (size_t)track_count * sizeof(uint32_t));
-        rdb_memcpy(blob + hdr.album_artist_albums_off, b.album_artist_albums,
-                   (size_t)b.al_count * sizeof(uint32_t));
-        rdb_memcpy(blob + hdr.genre_tracks_off, b.genre_tracks,
-                   (size_t)track_count * sizeof(uint32_t));
-        rdb_memcpy(blob + hdr.title_order_off, b.title_order,
-                   (size_t)track_count * sizeof(uint32_t));
-    }
-    rdb_memcpy(blob + hdr.string_pool_off, b.pool.buf, (size_t)b.pool.size);
+    rdb_memcpy(blob + hdr.string_pool_off, b.pool.buf ? b.pool.buf : "", b.pool.size);
+    write_entities(&b, blob, &hdr);
+    builder_destroy(&b);
+    write_indexes(blob, &hdr);
 
     /* Finalize CRC32 over header (excluding crc32 field) + payload. */
     uint32_t crc = rdb_compute_blob_crc(blob, (size_t)hdr.total_size);
@@ -1730,13 +1579,9 @@ enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
 
     *out_blob = blob;
     *out_size = (size_t)hdr.total_size;
-    blob = NULL;
-    st = RDB_OK;
+    return RDB_OK;
 
 cleanup:
-    if (blob) {
-        rdb_free(alloc, blob);
-    }
     builder_destroy(&b);
     return st;
 }

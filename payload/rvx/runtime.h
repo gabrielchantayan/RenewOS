@@ -35,6 +35,8 @@ int cfw_rvx_property(uint32_t type, uint32_t property, uintptr_t *out);
  * sees the copy as the original. */
 uint32_t cfw_rvx_stock_view(uint32_t view);
 void cfw_rvx_reset(void);
+/* Resident Classic reset hook, also entered through rv_settings_reset_all. */
+void cfw_settings_reset(void *model);
 
 unsigned cfw_rvx_visible_rows(unsigned menu);
 /* Settings > Main Menu and Music Menu positions of extension toggle rows. */

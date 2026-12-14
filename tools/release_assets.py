@@ -12,7 +12,7 @@ from pathlib import Path
 
 import bundle
 from export_bundle import PUBLIC_RENEW_UI
-from release import ROOT, sdk_name
+from release import ROOT, renew_candidate, sdk_name
 from renew_acceptance import verify_device_evidence
 
 
@@ -44,12 +44,19 @@ def collect(
         shutil.copytree(directory / target / "package", package)
         manifest = json.loads(bundle.read(package / "manifest.json", 256 * 1024))
         renew = "renewos_assets" in manifest["components"]
+        if renew_device_evidence and not renew:
+            raise ValueError("Expected a RenewOS package for device acceptance")
         if renew:
             if not renew_device_evidence:
                 raise ValueError("Signing RenewOS requires --renew-device-evidence")
-            verify_device_evidence(
-                renew_device_evidence, directory / target, PUBLIC_RENEW_UI, manifest
-            )
+            built = directory / target
+            receipt = json.loads(bundle.read(built / "accepted.json", 1024))
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("tag"), str):
+                raise ValueError("Signing RenewOS requires a tagged acceptance receipt")
+            candidate = renew_candidate(built, PUBLIC_RENEW_UI, package, receipt["tag"])
+            digest = verify_device_evidence(renew_device_evidence, candidate)
+            if receipt.get("evidence_sha256") != digest:
+                raise ValueError("Device evidence changed since the tagged build")
         invoke(reprise, "sign", "--directory", package, "--seed", seed)
         report = invoke(reprise, "inspect", "--directory", package, "--key", key)
         manifest = report["manifest"]

@@ -100,17 +100,20 @@ def publish(source, destination):
             raise
 
 
-def _stage(repo, destination, pin, members=()):
+def _stage(repo, destination, pin, members=(), overlays=(), extra_patches=()):
     revision, size, sha256, patch = pin
     path = archive(repo, revision, size, sha256)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{repo}-", dir=destination.parent) as work:
         source = Path(work) / repo
         _extract(path, f"{repo}-{revision}", source, members)
-        args = [f"--directory={source.relative_to(ROOT).as_posix()}", patch]
-        apply = ["git", "-c", "core.autocrlf=false", "apply"]
-        subprocess.run([*apply, "--check", *args], cwd=ROOT, check=True)
-        subprocess.run([*apply, *args], cwd=ROOT, check=True)
+        directory = f"--directory={source.relative_to(ROOT).as_posix()}"
+        apply = ["git", "-c", "core.autocrlf=false", "apply", directory]
+        for change in (patch, *extra_patches):
+            subprocess.run([*apply, "--check", change], cwd=ROOT, check=True)
+            subprocess.run([*apply, change], cwd=ROOT, check=True)
+        for local, target in overlays:
+            shutil.copyfile(ROOT / local, source / target)
         publish(source, destination)
     return destination
 
@@ -130,4 +133,8 @@ def stage_native_flac(destination):
             ("extensions", "codec"),
             ("extensions", "flac"),
         ),
+        overlays=(
+            ("payload/rvx/shared_flac.h", "extensions/flac/include/shared_flac.h"),
+        ),
+        extra_patches=("patches/extensions/native-ogg.patch",),
     )

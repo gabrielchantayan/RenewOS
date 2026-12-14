@@ -1,13 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "internal.h"
+#include "cfw.h"
 #include "osos.h"
+#include "../../rvx-sdk/osos-2.0.5.h"
 #include "../../rvx-sdk/rv_api.h"
 #include "../../rvx-sdk/rv_debug.h"
+#include "../../renewos/hal/renewos/prefs.h"
+#include "../../renewos/hal/renewos/volume.h"
+
+/* A normal sleep flush need not read the file back. A subsequent checked
+ * commit must still verify that write, even if the value hasn't changed. */
+enum value_state { STORED, DIRTY, UNVERIFIED };
 
 struct rvx_value {
     struct rvx_value *next;
     uint16_t key;
-    uint8_t dirty, capacity, type, bytes, data[];
+    uint8_t state, capacity, type, bytes, data[];
 };
 
 static void filename(uint16_t key, char *name)
@@ -42,9 +50,10 @@ static struct rvx_value *value(Pkg *p, uint16_t key)
     File *f = NULL;
     uint8_t header[2] = {0, 0};
     u32 got;
-    if (rvx_file_open(p, name, 1, &f) == OK &&
-        (rvx_file_read(p, f, header, sizeof header, &got) != OK ||
-         got != sizeof header))
+    int status = rvx_file_open(p, name, 1, &f);
+    if (status == NO_MEMORY)
+        return NULL; /* Do not cache a missing record on transient heap exhaustion. */
+    if (status == OK && !rvx_read_exact(p, f, header, sizeof header))
         header[0] = header[1] = 0;
     unsigned capacity = header[1] < sizeof(int32_t) ? sizeof(int32_t) : header[1];
     v = osos_import_alloc(offsetof(struct rvx_value, data) + capacity);
@@ -109,7 +118,7 @@ int rvx_write_setting(Pkg *p, uint16_t key, uint8_t type, const void *data, u32 
         return OK;
     v->type = type;
     v->bytes = n;
-    v->dirty = 1;
+    v->state = DIRTY;
     /* Screens and menus show the new value before the extension hears of it. */
     rvx_setting_updated(p, key);
     const struct rvx_descriptor *d = p->modules[0].desc;
@@ -174,28 +183,74 @@ int rvx_set_int(Pkg *p, uint16_t key, int32_t n)
     return rvx_write_setting(p, key, RV_SETTING_TYPE_INT, &n, sizeof n);
 }
 
+static int flush_value(Pkg *p, struct rvx_value *v, int verify)
+{
+    char name[15];
+    filename(v->key, name);
+    File *f;
+    u32 bytes = 2u + v->bytes;
+    const uint8_t *record = (const uint8_t *)v + offsetof(struct rvx_value, type);
+    int status;
+    if (v->state == DIRTY) {
+        rvx_trace(RV_TRACE_FLUSH_BEGIN, bytes);
+        status = rvx_file_open(p, name, RV_FILE_WRITE, &f);
+        if (status == OK) {
+            status = rvx_file_write(p, f, record, bytes);
+            rvx_file_close(p, f);
+        }
+        rvx_trace(RV_TRACE_FLUSH_END, status == OK);
+        if (status != OK)
+            return status;
+        v->state = UNVERIFIED;
+    }
+    if (!verify)
+        return OK;
+
+    uint8_t saved[2 + UINT8_MAX];
+    status = rvx_file_open(p, name, RV_FILE_READ, &f);
+    if (status != OK) {
+        v->state = DIRTY;
+        return status;
+    }
+    int match = rvx_read_exact(p, f, saved, bytes);
+    rvx_file_close(p, f);
+    for (u32 i = 0; match && i < bytes; ++i)
+        match = saved[i] == record[i];
+    v->state = match ? STORED : DIRTY;
+    return match ? OK : NOT_FOUND;
+}
+
 void cfw_rvx_flush(void)
 {
     for (Pkg *p = rvx_packages; p; p = p->next)
-        for (struct rvx_value *v = p->settings; v; v = v->next) {
-            if (!v->dirty)
-                continue;
-            char name[15];
-            filename(v->key, name);
-            File *f;
-            rvx_trace(RV_TRACE_FLUSH_BEGIN, 2 + v->bytes);
-            if (rvx_file_open(p, name, 2, &f) == OK) {
-                if (rvx_file_write(p, f, &v->type, 2 + v->bytes) == OK)
-                    v->dirty = 0;
-                rvx_file_close(p, f);
-            }
-            rvx_trace(RV_TRACE_FLUSH_END, !v->dirty);
-        }
+        for (struct rvx_value *v = p->settings; v; v = v->next)
+            if (v->state == DIRTY)
+                flush_value(p, v, 0);
 }
+
+int rvx_commit(Pkg *p)
+{
+    for (struct rvx_value *v = p->settings; v; v = v->next)
+        if (v->state != STORED) {
+            int status = flush_value(p, v, 1);
+            if (status != OK)
+                return status;
+        }
+    return OK;
+}
+
+/* Do not allocate a value per file or change a FAT directory while walking
+ * it. Each new pass skips records the disk refused to delete. */
+enum { RESET_BATCH = 64 };
+struct reset_records {
+    uint16_t keys[RESET_BATCH], keep;
+    unsigned count, skip;
+};
 
 static void reset_record(const char *name, int folder, void *arg)
 {
-    if (folder || !name)
+    struct reset_records *batch = arg;
+    if (folder || !name || batch->count == RESET_BATCH)
         return;
     unsigned key = 0;
     for (unsigned i = 0; i < 4; i++) {
@@ -208,32 +263,81 @@ static void reset_record(const char *name, int folder, void *arg)
             return;
         key = (key << 4) | c;
     }
-    if (!name[4])
-        value(arg, key);
+    if (name[4] || !key || key == RV_SETTING_KEY_ALL || key == batch->keep)
+        return;
+    if (batch->skip)
+        --batch->skip;
+    else
+        batch->keys[batch->count++] = key;
 }
 
-/* Reset All Settings empties every package's settings, started or not; menus
- * then show the rows and values the fallbacks give. */
-void cfw_rvx_reset(void)
+/* App_Reset (0x081081e8) restores the native cap for every nonzero lock
+ * state. Its minimum is positive; keep the matching software mute as well.
+ * As in the native reset, query the service only on confirmed UI input. */
+static RV_ARM int volume_locked(void)
 {
-    for (Pkg *p = rvx_packages; p; p = p->next) {
-        rvx_folder_list(p, ".settings", reset_record, p);
-        while (p->settings) {
-            struct rvx_value *v = p->settings;
-            char name[15];
-            filename(v->key, name);
-            rvx_file_delete(p, name);
-            p->settings = v->next;
-            rvx_count_free(p, offsetof(struct rvx_value, data) + v->capacity);
-            osos_import_free(v);
+    void *service = NATIVE_CALL(ScreenLockService_Get)();
+    return volume_lock_state(service) != 0;
+}
+
+static void reset_package(Pkg *p)
+{
+    struct reset_records batch;
+    batch.keep = 0;
+    if (cfw_string_equal(p->id, "renewos") && volume_locked()) {
+        struct rvx_value *v = value(p, KEY_VOLUME);
+        /* Never delete a protected record we couldn't read. A locked
+         * positive cap lives in native Preferences alone. */
+        if (!v || !v->bytes)
+            batch.keep = KEY_VOLUME;
+        else if (v->type == RV_SETTING_TYPE_BLOB && v->bytes == 1 &&
+                 (v->data[0] & ZERO_LIMIT)) {
+            batch.keep = KEY_VOLUME;
+            if (v->data[0] != ZERO_LIMIT) {
+                v->data[0] = ZERO_LIMIT;
+                v->state = DIRTY;
+            }
         }
     }
+
+    /* Drop cached and unsaved changes before any reset callbacks can read
+     * them. Retain the existing mute record even when the heap is full. */
+    struct rvx_value **link = &p->settings;
+    while (*link) {
+        struct rvx_value *v = *link;
+        if (v->key == batch.keep) {
+            link = &v->next;
+            continue;
+        }
+        *link = v->next;
+        rvx_count_free(p, offsetof(struct rvx_value, data) + v->capacity);
+        osos_import_free(v);
+    }
+    unsigned failed = 0;
+    do {
+        batch.skip = failed;
+        batch.count = 0;
+        rvx_folder_list(p, ".settings", reset_record, &batch);
+        for (unsigned i = 0; i < batch.count; ++i) {
+            char name[15];
+            filename(batch.keys[i], name);
+            if (rvx_file_delete(p, name) != OK)
+                ++failed;
+        }
+    } while (batch.count == RESET_BATCH);
+}
+
+/* Empty every package's settings, started or not, before notifying any. */
+void cfw_rvx_reset(void)
+{
+    for (Pkg *p = rvx_packages; p; p = p->next)
+        reset_package(p);
     rvx_menus_settings_reset();
     for (Pkg *p = rvx_packages; p; p = p->next) {
         const struct rvx_descriptor *d = p->state == 2 ? p->modules[0].desc : NULL;
         if (d && d->changed) {
             u32 outer = rvx_enter(p);
-            d->changed(0xffff);
+            d->changed(RV_SETTING_KEY_ALL);
             rvx_leave(outer);
         }
     }

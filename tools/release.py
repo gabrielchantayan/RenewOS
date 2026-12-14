@@ -15,7 +15,7 @@ from pathlib import Path
 import bundle
 import export_bundle
 import setup
-from renew_acceptance import verify_device_evidence
+from renew_acceptance import candidate_identity, verify_device_evidence
 from version import bundle_version, identity, valid_version
 
 import build
@@ -24,8 +24,8 @@ import firmware
 ROOT = build.ROOT
 
 
-def run(*args):
-    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True)
+def run(*args, env=None):
+    subprocess.run([str(arg) for arg in args], cwd=ROOT, env=env, check=True)
 
 
 def publish(output, destination):
@@ -83,6 +83,9 @@ def build_package(
         helper,
         "--jobs",
         config.jobs,
+        # Match build_rockbox: never derive the helper's RBVERSION from the
+        # local checkout, wall clock or a caller's VERSION override.
+        env=dict(os.environ, VERSION=firmware.load()["rockbox_version"]),
     )
     (output / "helper").mkdir()
     for name in ("upload.dfu", "manifest.json"):
@@ -144,6 +147,21 @@ def archive_sources(output, tag, rockbox, dependencies):
         )
 
 
+def renew_candidate(built, ui, package, tag, info=None):
+    """Bind the public package to the checked-out source, including at signing."""
+    current = identity(ROOT, tag)
+    if info is not None and current != info:
+        raise ValueError("Source identity changed during the RenewOS build")
+    commit = subprocess.check_output(
+        ["git", "-C", ROOT, "rev-parse", "HEAD"], text=True
+    ).strip()
+    if not commit.startswith(current["revision"].removesuffix("-dirty")):
+        raise ValueError("HEAD changed during the RenewOS build")
+    if tag is None and not current["version"].startswith("0.0.0-dev+"):
+        tag = "v" + current["version"]
+    return candidate_identity(built, ui, package, tag, commit)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -160,13 +178,15 @@ def main():
     parser.add_argument(
         "--renew-device-evidence",
         type=Path,
-        help="Device acceptance JSON for the exact RenewOS recipe, extensions, disabled Appearance and theme",
+        help="Schema 2 device evidence for this tagged RenewOS candidate",
     )
     parser.add_argument("--minimum-installer-version")
     parser.add_argument("--out", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args()
     if args.renew_device_evidence and not args.renew_ui_dir:
         parser.error("--renew-device-evidence requires --renew-ui-dir")
+    if args.renew_device_evidence and not args.tag:
+        parser.error("--renew-device-evidence requires --tag")
     if args.tag and args.renew_ui_dir and not args.renew_device_evidence:
         parser.error("Tagged RenewOS publication requires --renew-device-evidence")
     minimum = export_bundle.minimum_installer_version(
@@ -203,14 +223,24 @@ def main():
             args.extension_dir,
             renew_ui_dir=renew_ui_dir,
         )
-        if args.renew_device_evidence:
+        if renew_ui_dir:
+            built = output / "classic"
             try:
-                verify_device_evidence(
-                    args.renew_device_evidence,
-                    output / "classic",
-                    renew_ui_dir,
-                    json.loads((output / "classic/package/manifest.json").read_text()),
+                candidate = renew_candidate(
+                    built, renew_ui_dir, built / "package", args.tag, info
                 )
+                (built / "candidate.json").write_text(
+                    json.dumps(candidate, indent=2) + "\n"
+                )
+                if args.renew_device_evidence:
+                    digest = verify_device_evidence(
+                        args.renew_device_evidence, candidate
+                    )
+                    # A local candidate may auto-resolve a tag at HEAD, but only
+                    # an explicit tagged build may issue a signing receipt.
+                    (built / "accepted.json").write_text(
+                        json.dumps({"tag": args.tag, "evidence_sha256": digest}) + "\n"
+                    )
             except (OSError, ValueError) as error:
                 parser.error(str(error))
         archive_sdk(output, args.tag or "HEAD")

@@ -166,6 +166,14 @@ pub struct Debugger {
     last_step: Option<Instant>,
 }
 
+fn after_cleanup<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
+    match (result, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(invalid(format!("{error}; {cleanup}"))),
+    }
+}
+
 impl Debugger {
     /// Open the selected iPod, or the only one in normal mode, and read INFO.
     pub fn open(selector: Option<DeviceSelector>) -> Result<Self> {
@@ -246,6 +254,22 @@ impl Debugger {
             }
         }
         Ok(out)
+    }
+
+    /// Include completed post-USB imports without waking storage or writing
+    /// diagnostics after the UI takes over. Older cores only have the file.
+    pub fn boot_log(&mut self) -> Result<Vec<u8>> {
+        let Some(base) = self.info.boot_log else {
+            return self.get_file("/Reprise/boot_stage.txt");
+        };
+        if !(0x0800_0000..=0x0c00_0000 - 8196).contains(&base) || base % 4 != 0 {
+            return Err(invalid("Boot transcript outside device memory"));
+        }
+        let used = self.read_u32(base)?;
+        if used > 8192 {
+            return Err(invalid("Boot transcript full; restart before measuring"));
+        }
+        self.read(base + 4, used as usize)
     }
 
     pub fn read_u32(&mut self, address: u32) -> Result<u32> {
@@ -536,11 +560,7 @@ impl Debugger {
             )),
             Err(error) => Err(invalid(format!("Timing may still be active: {error}"))),
         };
-        match (result, cleanup) {
-            (Ok(timings), Ok(())) => Ok(timings),
-            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-            (Err(error), Err(cleanup)) => Err(invalid(format!("{error}; {cleanup}"))),
-        }
+        after_cleanup(result, cleanup)
     }
 
     pub fn timings(&mut self) -> Result<Vec<SiteTiming>> {
@@ -556,6 +576,41 @@ impl Debugger {
     pub fn event_log(&mut self) -> Result<(Vec<Event>, u32)> {
         let n = self.info.max_transfer as usize;
         parse_event_log(&self.read_reply(EVENT_LOG, 0, n)?)
+    }
+
+    /// Return the initial clock, events and dropped count. Drain even quiet
+    /// logs to renew the device lease; stop on every exit, including CLOCK errors.
+    pub fn record_events(
+        &mut self,
+        entries: u16,
+        duration: Duration,
+    ) -> Result<(u32, Vec<Event>, u32)> {
+        if entries == 0 {
+            return Err(invalid("Event ring size must be nonzero"));
+        }
+        let result = (|| {
+            self.events(entries)?;
+            let start = self.clock()?;
+            let deadline = Instant::now() + duration;
+            let mut all = Vec::new();
+            let mut dropped = 0u32;
+            loop {
+                sleep(
+                    Duration::from_millis(250)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+                let (events, lost) = self.event_log()?;
+                dropped = dropped.saturating_add(lost);
+                all.extend(events);
+                if Instant::now() >= deadline {
+                    return Ok((start, all, dropped));
+                }
+            }
+        })();
+        let cleanup = self
+            .events(0)
+            .map_err(|e| invalid(format!("Event logging may still be active: {e}")));
+        after_cleanup(result, cleanup)
     }
 
     pub fn hold(&mut self, hold: Hold) -> Result<()> {
@@ -648,7 +703,14 @@ impl Debugger {
             self.press(button)?;
             let after = self.wait_change(&before, Duration::from_secs(2))?;
             if after != before {
-                return self.wait_stable(Duration::from_secs(2));
+                let (screen, settled) = self.wait_stable(Duration::from_secs(2))?;
+                return if settled {
+                    Ok(screen)
+                } else {
+                    Err(crate::Error::TimedOut(format!(
+                        "{button:?}: screen changed but did not settle within 2 s"
+                    )))
+                };
             }
         }
         Err(invalid(format!(
@@ -667,17 +729,24 @@ impl Debugger {
         }
     }
 
-    pub fn wait_stable(&mut self, timeout: Duration) -> Result<Screen> {
+    /// Return the last capture and whether two captures at least 200 ms apart
+    /// matched before the deadline. A capture alone is not evidence of stability.
+    pub fn wait_stable(&mut self, timeout: Duration) -> Result<(Screen, bool)> {
+        const INTERVAL: Duration = Duration::from_millis(200);
         let deadline = Instant::now() + timeout;
         let mut last = self.screen()?;
-        loop {
-            sleep(Duration::from_millis(200));
+        while deadline.saturating_duration_since(Instant::now()) >= INTERVAL {
+            sleep(INTERVAL);
+            if Instant::now() >= deadline {
+                break;
+            }
             let now = self.screen()?;
-            if now == last || Instant::now() > deadline {
-                return Ok(now);
+            if now == last {
+                return Ok((now, Instant::now() <= deadline));
             }
             last = now;
         }
+        Ok((last, false))
     }
 
     /// Navigate by row labels from the main menu, e.g. "Settings/About".

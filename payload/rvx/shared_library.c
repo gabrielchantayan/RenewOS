@@ -76,7 +76,9 @@ static u32 load_shared(u32 browser, const void *next)
     }
     rvx_boot_log("18 LIB: CALL BUILD_PLAYLISTS");
     rvx_boot_log_flush();
+    uint32_t started = NATIVE_CALL(Clock_GetMicroseconds)();
     u32 r = rvx_next(next, browser, 0, 0, 0, 0, 0);
+    rvx_boot_log_u32("LIB: PLAYLISTS US", NATIVE_CALL(Clock_GetMicroseconds)() - started);
     rvx_boot_log("19 LIB: BUILD_PLAYLISTS DONE");
     rvx_boot_log_flush();
     return r;

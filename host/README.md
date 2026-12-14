@@ -57,6 +57,10 @@ See the extension's
 | `scroll` | injects wheel movements, not exact row counts; it synchronises against Apple's wheel state and refuses firmware other than the pinned image |
 | screen parsing, `goto` | describe and navigate the current UI; a screen check and a later input are not atomic. Scrolling Now Playing changes volume |
 | `time-site` | stops timing after success or failure; if the stop is not acknowledged the command fails and warns that timing may still be active |
+| `library-timing` | reads the current boot log, or a saved stage log with `--boot-json`. Compare a matching library with `--baseline`; exceeding either budget exits 2. |
+| `wait --until stable` | requires two matching screenshots; exits 2 on timeout rather than reporting the last image as stable. |
+
+Use `reprise debug library-timing --budget-ms 30000 --menu-budget-ms 70000 --json` after a cached boot and USB reload. Compare the same player, tracks and cache state. Stage durations overlap; do not sum them.
 
 The wheel addresses and display offsets in
 `crates/reprise-device/src/debug/symbols.rs` come from the firmware header.

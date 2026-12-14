@@ -5,10 +5,14 @@
 
 struct osos_path;
 
-enum shared_audio_format { SHARED_MP3, SHARED_FLAC, SHARED_AAC, SHARED_ALAC };
+enum shared_audio_format {
+    SHARED_MP3, SHARED_FLAC, SHARED_AAC, SHARED_ALAC, SHARED_VORBIS, SHARED_OPUS,
+    SHARED_FORMAT_COUNT
+};
+enum { SHARED_ALLOW_FLAC = 1, SHARED_ALLOW_OGG = 2 };
 
-/* Both AAC and ALAC are parsed from the same M4A container. */
-static inline int shared_audio_type(const char *ext, unsigned len, int allow_flac)
+/* Extensions select the container, not necessarily the encoded format. */
+static inline int shared_audio_type(const char *ext, unsigned len, int codecs)
 {
     if (len == 3 && shared_ascii_lower(ext[0]) == 'm') {
         if (shared_ascii_lower(ext[1]) == 'p' && ext[2] == '3')
@@ -16,18 +20,36 @@ static inline int shared_audio_type(const char *ext, unsigned len, int allow_fla
         if (ext[1] == '4' && shared_ascii_lower(ext[2]) == 'a')
             return SHARED_AAC;
     }
-    if (allow_flac && len == 4 && shared_ascii_lower(ext[0]) == 'f' &&
+    if ((codecs & SHARED_ALLOW_FLAC) && len == 4 && shared_ascii_lower(ext[0]) == 'f' &&
         shared_ascii_lower(ext[1]) == 'l' && shared_ascii_lower(ext[2]) == 'a' &&
         shared_ascii_lower(ext[3]) == 'c')
         return SHARED_FLAC;
+    if ((codecs & SHARED_ALLOW_OGG) && len >= 3 && shared_ascii_lower(ext[0]) == 'o') {
+        if (len == 3 && shared_ascii_lower(ext[1]) == 'g' &&
+            (shared_ascii_lower(ext[2]) == 'g' || shared_ascii_lower(ext[2]) == 'a'))
+            return SHARED_VORBIS;
+        if (len == 4 && shared_ascii_lower(ext[1]) == 'p' &&
+            shared_ascii_lower(ext[2]) == 'u' && shared_ascii_lower(ext[3]) == 's')
+            return SHARED_OPUS;
+    }
     return -1;
+}
+
+static inline int shared_audio_matches(int type, enum shared_audio_format format)
+{
+    return type == (int)format || (type == SHARED_AAC && format == SHARED_ALAC) ||
+           ((type == SHARED_VORBIS || type == SHARED_OPUS) &&
+            (format == SHARED_VORBIS || format == SHARED_OPUS));
 }
 
 /* Maximum bytes retained per text field, including the final NUL. */
 #define SHARED_TAG_BYTES 256
 struct shared_track {
+    uint64_t sample_count;
     uint32_t size, duration_ms, sample_rate;
     uint16_t track, tracks, disc, discs, year;
+    uint16_t pregap, postgap;
+    uint8_t compilation;
     enum shared_audio_format format;
     char title[SHARED_TAG_BYTES], album[SHARED_TAG_BYTES], artist[SHARED_TAG_BYTES];
     char album_artist[SHARED_TAG_BYTES], genre[SHARED_TAG_BYTES];
@@ -36,5 +58,5 @@ struct shared_track {
 /* Open the original on volume 0, read only metadata and format headers,
  * and close it. Return 1 for valid audio, 0 for malformed or unsupported
  * content, -1 for a storage error (do not publish an incomplete index). */
-int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int allow_flac,
+int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int codecs,
                           struct shared_track *track);

@@ -9,8 +9,8 @@ on:
       - '**/*.md'
       - 'docs/**'
       - 'showcase/**'
-    # Two-part RenewOS tags are built and published by /release, not Classic.
-    tags: ['v*.*.*']
+    # /release owns RenewOS signing and publication. CI builds unsigned candidates.
+    tags: ['v*.*']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      legacy_classic: ${{ steps.package.outputs.legacy_classic }}
     env:
       CROSS_COMPILE: ${{ github.workspace }}/toolchains/rockbox-arm/bin/arm-elf-eabi-
       CARGO_BUILD_JOBS: '8'
@@ -41,7 +43,7 @@ jobs:
           sudo apt-get install -y build-essential bison flex texinfo libtool-bin autoconf automake libusb-1.0-0-dev pkg-config
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt
           rustup default 1.96.0
-          python -m pip install ruff==0.12.12
+          python -m pip install ruff==0.12.12 Pillow==13.0.0
           python tools/setup.py
       - name: Check formatting and lint
         run: |
@@ -56,6 +58,8 @@ jobs:
           python eapp-sdk/tests/run.py
           python nes/setup.py
           python nes/tests/run.py
+      - name: Test RenewOS host integration and library scanner
+        run: make -C renewos test db-scanner PYTHON=python3
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: toolchain
         with:
@@ -75,22 +79,37 @@ jobs:
         with:
           path: toolchains/rockbox-arm
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
+      - name: Build public RenewOS ARM extensions and theme
+        run: python tools/build_renew_ui.py --cross-prefix "$CROSS_COMPILE"
+      - name: Compare native Ogg playback and seeks with FFmpeg
+        run: |
+          sudo apt-get install -y ffmpeg
+          make -C renewos/hal/ogg check SDK="$PWD/rvx-sdk" PYTHON=python3
       - name: Test Rust host tools
         run: |
           cargo test --locked --manifest-path host/Cargo.toml -j 8
-      - name: Build Classic bundle
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
+      - name: Package firmware and verify the candidate
+        id: package
+        shell: bash
         run: |
-          release_args=()
-          if [[ "$REF_TYPE" == tag ]]; then
-            release_args+=(--tag "$REF_NAME")
-          fi
-          python tools/release.py "${release_args[@]}"
-          if [[ "$REF_TYPE" == tag ]]; then
+          # Only the legacy v0.x.y series uses the Classic signing job.
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v0\.[0-9]+\.[0-9]+ ]]; then
+            python tools/release.py --tag "$GITHUB_REF_NAME"
             cargo build --locked --release --manifest-path host/Cargo.toml -j 8 -p reprise-cli
             cp host/target/release/reprise build/releases/reprise
+            echo 'legacy_classic=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Let a clean checkout resolve the tag. Explicit --tag is reserved
+          # for promotion with private device evidence, never a CI candidate.
+          python tools/release.py --renew-ui-dir build/renew-ui/Reprise
+          built=build/releases/classic
+          unzip -tq "$built/renewos.zip"
+          unzip -p "$built/renewos.zip" manifest.json | cmp - "$built/package/manifest.json"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg commit "$(git rev-parse "$GITHUB_SHA^{commit}")" \
+              '.tag == $tag and .commit == $commit' "$built/candidate.json"
           fi
       - name: Build Hello from the release SDK
         run: |
@@ -100,14 +119,26 @@ jobs:
           mkdir "$sdk"
           tar -xzf "${archive[0]}" --strip-components=1 -C "$sdk"
           make -j8 -C "$sdk/examples/hello" all SDK="$sdk" PYTHON=python3
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Upload unsigned RenewOS candidate and SDK
+        if: steps.package.outputs.legacy_classic != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: firmware
+          path: |
+            build/releases/classic/renewos.zip
+            build/releases/classic/candidate.json
+            build/releases/repriseos-rvx-sdk-*.tar.gz
+          if-no-files-found: error
+      - name: Upload Classic signing inputs
+        if: steps.package.outputs.legacy_classic == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: firmware
           path: build/releases/
           if-no-files-found: error
 
   draft-release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.') && needs.build.outputs.legacy_classic == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -117,7 +148,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: firmware

@@ -4,8 +4,19 @@
 #pragma once
 #include <stdint.h>
 
-/* The sizes the memory rules choose, kept apart from the hooks so the host tests
- * can check them. memory.c has the reasoning. */
+/* Rank and ID hints can have gaps after removals. Trust only the order
+ * itself; UINT32_MAX disables the hint. */
+static inline uint32_t rvx_entry_position(const uint32_t *items, uint32_t count,
+                                           uint32_t entry, uint32_t rank, int reverse)
+{
+    if (rank >= count || items[rank] != entry) {
+        for (rank = 0; rank < count && items[rank] != entry; ++rank)
+            ;
+        if (rank == count)
+            return UINT32_MAX;
+    }
+    return reverse ? count - rank - 1 : rank;
+}
 
 #define RVX_MIB (1024u * 1024u)
 #define RVX_NATIVE_RESERVE (14u * RVX_MIB)

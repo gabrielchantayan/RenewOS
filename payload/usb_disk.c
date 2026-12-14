@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "patch.h"
 #include "usb_disk.h"
-#include "usb_mode.h"
+#include "usb_mode_policy.h"
 #include "../rvx-sdk/osos-2.0.5.h"
 
 /* 2.0.5 USBDeviceTask is the sole owner of the controller and this trial.
  * The SCSI task only samples the identity for its INQUIRY response. */
 static struct usb_disk_trial disk;
+static uint32_t generation;
 static bool choose_profile;
 static volatile bool pure_msc;
 
@@ -14,6 +15,8 @@ static volatile bool pure_msc;
  * +4 is its aligned, uncached pointer, +8 its capacity (0x08394b1c).
  * The separate USBDevice_ep0_buffer is only 32 bytes; don't use it here. */
 enum { DESCRIPTOR_DATA = 0x70, DESCRIPTOR_CAPACITY = 0x74 };
+enum { TASK_STATE = 6, TASK_LOCK = 8, TASK_DEVICE = 0x18 };
+#define STOP_REQUESTED (*(volatile uint8_t *)0x089d8af5)
 #define FIELD(usb, offset, type) (*(type *)((uint8_t *)(usb) + (offset)))
 
 static PATCH_ARM uint32_t clock_us(void)
@@ -83,7 +86,7 @@ PATCH_ARM int cfw_usb_connected(void *controller)
         return connected;
     /* Respect a simultaneous physical disconnect or native task stop.
      * 0x0828b330 sets this flag; the loop consumes it at 0x0828b03c. */
-    if (!connected || *(volatile uint8_t *)0x089d8af5) {
+    if (!connected || STOP_REQUESTED) {
         renew_usb_trial_init(&disk.watchdog);
         return connected;
     }
@@ -97,23 +100,49 @@ PATCH_ARM int cfw_usb_device_loop(void *usb)
      * hosts: [MSC, end] first, then the accessory interfaces. Never change
      * the accessory-only order, or rewrite these shared interface tables. */
     choose_profile = FIELD(usb, USBDevice_configuration_set, uint32_t) == 2;
+    generation = cfw_usb_generation();
     renew_usb_trial_init(&disk.watchdog);
     int result = run(usb);
     pure_msc = false;
     choose_profile = false;
+    return result;
+}
+
+static bool retry_current(void *task)
+{
+    /* Read PMU VBUS, not the powered-down controller's connection bit.
+     * Match the native task's lock and state test at 0813e5f8..0813e610. */
+    bool vbus = ((int (*)(void))0x082dc598)();
+    void *lock = (uint8_t *)task + TASK_LOCK;
+    ((void (*)(void *))ADDR_Lock_Acquire)(lock);
+    bool retry = cfw_usb_retry(generation, FIELD(task, TASK_STATE, uint8_t),
+                               STOP_REQUESTED, vbus);
+    ((void (*)(void *))ADDR_Lock_Release)(lock);
+    return retry;
+}
+
+/* Own the caller's shutdown, not just the run call: a cancelled retry or a
+ * failed re-init must not shut down a second time. As in USBDeviceTask_Run,
+ * every successful SelectConfigurationOrder gets exactly one shutdown. */
+PATCH_ARM int cfw_usb_finish(void *task)
+{
+    int (*shutdown)(void *) = (int (*)(void *))0x0828b714;
+    void *usb = FIELD(task, TASK_DEVICE, void *);
+    int result = shutdown(usb);
     if (disk.watchdog.state != RENEW_USB_TRIAL_REVERTED)
         return result;
 
-    /* The trial timed out before configuration. Retry stock once in this
-     * same task using the native shutdown/init pair; the caller performs the
-     * final shutdown. No raw storage, arbiter, or controller register writes. */
     renew_usb_trial_init(&disk.watchdog);
-    ((int (*)(void *))0x0828b714)(usb);
     ((void (*)(uint32_t))ADDR_Scheduler_YieldOrDelay)(100);
     int accessory = ((int (*)(void))ADDR_USB_IsAccessoryMode)();
-    if (((int (*)(void *, int))ADDR_USB_SelectConfigurationOrder)(usb, accessory))
+    if (!retry_current(task) ||
+        ((int (*)(void *, int))ADDR_USB_SelectConfigurationOrder)(usb, accessory))
         return result;
-    return run(usb);
+    /* Native initialization can itself yield. Never enter the 2 s wait on
+     * behalf of an attachment or task request that has since ended. */
+    if (retry_current(task))
+        ((int (*)(void *))ADDR_USB_RunDeviceLoop)(usb);
+    return shutdown(usb);
 }
 
 /* The final native identity copy at 0x080f2218 writes [32,36) of the
@@ -134,6 +163,10 @@ PATCH_ARM uint8_t *cfw_usb_inquiry(const uint8_t *first, const uint8_t *end, uin
 }
 
 PATCH_CALL(0x0813e634, ADDR_USB_RunDeviceLoop, cfw_usb_device_loop);
+/* r4 is the live USBDeviceTask for the entire native loop. Replace
+ * ldr r0,[r4,#0x18] with mov r0,r4; cfw_usb_finish loads its device. */
+PATCH_WORD(0x0813e638, 0xe5940018, 0xe1a00004);
+PATCH_CALL(0x0813e63c, 0x0828b714, cfw_usb_finish);
 PATCH_CALL(0x08289be0, 0x0828abf0, cfw_usb_descriptor);
 PATCH_CALL(0x0828a6d8, 0x0828adac, cfw_usb_set_configuration);
 PATCH_CALL(0x0828b008, 0x080fcb7c, cfw_usb_connected);

@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "shared_track.h"
+#include "shared_flac.h"
+#include "shared_gapless.h"
+#include "shared_ogg.h"
 #include "../osos.h"
 #include "../../rvx-sdk/rv_libc.h"
 
@@ -14,35 +17,51 @@ struct input {
 };
 struct span { uint32_t at, end; };
 
-static int read_at(struct input *in, uint32_t at, void *out, uint32_t len)
+/* The view lasts until the next read. Scan large windows in place, not
+ * through a second stack buffer on the music-loading task. */
+static const uint8_t *view(struct input *in, uint32_t at, uint32_t len)
 {
-    if (in->io_error || at > in->size || len > in->size - at)
-        return 0;
-    if (!len)
-        return 1;
-    if (at >= in->buf_start && at + len <= in->buf_start + in->buf_len) {
-        memcpy(out, in->buf + (at - in->buf_start), len);
-        return 1;
-    }
-    uint32_t want = in->size - at;
+    if (in->io_error || at > in->size || len > in->size - at || len > TRACK_READ_BUF)
+        return NULL;
+    if (at >= in->buf_start && at + len <= in->buf_start + in->buf_len)
+        return in->buf + (at - in->buf_start);
+    uint32_t got, want = in->size - at;
     if (want > TRACK_READ_BUF)
         want = TRACK_READ_BUF;
-    if (want < len)
-        want = len;
-    uint32_t got;
-    void *buffer = len > TRACK_READ_BUF ? out : in->buf;
     if ((at != in->position && osos_file_seek(in->file, at, 0)) ||
-        osos_file_read(in->file, buffer, want, &got) || got < len) {
+        osos_file_read(in->file, in->buf, want, &got) || got < len) {
         in->io_error = 1;
-        return 0;
+        return NULL;
     }
     in->position = at + got;
-    if (buffer != out) {
-        in->buf_start = at;
-        in->buf_len = got;
-        memcpy(out, buffer, len);
-    }
+    in->buf_start = at;
+    in->buf_len = got;
+    return in->buf;
+}
+
+static int read_at(struct input *in, uint32_t at, void *out, uint32_t len)
+{
+    if (!len)
+        return at <= in->size;
+    const uint8_t *p = view(in, at, len);
+    if (!p)
+        return 0;
+    memcpy(out, p, len);
     return 1;
+}
+
+/* Search candidate starts backwards; include enough of the next window
+ * to validate even a header split across the boundary. */
+static const uint8_t *tail_window(struct input *in, struct span *tail, unsigned header, unsigned *n)
+{
+    unsigned overlap = in->size - tail->end;
+    if (overlap >= header)
+        overlap = header - 1;
+    *n = tail->end - tail->at;
+    if (*n > TRACK_READ_BUF - overlap)
+        *n = TRACK_READ_BUF - overlap;
+    tail->end -= *n;
+    return view(in, tail->end, *n + overlap);
 }
 
 static uint32_t be(const uint8_t *b, unsigned count)
@@ -61,7 +80,7 @@ static uint32_t synchsafe(const uint8_t *b)
 
 static uint32_t millis(uint64_t units, uint32_t rate)
 {
-    if (!rate || units / rate > UINT32_MAX / 1000u)
+    if (!rate || units > UINT64_MAX / 1000u)
         return 0;
     uint64_t ms = units * 1000 / rate;
     return ms <= UINT32_MAX ? ms : 0;
@@ -76,7 +95,9 @@ static int is_text(const char *s, const char *ascii, unsigned len)
     return i == len && !ascii[i];
 }
 
-enum tag { TITLE, ALBUM, ARTIST, ALBUM_ARTIST, GENRE, TRACK, TRACKS, DISC, DISCS, YEAR };
+enum tag {
+    TITLE, ALBUM, ARTIST, ALBUM_ARTIST, GENRE, TRACK, TRACKS, DISC, DISCS, YEAR, COMPILATION, USER_TEXT
+};
 
 static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data, unsigned len)
 {
@@ -95,10 +116,18 @@ static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data,
         }
         return;
     }
-    uint16_t *number[] = { &t->track, &t->tracks, &t->disc, &t->discs, &t->year };
     unsigned value = 0, i = 0;
     while (i < len && data[i] == ' ')
         i++;
+    if (what == COMPILATION) {
+        while (len > i && data[len - 1] == ' ')
+            len--;
+        const char *flag = (const char *)data + i;
+        t->compilation = is_text(flag, "1", len - i) || is_text(flag, "true", len - i) ||
+                         is_text(flag, "yes", len - i);
+        return;
+    }
+    uint16_t *number[] = { &t->track, &t->tracks, &t->disc, &t->discs, &t->year };
     for (; i < len && data[i] >= '0' && data[i] <= '9'; i++) {
         value = value * 10 + data[i] - '0';
         if (value > UINT16_MAX)
@@ -110,37 +139,108 @@ static void save_tag(struct shared_track *t, enum tag what, const uint8_t *data,
         save_tag(t, what + 1, data + i + 1, len - i - 1);
 }
 
-static int le_word(struct input *in, struct span *block, uint32_t *word)
+/* FLAC has contiguous Vorbis comments. Ogg packets may span pages and
+ * share a page with the next packet. Keep just one page's lacing table. */
+struct ogg_headers {
+    uint32_t serial, sequence;
+    uint8_t lace[255], next, count, continued;
+};
+
+struct packet {
+    struct input *in;
+    struct span block;
+    struct ogg_headers *ogg;
+    uint32_t budget;
+};
+
+static const uint8_t *ogg_page_at(struct input *in, uint32_t at, struct shared_ogg_page *page)
 {
-    uint8_t raw[4];
-    if (block->end - block->at < 4 || !read_at(in, block->at, raw, 4))
+    uint32_t n = in->size - at;
+    if (n > 27 + 255)
+        n = 27 + 255;
+    const uint8_t *p = view(in, at, n);
+    if (!p || shared_ogg_page(p, n, page) != 1 || page->bytes > in->size - at)
+        return NULL;
+    return p;
+}
+
+static int ogg_slice(struct packet *p)
+{
+    struct ogg_headers *h = p->ogg;
+    uint32_t at = p->block.end;
+    if (h->next == h->count) {
+        struct shared_ogg_page page;
+        const uint8_t *raw = ogg_page_at(p->in, at, &page);
+        if (!raw || !page.segments || page.serial != h->serial || page.flags != h->continued ||
+            page.sequence != h->sequence + 1 || page.sequence >= SHARED_OGG_HEADER_PAGES)
+            return 0;
+        h->sequence = page.sequence;
+        h->next = 0;
+        h->count = page.segments;
+        memcpy(h->lace, raw + 27, page.segments);
+        at += 27 + page.segments;
+    }
+    unsigned bytes = 0;
+    do {
+        unsigned n = h->lace[h->next++];
+        bytes += n;
+        h->continued = n == 255;
+    } while (h->continued && h->next < h->count);
+    if (bytes > p->budget)
         return 0;
-    block->at += 4;
-    *word = (uint32_t)raw[3] << 24 | (uint32_t)raw[2] << 16 | (uint32_t)raw[1] << 8 | raw[0];
+    p->budget -= bytes;
+    p->block = (struct span){at, at + bytes};
     return 1;
 }
 
-static void vorbis(struct input *in, struct span block, struct shared_track *t)
+static int packet_read(struct packet *p, uint8_t *out, uint32_t bytes)
+{
+    while (bytes) {
+        if (p->block.at == p->block.end) {
+            if (!p->ogg || !p->ogg->continued || !ogg_slice(p))
+                return 0;
+            continue;
+        }
+        uint32_t n = p->block.end - p->block.at;
+        if (n > bytes)
+            n = bytes;
+        if (out) {
+            if (!read_at(p->in, p->block.at, out, n))
+                return 0;
+            out += n;
+        }
+        p->block.at += n;
+        bytes -= n;
+    }
+    return 1;
+}
+
+static int le_word(struct packet *p, uint32_t *word)
+{
+    uint8_t raw[4];
+    if (!packet_read(p, raw, sizeof raw))
+        return 0;
+    *word = shared_ogg_le32(raw);
+    return 1;
+}
+
+static int vorbis(struct packet *p, struct shared_track *t)
 {
     static const char *const keys[] = {
         "TITLE", "ALBUM", "ARTIST", "ALBUMARTIST", "GENRE", "TRACKNUMBER",
-        "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "DATE"
+        "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "DATE", "COMPILATION"
     };
     uint32_t vendor, count;
-    if (!le_word(in, &block, &vendor) || vendor > block.end - block.at)
-        return;
-    block.at += vendor;
-    if (!le_word(in, &block, &count) || count > 4096)
-        return;
+    if (!le_word(p, &vendor) || !packet_read(p, NULL, vendor) || !le_word(p, &count) || count > 4096)
+        return 0;
     while (count--) {
         uint32_t bytes;
         uint8_t raw[SHARED_TAG_BYTES + 32];
-        if (!le_word(in, &block, &bytes) || bytes > block.end - block.at)
-            return;
+        if (!le_word(p, &bytes))
+            return 0;
         unsigned n = bytes < sizeof raw ? bytes : sizeof raw;
-        if (n && !read_at(in, block.at, raw, n))
-            return;
-        block.at += bytes;
+        if (!packet_read(p, raw, n) || !packet_read(p, NULL, bytes - n))
+            return 0;
         unsigned key = 0;
         while (key < n && raw[key] != '=')
             key++;
@@ -156,6 +256,67 @@ static void vorbis(struct input *in, struct span block, struct shared_track *t)
                 break;
             }
     }
+    return 1;
+}
+
+static int ogg(struct input *in, struct shared_track *t)
+{
+    struct shared_ogg_page bos;
+    struct shared_ogg_info info;
+    const uint8_t *first = ogg_page_at(in, 0, &bos);
+    if (!first || bos.flags != 2 || bos.sequence || bos.granule || bos.segments != 1 ||
+        !shared_ogg_identify(first + 28, first[27], &info))
+        return 0;
+    struct ogg_headers headers = {.serial = bos.serial};
+    struct packet p = {in, {bos.bytes, bos.bytes}, &headers, SHARED_OGG_COMMENT_MAX};
+    uint8_t sig[8];
+    unsigned n = info.opus ? 8 : 7;
+    if (!ogg_slice(&p) || !packet_read(&p, sig, n) ||
+        memcmp(sig, info.opus ? "OpusTags" : "\3vorbis", n) || !vorbis(&p, t))
+        return 0;
+    if (!info.opus && (!packet_read(&p, sig, 1) || !(sig[0] & 1)))
+        return 0;
+    while (headers.continued)
+        if (!ogg_slice(&p))
+            return 0;
+    if (!info.opus) {
+        p.budget = SHARED_OGG_SETUP_MAX;
+        if (!ogg_slice(&p) || !packet_read(&p, sig, 8) || memcmp(sig, "\5vorbis", 7))
+            return 0;
+        while (headers.continued)
+            if (!ogg_slice(&p))
+                return 0;
+    }
+    if (headers.next != headers.count)
+        return 0;
+    /* A complete final page must end exactly at EOF and belong to the
+     * same stream. A chained file's terminal granule isn't its duration. */
+    enum { PAGE_MAX = 27 + 255 + 255 * 255 };
+    struct span tail = {p.block.end, in->size};
+    if (in->size - tail.at > PAGE_MAX)
+        tail.at = in->size - PAGE_MAX;
+    while (tail.end > tail.at) {
+        unsigned i;
+        const uint8_t *w = tail_window(in, &tail, 27 + 255, &i);
+        if (!w)
+            return 0;
+        while (i) {
+            i--;
+            uint32_t left = in->size - (tail.end + i);
+            struct shared_ogg_page last;
+            if (w[i] != 'O' || shared_ogg_page(w + i, left, &last) != 1 || last.bytes != left)
+                continue;
+            if ((last.flags & 6) != 4 || last.serial != bos.serial || last.sequence <= headers.sequence ||
+                !last.segments || w[i + 26 + last.segments] == 255 ||
+                last.granule == UINT64_MAX || last.granule <= info.preskip)
+                return 0;
+            t->format = info.opus ? SHARED_OPUS : SHARED_VORBIS;
+            t->sample_rate = info.rate;
+            t->duration_ms = millis(last.granule - info.preskip, info.rate);
+            return t->duration_ms != 0;
+        }
+    }
+    return 0;
 }
 
 static int id3_start(struct input *in, uint8_t sig[10], uint32_t *audio)
@@ -172,37 +333,79 @@ static int id3_start(struct input *in, uint8_t sig[10], uint32_t *audio)
     return 1;
 }
 
+static const uint8_t *flac_view(void *context, uint64_t at, uint32_t bytes)
+{
+    return view(context, (uint32_t)at, bytes);
+}
+
 static int flac(struct input *in, struct shared_track *t)
 {
-    uint8_t tag[10], raw[34];
+    uint8_t tag[10], raw[SHARED_FLAC_STREAMINFO_BYTES];
     uint32_t at;
-    if (!id3_start(in, tag, &at) || !read_at(in, at, raw, 4) || memcmp(raw, "fLaC", 4))
+    if (!id3_start(in, tag, &at) || (at && (tag[3] == 0xff || tag[4] == 0xff)) ||
+        !read_at(in, at, raw, 4) || memcmp(raw, "fLaC", 4))
         return 0;
     at += 4;
-    for (unsigned i = 0; i < 256; i++) {
-        if (!read_at(in, at, raw, 4))
+    if (!read_at(in, at, raw, 4) || (raw[0] & 0x7f) || be(raw + 1, 3) != sizeof raw)
+        return 0;
+    int last = raw[0] & 0x80;
+    at += 4;
+    if (!read_at(in, at, raw, sizeof raw))
+        return 0;
+    unsigned min_block = be(raw, 2), max_block = be(raw + 2, 2);
+    unsigned channels = ((raw[12] >> 1) & 7) + 1, bps = ((be(raw + 12, 2) >> 4) & 31) + 1;
+    t->sample_rate = be(raw + 10, 3) >> 4;
+    uint32_t max_frame = be(raw + 7, 3);
+    if (!shared_flac_supported(t->sample_rate, channels, bps, min_block, max_block, max_frame))
+        return 0;
+    uint64_t samples = (uint64_t)(raw[13] & 15) << 32 | be(raw + 14, 4);
+    at += sizeof raw;
+    for (unsigned i = 1; !last; i++) {
+        if (i >= SHARED_FLAC_METADATA_MAX || !read_at(in, at, raw, 4))
             return 0;
-        unsigned last = raw[0] & 0x80, type = raw[0] & 0x7f, len = be(raw + 1, 3);
+        last = raw[0] & 0x80;
+        unsigned type = raw[0] & 0x7f, len = be(raw + 1, 3);
         at += 4;
-        if (len > in->size - at)
-            return 0;
-        if (i == 0) {
-            if (type || len != sizeof raw || !read_at(in, at, raw, len))
+        if (!type || type == 127 || len >= in->size - at) {
+            uint64_t first;
+            if (shared_flac_recover(flac_view, in, at - 4, in->size, t->sample_rate, channels,
+                                    bps, min_block, max_block, max_frame, samples, &first) <= 0)
                 return 0;
-            t->sample_rate = be(raw + 10, 3) >> 4;
-            t->duration_ms = millis((uint64_t)(raw[13] & 15) << 32 | be(raw + 14, 4), t->sample_rate);
-            if (!t->duration_ms)
-                return 0;
-        } else if (type == 4) {
-            vorbis(in, (struct span){at, at + len}, t);
+            at = (uint32_t)first;
+            break;
+        }
+        if (type == 4) {
+            struct packet comments = {in, {at, at + len}, NULL, 0};
+            vorbis(&comments, t);
         }
         at += len;
-        if (last) {
-            t->format = SHARED_FLAC;
-            return at < in->size;
+    }
+    if (at == in->size)
+        return 0;
+    if (!samples) {
+        struct span tail = {at, in->size};
+        if (in->size - at > SHARED_FLAC_TAIL_BYTES)
+            tail.at = in->size - SHARED_FLAC_TAIL_BYTES;
+        while (!samples && tail.end > tail.at) {
+            unsigned i;
+            const uint8_t *w = tail_window(in, &tail, SHARED_FLAC_HEADER_MAX, &i);
+            if (!w)
+                return 0;
+            while (i) {
+                i--;
+                uint64_t sample;
+                uint32_t block, bytes;
+                if (w[i] == 0xff && shared_flac_header(w + i, in->size - (tail.end + i),
+                        t->sample_rate, channels, bps, min_block, max_block, &sample, &block, &bytes)) {
+                    samples = sample + block;
+                    break;
+                }
+            }
         }
     }
-    return 0;
+    t->format = SHARED_FLAC;
+    t->duration_ms = millis(samples, t->sample_rate);
+    return t->duration_ms != 0;
 }
 
 /* ID3 text is ISO-8859-1, UTF-16 with a BOM, UTF-16BE, or UTF-8. */
@@ -212,7 +415,7 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
         return;
     unsigned encoding = *p++;
     n--;
-    if (encoding == 3) {
+    if (encoding == 3 && what != USER_TEXT) {
         save_tag(t, what, p, n);
         return;
     }
@@ -229,7 +432,7 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
     unsigned at = 0, end = 0;
     while (at < n && end + 4 <= sizeof text) {
         unsigned code = p[at++];
-        if (encoding) {
+        if (encoding == 1 || encoding == 2) {
             if (at == n)
                 break;
             code = little ? p[at] << 8 | code : code << 8 | p[at];
@@ -242,6 +445,22 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
                 }
             }
         }
+        /* Some writers store the explicit flag as a TXXX description
+         * and value, rather than a TCMP frame. Both are ASCII tokens. */
+        if (what == USER_TEXT) {
+            if (!code) {
+                if (!is_text((const char *)text, "TCMP", end) &&
+                    !is_text((const char *)text, "COMPILATION", end))
+                    return;
+                what = COMPILATION;
+                end = 0;
+                continue;
+            }
+            if (code > 127 || end >= sizeof "COMPILATION" - 1)
+                return;
+        }
+        if (what == COMPILATION && !end && code == 0xfeff)
+            continue;
         if (!code || (code >= 0xd800 && code <= 0xdfff))
             break;
         if (code < 0x80) {
@@ -253,7 +472,8 @@ static void id3_text(struct shared_track *t, enum tag what, const uint8_t *p, un
                 text[end++] = 0x80 | (code >> (6 * trail) & 0x3f);
         }
     }
-    save_tag(t, what, text, end);
+    if (what != USER_TEXT)
+        save_tag(t, what, text, end);
 }
 
 static void id3_tags(struct input *in, const uint8_t h[10], struct shared_track *t)
@@ -261,6 +481,7 @@ static void id3_tags(struct input *in, const uint8_t h[10], struct shared_track 
     static const char ids[][4] = {
         {'T','I','T','2'}, {'T','A','L','B'}, {'T','P','E','1'}, {'T','P','E','2'},
         {'T','C','O','N'}, {'T','R','C','K'}, {0}, {'T','P','O','S'}, {0}, {'T','D','R','C'},
+        {'T','C','M','P'}, {'T','X','X','X'},
     };
     if ((h[3] != 3 && h[3] != 4) || (h[5] & 0x80))
         return;
@@ -319,7 +540,7 @@ static int mpeg_frame(uint32_t bits, struct mpeg_frame *f)
 
 static int mp3(struct input *in, struct shared_track *t)
 {
-    uint8_t tag[10], raw[64];
+    uint8_t tag[10], raw[4];
     uint32_t at;
     if (!id3_start(in, tag, &at))
         return 0;
@@ -327,23 +548,30 @@ static int mp3(struct input *in, struct shared_track *t)
         id3_tags(in, tag, t);
     unsigned n = in->size - at;
     struct mpeg_frame first, next;
-    if (!read_at(in, at, raw, sizeof raw) || !mpeg_frame(be(raw, 4), &first))
+    unsigned bytes = n < 192 ? n : 192;
+    const uint8_t *frame = view(in, at, bytes);
+    if (!frame || bytes < 4 || !mpeg_frame(be(frame, 4), &first) || first.length > n)
         return 0;
+    if (bytes > first.length)
+        bytes = first.length;
     unsigned frames = 0;
-    const uint8_t *xing = raw + first.side;
-    if ((!memcmp(xing, "Xing", 4) || !memcmp(xing, "Info", 4)) && (xing[7] & 1))
+    const uint8_t *xing = frame + first.side;
+    if (bytes >= first.side + 12 && (!memcmp(xing, "Xing", 4) || !memcmp(xing, "Info", 4)) &&
+        (xing[7] & 1)) {
         frames = be(xing + 8, 4);
-    else if (!memcmp(raw + 36, "VBRI", 4))
-        frames = be(raw + 50, 4);
-    if (first.length > n || !read_at(in, at + first.length, raw, 4) ||
+        shared_mp3_gapless(frame, bytes, first.side, first.samples, frames, t);
+    } else if (bytes >= 54 && !memcmp(frame + 36, "VBRI", 4)) {
+        frames = be(frame + 50, 4);
+    }
+    if (!read_at(in, at + first.length, raw, 4) ||
         !mpeg_frame(be(raw, 4), &next) || next.rate != first.rate)
         return 0;
     uint8_t tail[3];
     if (!frames && n >= 128 && read_at(in, in->size - 128, tail, 3) && !memcmp(tail, "TAG", 3))
         n -= 128;
     t->sample_rate = first.rate;
-    t->duration_ms = frames ? millis((uint64_t)frames * first.samples, first.rate)
-                            : millis((uint64_t)n * 8, first.kbps * 1000);
+    uint64_t samples = t->sample_count ? t->sample_count : (uint64_t)frames * first.samples;
+    t->duration_ms = frames ? millis(samples, first.rate) : millis((uint64_t)n * 8, first.kbps * 1000);
     t->format = SHARED_MP3;
     return t->duration_ms != 0;
 }
@@ -382,7 +610,7 @@ static int find_box(struct input *in, struct span parent, uint32_t wanted, struc
     return 0;
 }
 
-static int m4a_track(struct input *in, struct span track, struct shared_track *t)
+static int m4a_track(struct input *in, struct span track, struct shared_track *t, uint64_t *samples)
 {
     struct span mdia, hdlr, mdhd, minf, stbl, stsd, sample;
     uint8_t raw[32];
@@ -417,7 +645,40 @@ static int m4a_track(struct input *in, struct span track, struct shared_track *t
         return 0;
     t->sample_rate = be(raw, 2);
     t->duration_ms = millis(duration, scale);
+    *samples = t->format == SHARED_AAC && scale == t->sample_rate ? duration : 0;
     return t->sample_rate && t->duration_ms;
+}
+
+static int freeform_text(struct input *in, struct span item, uint32_t type,
+                         const char *text, unsigned len)
+{
+    struct span field;
+    if (!find_box(in, item, type, &field) || field.end - field.at != len + 4)
+        return 0;
+    const uint8_t *value = view(in, field.at + 4, len);
+    return value && !memcmp(value, text, len);
+}
+
+/* OSOS handles edit lists itself. Only use the iTunes trim values when
+ * the unedited AAC media time is in samples and agrees with the tag. */
+static void aac_trim(struct input *in, struct span item, struct span track,
+                     uint64_t samples, struct shared_track *t)
+{
+    struct span data, edits;
+    if (!freeform_text(in, item, ATOM('n','a','m','e'), "iTunSMPB", 8) ||
+        !freeform_text(in, item, ATOM('m','e','a','n'), "com.apple.iTunes", 16) ||
+        !find_box(in, item, ATOM('d','a','t','a'), &data) || data.end - data.at <= 8 ||
+        find_box(in, track, ATOM('e','d','t','s'), &edits))
+        return;
+    unsigned n = data.end - data.at - 8;
+    if (n > SHARED_TAG_BYTES)
+        n = SHARED_TAG_BYTES;
+    const uint8_t *value = view(in, data.at + 8, n);
+    if (value) {
+        shared_aac_gapless(value, n, samples, t);
+        if (t->sample_count)
+            t->duration_ms = millis(t->sample_count, t->sample_rate);
+    }
 }
 
 static int m4a(struct input *in, struct shared_track *t)
@@ -425,6 +686,7 @@ static int m4a(struct input *in, struct shared_track *t)
     static const uint32_t tags[] = {
         ATOM(0xa9,'n','a','m'), ATOM(0xa9,'a','l','b'), ATOM(0xa9,'A','R','T'), ATOM('a','A','R','T'),
         ATOM(0xa9,'g','e','n'), ATOM('t','r','k','n'), 0, ATOM('d','i','s','k'), 0, ATOM(0xa9,'d','a','y'),
+        ATOM('c','p','i','l'),
     };
     struct span moov, track;
     if (!find_box(in, (struct span){0, in->size}, ATOM('m','o','o','v'), &moov))
@@ -432,8 +694,9 @@ static int m4a(struct input *in, struct shared_track *t)
     struct span child = moov;
     uint32_t type;
     int ok = 0;
+    uint64_t samples = 0;
     while (box(in, &child, &type, &track))
-        if (type == ATOM('t','r','a','k') && (ok = m4a_track(in, track, t)))
+        if (type == ATOM('t','r','a','k') && (ok = m4a_track(in, track, t, &samples)))
             break;
     if (!ok)
         return 0;
@@ -444,7 +707,12 @@ static int m4a(struct input *in, struct shared_track *t)
     meta.at += 4;
     if (!find_box(in, meta, ATOM('i','l','s','t'), &ilst))
         return 1;
-    while (box(in, &ilst, &type, &item))
+    while (box(in, &ilst, &type, &item)) {
+        if (type == ATOM('-','-','-','-')) {
+            if (samples && !t->sample_count)
+                aac_trim(in, item, track, samples, t);
+            continue;
+        }
         for (unsigned i = 0; i < sizeof tags / sizeof *tags; i++) {
             if (!tags[i] || tags[i] != type || !find_box(in, item, ATOM('d','a','t','a'), &data) ||
                 data.end - data.at < 8)
@@ -455,7 +723,9 @@ static int m4a(struct input *in, struct shared_track *t)
                 n = sizeof raw;
             if (!read_at(in, data.at + 8, raw, n))
                 continue;
-            if ((i == TRACK || i == DISC) && n >= 6) {
+            if (i == COMPILATION) {
+                t->compilation = n <= 4 && be(raw, n) == 1;
+            } else if ((i == TRACK || i == DISC) && n >= 6) {
                 if (i == TRACK) { t->track = be(raw + 2, 2); t->tracks = be(raw + 4, 2); }
                 else { t->disc = be(raw + 2, 2); t->discs = be(raw + 4, 2); }
             } else if (i != TRACK && i != DISC) {
@@ -463,16 +733,18 @@ static int m4a(struct input *in, struct shared_track *t)
             }
             break;
         }
-    return 1;
+    }
+    return t->duration_ms != 0;
 }
 
-int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int allow_flac,
+int rvx_shared_track_read(const struct osos_path *path, unsigned extension, int codecs,
                           struct shared_track *track)
 {
     const char *ext = path->text + extension;
-    int type = shared_audio_type(ext, strlen(ext), allow_flac);
+    int type = shared_audio_type(ext, strlen(ext), codecs);
     int (*parse)(struct input *, struct shared_track *) =
-        type == SHARED_MP3 ? mp3 : type == SHARED_FLAC ? flac : type == SHARED_AAC ? m4a : NULL;
+        type == SHARED_MP3 ? mp3 : type == SHARED_FLAC ? flac : type == SHARED_AAC ? m4a :
+        type == SHARED_VORBIS || type == SHARED_OPUS ? ogg : NULL;
     struct input in;
     if (!parse)
         return 0;

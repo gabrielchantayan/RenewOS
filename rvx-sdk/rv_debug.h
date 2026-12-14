@@ -31,6 +31,14 @@ struct rv_debug_info {
     const void *heap; /* Apple's MainHeap */
 };
 
+/* Append-only transcript including post-layout imports. Read the length
+ * once, then that immutable prefix. UINT32_MAX means the log filled up. */
+struct rv_boot_transcript {
+    volatile uint32_t used;
+    char text[8192];
+};
+const struct rv_boot_transcript *(rv_debug_boot_log)(void);
+
 /* Turns the extension in /Reprise/Extensions/<file>.rvx on or off as Settings >
  * Extensions does. UI task. Returns RV_UNSUPPORTED on a core that does not
  * turn extensions on and off while it runs. */

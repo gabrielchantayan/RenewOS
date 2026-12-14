@@ -136,26 +136,20 @@ static void restyle_templates(void)
 /* The templates take their styles on the first prepared layout. */
 static u32 restyle(u32 manager, u32 layout, const void *next)
 {
-    static uint8_t count;
-    if (count < 3u) {
-        count++;
-        if (count == 1u)
-            rvx_boot_log_sync_flush(1);
-        rvx_boot_log_u32("20 UI: DISPLAY_LAYOUT #", count);
-        if (count == 1u) {
-            rvx_boot_log("21 UI: RESTYLE_TEMPLATES");
-            restyle_templates();
-            rvx_boot_log("22 UI: CALL NEXT LAYOUT #1");
-        }
-        u32 r = rvx_next(next, manager, layout, 0, 0, 0, 0);
-        rvx_boot_log_u32("23 UI: LAYOUT RETURNED #", count);
-        if (count >= 2u) {
-            rvx_boot_log_sync_flush(0);
-            rvx_boot_log_done();
-        }
-        return r;
-    }
-    return rvx_next(next, manager, layout, 0, 0, 0, 0);
+    static uint8_t prepared;
+    if (prepared)
+        return rvx_next(next, manager, layout, 0, 0, 0, 0);
+    prepared = 1;
+    rvx_boot_log("20 UI: DISPLAY_LAYOUT #1");
+    rvx_boot_log("21 UI: RESTYLE_TEMPLATES");
+    restyle_templates();
+    rvx_boot_log("22 UI: CALL NEXT LAYOUT #1");
+    /* Either UI can take over inside the continuation. RenewOS need never
+     * request a second native layout. */
+    rvx_boot_log_done();
+    u32 result = rvx_next(next, manager, layout, 0, 0, 0, 0);
+    rvx_boot_log("23 UI: LAYOUT RETURNED #1");
+    return result;
 }
 
 static const struct rvx_hook restyle_hook = {

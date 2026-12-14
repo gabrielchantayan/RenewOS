@@ -15,6 +15,8 @@
 struct test_alloc_ctx {
     size_t live_allocs;
     size_t total_allocs;
+    size_t live_bytes;
+    size_t peak_bytes;
     size_t fail_at; /* 0 = never fail, N = fail on Nth allocation */
 };
 
@@ -25,11 +27,17 @@ static void *test_alloc(void *vctx, size_t size)
     if (ctx->fail_at > 0u && ctx->total_allocs == ctx->fail_at) {
         return NULL;
     }
-    void *p = malloc(size);
-    if (p) {
-        ctx->live_allocs++;
+    size_t *p = malloc(sizeof(*p) + size);
+    if (!p) {
+        return NULL;
     }
-    return p;
+    *p = size;
+    ctx->live_allocs++;
+    ctx->live_bytes += size;
+    if (ctx->live_bytes > ctx->peak_bytes) {
+        ctx->peak_bytes = ctx->live_bytes;
+    }
+    return p + 1;
 }
 
 static void test_free(void *vctx, void *ptr)
@@ -37,8 +45,10 @@ static void test_free(void *vctx, void *ptr)
     struct test_alloc_ctx *ctx = (struct test_alloc_ctx *)vctx;
     if (ptr) {
         assert(ctx->live_allocs > 0u);
+        size_t *p = (size_t *)ptr - 1;
         ctx->live_allocs--;
-        free(ptr);
+        ctx->live_bytes -= *p;
+        free(p);
     }
 }
 
@@ -47,6 +57,18 @@ static double now_us(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec / 1e3;
+}
+
+static void test_fold_next(void)
+{
+    const char *s = "ÉЁ\xff" "A\xe2\x82";
+    assert(rdb_fold_next(&s) == 0xe9u);
+    assert(rdb_fold_next(&s) == 0x451u);
+    assert(rdb_fold_next(&s) == 0x1100ffu);
+    assert(rdb_fold_next(&s) == 'a');
+    assert(rdb_fold_next(&s) == 0x1100e2u);
+    assert(rdb_fold_next(&s) == 0x110082u);
+    assert(!*s);
 }
 
 static void test_empty_db(void)
@@ -321,63 +343,184 @@ static void test_rockbox_album_artist_and_compilation(void)
     assert(strcmp(rdb_str(&db, db.tracks[rdb_album_track_id(&db, 5u, 1u)].title_off),
                   "Jóga") == 0);
 
-    /* Test OOM injection: fail at every allocation point and verify zero leaks! */
-    for (size_t fail = 1u; fail <= 40u; fail++) {
-        struct test_alloc_ctx oom_ctx = {.fail_at = fail};
-        struct rdb_allocator oom_alloc = {test_alloc, test_free, &oom_ctx};
-        uint8_t *b2 = NULL;
-        size_t s2 = 0u;
-        enum rdb_status ost = renew_db_build(inputs, count, &oom_alloc, &b2, &s2);
-        if (ost == RDB_OK) {
-            assert(oom_ctx.live_allocs == 1u);
-            oom_alloc.free(oom_alloc.ctx, b2);
-            assert(oom_ctx.live_allocs == 0u);
-            break;
-        }
-        assert(ost == RDB_ERR_NOMEM);
-        assert(b2 == NULL);
-        assert(oom_ctx.live_allocs == 0u);
-    }
-
     alloc.free(alloc.ctx, blob);
     assert(actx.live_allocs == 0u);
 }
 
+static void test_mixed_index_ties(void)
+{
+    /* The two Alpha albums differ only by album artist. Track IDs 4 and 5
+     * tie through the exact title, while 0 differs only by title case. */
+    const struct rdb_track_input inputs[] = {
+        {.title="echo", .artist="Lead", .album_artist="Z", .album="Alpha", .genre="Rock",
+         .disc_number=1, .track_number=2, .year=2000, .art_kind=RDB_ART_EMBEDDED,
+         .art_path="/back.jpg", .art_offset=50, .art_length=200},
+        {.title="Zulu", .artist="Guest", .album_artist="A", .album="Beta", .genre="rock",
+         .disc_number=1, .track_number=1},
+        {.title="Echo", .artist="Guest", .album_artist="Z", .album="Alpha", .genre="Jazz",
+         .disc_number=1, .track_number=2, .art_kind=RDB_ART_FOLDER,
+         .art_path="/front.jpg", .art_length=99},
+        {.title="alpha", .artist="Lead", .album_artist="A", .album="Beta", .genre="Jazz",
+         .disc_number=1, .track_number=1},
+        {.title="Echo", .artist="Lead", .album_artist="Z", .album="alpha", .genre="Rock",
+         .disc_number=1, .track_number=2, .year=1996, .art_kind=RDB_ART_CACHE, .art_offset=23},
+        {.title="Echo", .artist="Lead", .album_artist="Z", .album="Alpha", .genre="rock",
+         .disc_number=1, .track_number=2},
+        {.title="Last", .artist="lead", .album_artist="Z", .album="Alpha", .genre="Jazz",
+         .disc_number=2, .track_number=1},
+        {.title="Intro", .artist="Guest", .album_artist="A", .album="Alpha", .genre="Rock",
+         .disc_number=1, .track_number=1},
+        {.title="alpha", .artist="Lead", .album_artist="A", .album="Beta", .genre="Rock",
+         .disc_number=1, .track_number=1},
+        {.title="Alpha", .artist="Lead", .album_artist="A", .album="Beta", .genre="Jazz",
+         .disc_number=1, .track_number=1},
+        {.title="Intro", .artist="Guest", .album_artist="Z", .album="Alpha", .genre="Rock",
+         .disc_number=1, .track_number=1},
+        {.title="Intro", .artist="Guest", .album_artist="A", .album="Beta", .genre="Rock",
+         .disc_number=2, .track_number=1},
+    };
+    const uint32_t album[] = {7, 10, 2, 4, 5, 0, 6, 9, 3, 8, 1, 11};
+    const uint32_t artist[] = {7, 10, 2, 1, 11, 4, 5, 0, 6, 9, 3, 8};
+    const uint32_t genre[] = {9, 3, 2, 6, 7, 8, 1, 11, 10, 4, 5, 0};
+    const uint32_t title[] = {9, 3, 8, 2, 4, 5, 0, 7, 10, 11, 6, 1};
+    struct test_alloc_ctx actx = {0};
+    struct rdb_allocator alloc = {test_alloc, test_free, &actx};
+    uint8_t *blob;
+    size_t bytes;
+    struct rdb db;
+    assert(renew_db_build(inputs, sizeof(inputs) / sizeof(*inputs), &alloc,
+                          &blob, &bytes) == RDB_OK);
+    assert(renew_db_mount(&db, blob, bytes) == RDB_OK);
+    assert(!memcmp(db.album_tracks, album, sizeof(album)));
+    assert(!memcmp(db.artist_tracks, artist, sizeof(artist)));
+    assert(!memcmp(db.genre_tracks, genre, sizeof(genre)));
+    assert(!memcmp(db.title_order, title, sizeof(title)));
+    const struct rdb_album *al = &db.albums[1];
+    assert(al->year == 1996 && al->art_kind == RDB_ART_FOLDER);
+    assert(al->art_offset == 0 && al->art_length == 99);
+    assert(!strcmp(rdb_str(&db, al->art_str_off), "/front.jpg"));
+    test_free(&actx, blob);
+    assert(!actx.live_bytes);
+}
+
+enum { REFRESH_COUNT = 137 };
+
+struct refresh_source {
+    struct rdb_track_input song;
+    char artist[32];
+    char path[32];
+    bool refresh;
+    uint32_t stop;
+};
+
 static const struct rdb_track_input *next_song(void *ctx, uint32_t index)
 {
-    struct rdb_track_input *song = ctx;
-    song->album = index == 0 ? "First" : "Greatest Hits";
-    song->album_artist = index == 1 ? "ABBA" : "Queen";
-    song->path = index == 0 ? "/new.flac" : index == 1 ? "/abba.mp3" : "/queen.m4a";
-    return song;
+    struct refresh_source *src = ctx;
+    if (index == src->stop) {
+        return NULL;
+    }
+    /* Scramble the stream; remove three artists and add three on refresh. */
+    unsigned id = index * 53u % REFRESH_COUNT + (src->refresh ? 3u : 0u);
+    snprintf(src->artist, sizeof(src->artist), "%s %03u", src->refresh ? "artist" : "Artist", id);
+    snprintf(src->path, sizeof(src->path), "/song%03u.mp3", id);
+    src->song = (struct rdb_track_input){
+        .path = src->path,
+        .album_artist = src->artist,
+        .album = src->refresh ? "greatest hits" : "Greatest Hits",
+        .art_kind = src->refresh ? RDB_ART_NONE : id % 4u,
+        .art_path = "/cover.jpg",
+        .art_offset = 500u + id,
+    };
+    if (src->refresh && id == 7u) {
+        src->song.art_kind = RDB_ART_EMBEDDED;
+        src->song.art_path = NULL;
+    }
+    return &src->song;
 }
 
 static void test_refresh_art_identity(void)
 {
-    const struct rdb_track_input original[] = {
-        {.album = "Greatest Hits", .album_artist = "Queen", .path = "/queen.m4a",
-         .art_kind = RDB_ART_EMBEDDED, .art_offset = 2048, .art_length = 500},
-        {.album = "Greatest Hits", .album_artist = "ABBA", .path = "/abba.mp3",
-         .art_kind = RDB_ART_FOLDER, .art_path = "/cover.jpg"},
-    };
     struct test_alloc_ctx actx = {0};
     struct rdb_allocator alloc = {test_alloc, test_free, &actx};
     uint8_t *old, *fresh;
     size_t bytes;
     struct rdb seed, db;
-    assert(renew_db_build(original, 2, &alloc, &old, &bytes) == RDB_OK);
+    struct refresh_source src = {.stop = REFRESH_COUNT};
+    assert(renew_db_build_stream(next_song, &src, REFRESH_COUNT, NULL, &alloc,
+                                 &old, &bytes) == RDB_OK);
     assert(renew_db_mount(&seed, old, bytes) == RDB_OK);
-    struct rdb_track_input scratch = {0};
-    assert(renew_db_build_stream(next_song, &scratch, 3, &seed,
-                                 &alloc, &fresh, &bytes) == RDB_OK);
-    test_free(&actx, old);
+    src.refresh = true;
+    actx.total_allocs = 0;
+    assert(renew_db_build_stream(next_song, &src, REFRESH_COUNT, &seed, &alloc,
+                                 &fresh, &bytes) == RDB_OK);
     assert(renew_db_mount(&db, fresh, bytes) == RDB_OK);
-    assert(db.album_count == 3 && db.albums[0].art_kind == RDB_ART_NONE);
-    assert(db.albums[1].art_kind == RDB_ART_CACHE && db.albums[1].art_offset == 0);
-    assert(db.albums[2].art_kind == RDB_ART_CACHE && db.albums[2].art_offset == 1);
-    assert(!strcmp(rdb_str(&db, db.tracks[0].path_off), "/new.flac"));
+    assert(db.album_count == REFRESH_COUNT);
+    for (uint32_t i = 0; i < db.album_count; i++) {
+        const struct rdb_album *al = &db.albums[i];
+        unsigned id = i + 3u;
+        if (id == 7u) {
+            assert(al->art_kind == RDB_ART_EMBEDDED);
+            assert(!strcmp(rdb_str(&db, al->art_str_off), "/song007.mp3"));
+        } else if (id < REFRESH_COUNT && id % 4u == RDB_ART_CACHE) {
+            assert(al->art_kind == RDB_ART_CACHE && al->art_offset == 500u + id);
+        } else {
+            /* A file locator alone is not proof of a matching cached cover. */
+            assert(al->art_kind == RDB_ART_NONE);
+        }
+    }
+
+    /* Exercise every allocation including rehash, pool growth and final
+     * serialization. The borrowed seed must survive every failed refresh. */
+    for (size_t fail = 1; fail <= actx.total_allocs; fail++) {
+        struct test_alloc_ctx oom_ctx = {.fail_at = fail};
+        struct rdb_allocator oom_alloc = {test_alloc, test_free, &oom_ctx};
+        uint8_t *out = fresh;
+        size_t len = bytes;
+        assert(renew_db_build_stream(next_song, &src, REFRESH_COUNT, &seed, &oom_alloc,
+                                     &out, &len) == RDB_ERR_NOMEM);
+        assert(!out && !len && !oom_ctx.live_allocs && !oom_ctx.live_bytes);
+    }
+    src.stop = REFRESH_COUNT - 1u;
+    uint8_t *out = fresh;
+    size_t len = bytes;
+    assert(renew_db_build_stream(next_song, &src, REFRESH_COUNT, &seed, &alloc,
+                                 &out, &len) == RDB_ERR_CORRUPT);
+    assert(!out && !len && actx.live_allocs == 2u);
+    assert(renew_db_mount(&seed, old, seed.blob_size) == RDB_OK);
+    test_free(&actx, old);
     test_free(&actx, fresh);
-    assert(!actx.live_allocs);
+    assert(!actx.live_allocs && !actx.live_bytes);
+}
+
+static const struct rdb_track_input *repeat_song(void *ctx, uint32_t index)
+{
+    (void)index;
+    return ctx;
+}
+
+static size_t peak_for_repeated_track(uint32_t count, uint8_t art_kind)
+{
+    struct test_alloc_ctx actx = {0};
+    struct rdb_allocator alloc = {test_alloc, test_free, &actx};
+    struct rdb_track_input song = {.path = "/a.mp3", .art_kind = art_kind};
+    uint8_t *blob;
+    size_t bytes;
+    assert(renew_db_build_stream(repeat_song, &song, count, NULL, &alloc,
+                                 &blob, &bytes) == RDB_OK);
+    assert(actx.live_bytes == bytes);
+    test_free(&actx, blob);
+    return actx.peak_bytes - bytes;
+}
+
+static void test_peak_staging(void)
+{
+    /* With identical strings and entities, only the raw track rows grow
+     * outside the blob, even when every track supplies a locator. */
+    const uint32_t small = 128, large = 1024;
+    size_t growth = (large - small) * sizeof(struct rdb_track);
+    size_t base = peak_for_repeated_track(small, RDB_ART_NONE);
+    assert(peak_for_repeated_track(large, RDB_ART_NONE) <= base + growth);
+    assert(peak_for_repeated_track(large, RDB_ART_EMBEDDED) <= base + growth);
 }
 
 static void test_corruption_and_validation(void)
@@ -743,10 +886,10 @@ static void test_10000_tracks_and_benchmark(void)
         sum_us += dt;
     }
 
-    printf("[renew_db 10,000 tracks] blob_size=%zu bytes (%.2f KB), "
+    printf("[renew_db 10,000 tracks] peak=%zu bytes, blob_size=%zu bytes (%.2f KB), "
            "string_pool=%" PRIu32 " bytes, albums=%" PRIu32 ", "
            "album_artists=%" PRIu32 ", artists=%" PRIu32 ", genres=%" PRIu32 "\n",
-           blob_size, (double)blob_size / 1024.0, db.string_pool_size, db.album_count,
+           actx.peak_bytes, blob_size, (double)blob_size / 1024.0, db.string_pool_size, db.album_count,
            db.album_artist_count, db.artist_count, db.genre_count);
     printf("[renew_db 10,000 tracks] build=%.2f ms, mount_avg=%.3f ms (%.1f us), "
            "mount_min=%.3f ms (%.1f us)\n",
@@ -767,9 +910,12 @@ static void test_10000_tracks_and_benchmark(void)
 
 int main(void)
 {
+    test_fold_next();
     test_empty_db();
     test_rockbox_album_artist_and_compilation();
+    test_mixed_index_ties();
     test_refresh_art_identity();
+    test_peak_staging();
     test_corruption_and_validation();
     test_10000_tracks_and_benchmark();
     printf("test_renew_db: ALL PASSED\n");

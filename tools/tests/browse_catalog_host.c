@@ -16,17 +16,31 @@
 
 static _Alignas(8) unsigned char owner[0x920], record[0x130];
 static uint16_t title[] = {'O', 'l', 'd'};
-static unsigned writes, fail_at, path_reads, fail_token;
+static unsigned writes, fail_at, path_reads, fail_token, token_reads;
+static uint32_t heap_bytes = 4 * 1024 * 1024, now = UINT32_MAX - 20;
+static const char *song_path = "/Music/song.mp3", *kind;
 static int mounted = 1, mixed;
 
 static int view_token(void *cache, uint32_t token, int unlocked, const uint16_t **text,
                       uint32_t *bytes)
 {
-    assert(cache == owner + TrackData_title_cache && token == 1 && unlocked);
+    assert(token == 1 && unlocked);
+    token_reads++;
     if (fail_token && !--fail_token)
         return -1;
-    *text = title;
-    *bytes = sizeof title;
+    /* Each native call can replace the previous view, even across caches. */
+    static uint16_t view[32];
+    if (cache == owner + TrackData_title_cache) {
+        memcpy(view, title, sizeof title);
+        *bytes = sizeof title;
+    } else {
+        assert(cache == owner + TrackData_artist_cache || cache == owner + TrackData_kind_cache);
+        const char *s = cache == owner + TrackData_artist_cache ? "Art" : kind;
+        *bytes = strlen(s) * 2;
+        for (unsigned i = 0; s[i]; i++)
+            view[i] = s[i];
+    }
+    *text = view;
     return 0;
 }
 #define CATALOG_TOKEN_VIEW view_token
@@ -37,7 +51,7 @@ int player_path(const void *r, char path[258])
 {
     assert(r == record);
     path_reads++;
-    strcpy(path, "/Music/song.mp3");
+    strcpy(path, song_path);
     return 1;
 }
 int File_GetStat(void *path, void *info, uint16_t *unused)
@@ -47,7 +61,8 @@ int File_GetStat(void *path, void *info, uint16_t *unused)
     assert(mixed && !strcmp((char *)path + 2, "/iPod_Control/iTunes/iTunesDB"));
     return -1;
 }
-uint32_t rv_heap_free_bytes(void) { return 4 * 1024 * 1024; }
+uint32_t Clock_GetMicroseconds(void) { return now += 17; }
+uint32_t rv_heap_free_bytes(void) { return heap_bytes; }
 void *rv_alloc(rv_extension_handle self, uint32_t bytes) { (void)self; return malloc(bytes); }
 void rv_free(rv_extension_handle self, void *ptr) { (void)self; free(ptr); }
 static int writable(const char *name)
@@ -92,9 +107,89 @@ static void expect(const char *wanted)
     assert(shared == (wanted && mounted ? 3000000000ULL : 0));
     if (wanted) {
         assert(!strcmp(rdb_str(&db, db.tracks[0].title_off), wanted));
-        assert(!strcmp(rdb_str(&db, db.tracks[0].path_off), "/Music/song.mp3"));
+        assert(!strcmp(rdb_str(&db, db.tracks[0].path_off), song_path));
+        assert(!strcmp(rdb_str(&db, db.tracks[0].artist_off), "Art"));
+        bool compilation = (RV_FIELD(record, MediaRecord_flags_15, uint8_t) & 2) != 0;
+        assert(!!(db.tracks[0].flags & RDB_TRACK_FLAG_COMPILATION) == compilation);
+        assert(!!(db.albums[0].flags & RDB_ALBUM_FLAG_COMPILATION) == compilation);
+        if (kind)
+            assert(db.tracks[0].codec == (!strcmp(kind, "Opus audio file")
+                                           ? RDB_CODEC_OPUS : RDB_CODEC_OGG));
     }
     free(blob);
+}
+
+static void write_seed(const void *data, size_t size)
+{
+    FILE *f = fopen("library.db", "wb");
+    assert(f && fwrite(data, 1, size, f) == size && !fclose(f));
+}
+
+static void seed_recovery(void)
+{
+    struct rdb db;
+    uint8_t *blob;
+    uint64_t bytes;
+    assert(renew_catalog_load(NULL, &db, &blob, &bytes));
+    const struct rdb_header *seed = (const struct rdb_header *)blob;
+    /* Invalid header does not disable snapshot persistence. */
+    write_seed(seed, 5);
+    title[0] = 'D';
+    writes = 0;
+    expect("Dld");
+    assert(writes && renew_catalog_status()->seed_failure == CATALOG_INVALID_DB);
+    /* A truncated body must not masquerade as the restored seed. */
+    write_seed(seed, sizeof *seed);
+    writes = 0;
+    title[0] = 'E';
+    expect("Eld");
+    assert(writes);
+    writes = 0;
+    expect("Eld");
+    assert(!writes && renew_catalog_status()->cache_hit);
+    write_seed(seed, seed->total_size);
+    expect("Eld");
+    assert(writes && renew_catalog_status()->seed_failure == CATALOG_OK);
+    fail_token = 1;
+    uint8_t *fallback;
+    assert(renew_catalog_load(NULL, &db, &fallback, &bytes));
+    assert(!bytes && db.blob_size == seed->total_size && !memcmp(fallback, seed, db.blob_size));
+    assert(renew_catalog_status()->seed_fallback &&
+           renew_catalog_status()->failure == CATALOG_INVALID_SOURCE);
+    free(fallback);
+
+    assert(!remove("catalog.db") && !remove("catalog.bak"));
+    mounted = 0;
+    /* A legacy snapshot can have a perfectly valid body but no compilation
+     * information. Do not expose it when TrackData is unavailable. */
+    assert(!remove("library.db"));
+    uint32_t legacy[] = {0x32434e52u, 0, 1, 0, 0, 0, 0, 1, seed->crc32, 0};
+    legacy[9] = rdb_crc32(legacy, sizeof legacy - sizeof *legacy);
+    FILE *f = fopen("catalog.db", "wb");
+    assert(f && fwrite(legacy, 1, sizeof legacy, f) == sizeof legacy);
+    assert(fwrite(blob, 1, seed->total_size, f) == seed->total_size && !fclose(f));
+    assert(!renew_catalog_load(NULL, &db, &fallback, &bytes));
+    assert(renew_catalog_status()->failure == CATALOG_INVALID_DB && !fallback);
+    assert(!remove("catalog.db"));
+
+    struct rdb_header invalid = *seed;
+    free(blob);
+    invalid.track_count = CATALOG_MAX_TRACKS + 1u;
+    write_seed(&invalid, sizeof invalid);
+    assert(!renew_catalog_load(NULL, &db, &blob, &bytes) && !blob && !db.blob);
+    assert(renew_catalog_status()->failure == CATALOG_TRACK_LIMIT &&
+           renew_catalog_status()->tracks == invalid.track_count);
+    invalid.track_count = 1;
+    invalid.total_size = CATALOG_MAX_BYTES + 1u;
+    write_seed(&invalid, sizeof invalid);
+    assert(!renew_catalog_load(NULL, &db, &blob, &bytes));
+    assert(renew_catalog_status()->failure == CATALOG_SIZE_LIMIT);
+    assert(!remove("library.db"));
+    mounted = 1;
+    heap_bytes = RESERVE;
+    assert(!renew_catalog_load(NULL, &db, &blob, &bytes));
+    assert(renew_catalog_status()->failure == CATALOG_NO_MEMORY);
+    heap_bytes = 4 * 1024 * 1024;
 }
 
 int main(void)
@@ -105,6 +200,7 @@ int main(void)
     RV_FIELD(record, MediaRecord_path_mode, uint8_t) = RenewSharedPathMode;
     RV_FIELD(record, MediaRecord_path + 37, uint8_t) = 1;
     RV_FIELD(record, MediaRecord_title, uint32_t) = 1;
+    RV_FIELD(record, MediaRecord_artist, uint32_t) = 1;
     RV_FIELD(record, MediaRecord_sample_rate, float) = 44100;
     RV_FIELD(record, MediaRecord_file_size, uint32_t) = 3000000000u;
     /* Count both shared path encodings, without overflowing at 4 GiB. */
@@ -115,26 +211,33 @@ int main(void)
     RV_FIELD(record, MediaRecord_next, void *) = second;
     struct stamp stamp = {0};
     uint64_t bytes;
-    assert(identify(owner, &stamp, &bytes) && stamp.count == 2 && bytes == 6000000000ULL);
+    assert(identify(owner, &stamp, &bytes) == CATALOG_OK &&
+           stamp.count == 2 && bytes == 6000000000ULL);
+    assert(token_reads == 2); /* Same token in two distinct caches; both records share each. */
     mixed = 1;
     RV_FIELD(record, MediaRecord_path_mode, uint8_t) = 1;
     stamp = (struct stamp){0};
-    assert(identify(owner, &stamp, &bytes) && stamp.count == 2 && bytes == 3000000000ULL);
+    assert(identify(owner, &stamp, &bytes) == CATALOG_OK &&
+           stamp.count == 2 && bytes == 3000000000ULL);
+    assert(token_reads == 4);
     mixed = 0;
     RV_FIELD(record, MediaRecord_path_mode, uint8_t) = RenewSharedPathMode;
     RV_FIELD(record, MediaRecord_next, void *) = NULL;
     RV_FIELD(owner, TrackData_record_count, uint32_t) = 1;
     expect("Old");
+    assert(renew_catalog_status()->fingerprint_us == 17 && renew_catalog_status()->build_us == 17);
     path_reads = writes = 0;
     expect("Old");
-    assert(!writes && !path_reads);
+    assert(!writes && !path_reads && renew_catalog_status()->cache_hit &&
+           !renew_catalog_status()->build_us);
 
     /* Same source size, token, track ID and path; only the title bytes changed. */
     title[0] = 'B';
-    fail_token = 2; /* Token disappears between identification and build. */
+    fail_token = 3; /* Token disappears between identification and build. */
     struct rdb db;
     uint8_t *blob;
     assert(!renew_catalog_load(NULL, &db, &blob, &bytes) && !writes);
+    assert(renew_catalog_status()->failure == CATALOG_INVALID_SOURCE);
     fail_at = 2;
     expect("Bld");
     assert(writes == fail_at);
@@ -175,6 +278,24 @@ int main(void)
     expect("Old");
     mounted = 1;
     fail_at = 0;
+    expect("Cld");
+    seed_recovery();
+
+    RV_FIELD(record, MediaRecord_flags_15, uint8_t) = 2;
+    expect("Eld");
+    writes = 0;
+    RV_FIELD(record, MediaRecord_flags_15, uint8_t) = 6;
+    expect("Eld");
+    assert(!writes);
+    RV_FIELD(record, MediaRecord_flags_15, uint8_t) = 4;
+    expect("Eld");
+    assert(writes);
+    RV_FIELD(record, MediaRecord_kind, uint32_t) = 1;
+    song_path = "/Music/song.ogg";
+    kind = "Opus audio file";
+    expect("Eld");
+    kind = "Ogg Vorbis audio file";
+    expect("Eld");
     RV_FIELD(owner, TrackData_record_count, uint32_t) = 0;
     RV_FIELD(owner, TrackData_records, void *) = NULL;
     expect(NULL);

@@ -272,8 +272,8 @@ enum rdb_status renew_db_build(const struct rdb_track_input *tracks,
 enum rdb_status renew_db_mount(struct rdb *db, const void *blob, size_t blob_size);
 
 /* A sequential source may reuse all of its storage on the next call. NULL
- * aborts the build. Existing artwork is matched by album and album artist,
- * never by position in the new sorted album array. */
+ * aborts the build. Inherit explicit CACHE IDs by album and album artist;
+ * source file locators do not prove a cache entry exists. */
 typedef const struct rdb_track_input *(*rdb_source_fn)(void *context, uint32_t index);
 enum rdb_status renew_db_build_stream(rdb_source_fn read_track, void *context,
                                       uint32_t track_count, const struct rdb *artwork,
@@ -286,6 +286,9 @@ const char *rdb_resolve_album_artist_tags(const struct rdb_artist_tags *tags);
 
 /* Utilities */
 uint32_t rdb_crc32(const void *data, size_t len);
+/* Advance over one UTF-8 character with the same folding as the database.
+ * An invalid byte advances by one and sorts above all Unicode code points. */
+uint32_t rdb_fold_next(const char **p);
 int rdb_strcasecmp_utf8(const char *a, const char *b);
 /* Playlist keys only: compose decomposed filenames without changing stored paths. */
 uint32_t rdb_path_hash(const char *path);

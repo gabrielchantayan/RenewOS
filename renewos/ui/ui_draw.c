@@ -146,9 +146,16 @@ static inline uint16_t sample_row_pair(const uint16_t *top, const uint16_t *bott
 
 void ui_blit_rrect_rgb565(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
                           const uint16_t *src, int src_w, int src_h) {
+    ui_blit_rrect_rgb565_clip(fb, dst_x, dst_y, dst_w, dst_h, r, src, src_w, src_h, 0, fb->w);
+}
+
+void ui_blit_rrect_rgb565_clip(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
+                               const uint16_t *src, int src_w, int src_h, int left, int right) {
     if (!src || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return;
-    int left = dst_x < 0 ? -dst_x : 0;
-    int right = dst_x + dst_w > fb->w ? fb->w - dst_x : dst_w;
+    if (left < 0) left = 0;
+    if (right > fb->w) right = fb->w;
+    left = left > dst_x ? left - dst_x : 0;
+    right = right < dst_x + dst_w ? right - dst_x : dst_w;
     int top = dst_y < 0 ? -dst_y : 0;
     int bottom = dst_y + dst_h > fb->h ? fb->h - dst_y : dst_h;
     if (left >= right || top >= bottom) return;
@@ -265,7 +272,7 @@ static void box_blur_v(uint8_t *buf, int w, int h, int radius) {
 }
 
 void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h,
-                              uint16_t background, unsigned art_weight) {
+                              uint16_t background, unsigned art_weight, int covered) {
     if (!src || src_w <= 0 || src_h <= 0 || fb->w < BLUR_STRIDE || fb->h < BLUR_H) {
         ui_fb_clear(fb, background);
         return;
@@ -339,16 +346,31 @@ void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int s
             line[i] = a[i] * (256 - wy) + b[i] * wy;
 
         uint16_t *row = fb->pixels + y * fb->w;
-        for (int x = 0; x < fb->w; ++x) {
-            unsigned fx = x < UI_FB_W ? xmap[x] : (uint32_t)x * ((BLUR_W - 1) * 256u) / xmax;
-            unsigned wx = fx & 255;
-            unsigned x0 = fx >> 8;
-            const uint16_t *left = line + x0 * 3;
-            const uint16_t *right = x0 < BLUR_W - 1 ? left + 3 : left;
-            unsigned red = (left[0] * (256 - wx) + right[0] * wx) >> 16;
-            unsigned green = (left[1] * (256 - wx) + right[1] * wx) >> 16;
-            unsigned blue = (left[2] * (256 - wx) + right[2] * wx) >> 16;
-            row[x] = UI_RGB565(red, green, blue);
+        /* Skip only the straight opaque span of the rounded blit. Its
+         * antialiased corners still need the original backdrop samples. */
+        int end = fb->w, resume = fb->w;
+        int dy = y - UI_NP_ART_Y;
+        if (covered && dy >= 0 && dy < UI_NP_ART_SIZE) {
+            int inset = dy < UI_NP_ART_R || dy >= UI_NP_ART_SIZE - UI_NP_ART_R ? UI_NP_ART_R : 0;
+            end = UI_NP_ART_X + inset;
+            resume = UI_NP_ART_X + UI_NP_ART_SIZE - inset;
+        }
+        int x = 0;
+        for (;;) {
+            for (; x < end; ++x) {
+                unsigned fx = x < UI_FB_W ? xmap[x] : (uint32_t)x * ((BLUR_W - 1) * 256u) / xmax;
+                unsigned wx = fx & 255;
+                unsigned x0 = fx >> 8;
+                const uint16_t *left = line + x0 * 3;
+                const uint16_t *right = x0 < BLUR_W - 1 ? left + 3 : left;
+                unsigned red = (left[0] * (256 - wx) + right[0] * wx) >> 16;
+                unsigned green = (left[1] * (256 - wx) + right[1] * wx) >> 16;
+                unsigned blue = (left[2] * (256 - wx) + right[2] * wx) >> 16;
+                row[x] = UI_RGB565(red, green, blue);
+            }
+            if (end == fb->w) break;
+            x = resume;
+            end = fb->w;
         }
     }
 }

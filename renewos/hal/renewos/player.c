@@ -17,6 +17,7 @@ enum {
     TRACK_PLAYBACK_INDEX = 0x1c, /* MediaTrack ctor 0x08173c10, setter 0x0816eb60 */
     ROOT_GROUP_COUNT = 0x1e,     /* payload/trackcount.c */
     UNIQUE_RECORDS = 0x10,       /* MediaList_AddRecordEntry, 0x0803118c */
+    SHUFFLE_GENERATION = 0x188,  /* advanced on a rank rebuild, 0x0805cf90 */
     SET_REPEAT = 0x68,   /* 0x08173008 */
     SET_SHUFFLE = 0x78,  /* 0x0816ea74 */
     NEXT = 0x108,        /* 0x08171dd8 */
@@ -38,6 +39,7 @@ static int same_session(struct playback_session a, struct playback_session b)
 static struct {
     const struct rdb *db;
     unsigned count, shuffle, repeat;
+    uint32_t elapsed_ms;
     void *owner;
     uint32_t generation, native_count;
     void **records; /* non-owning, indexed like the UI's tracks */
@@ -45,7 +47,10 @@ static struct {
     unsigned mask;
     struct playback_session snapshot;
     uint32_t *ids; /* followed by capacity uint16_t UI indices */
-    unsigned capacity, rows, current;
+    unsigned capacity, rows, current, check;
+    uintptr_t order; /* identity hint only; OSOS can recycle its address */
+    unsigned order_flags;
+    uint32_t shuffle_generation;
 } state;
 
 /* Native entry IDs, not record identities: duplicates are distinct and the
@@ -274,6 +279,33 @@ static RV_ARM void set_mode(void *player, unsigned slot, unsigned mode)
     RV_METHOD(player, slot, setter)(player, mode);
 }
 
+static unsigned shuffle_mode(struct MediaList *list)
+{
+    unsigned flags = RV_FIELD(list, MediaList_flags, uint8_t);
+    return !(flags & MediaListFlags_Shuffled) ? 0 :
+           (flags & MediaListFlags_ShuffleAlbums) ? 2 : 1;
+}
+
+static unsigned repeat_mode(void *player)
+{
+    return MediaPlayer_IsRepeatOne(player) ? 1 : MediaPlayer_IsRepeatAll(player) ? 2 : 0;
+}
+
+int player_active_modes(unsigned *shuffle, unsigned *repeat)
+{
+    if (!cfw_disk_idle())
+        return 0;
+    void *player = rv_player_lock();
+    struct MediaList *list = playback_list(player);
+    int active = list && RV_FIELD(player, MediaPlayer_current_track, void *);
+    if (active) {
+        *shuffle = state.shuffle = shuffle_mode(list);
+        *repeat = state.repeat = repeat_mode(player);
+    }
+    rv_player_unlock(player);
+    return active;
+}
+
 void player_modes(unsigned shuffle, unsigned repeat)
 {
     state.shuffle = shuffle;
@@ -283,11 +315,8 @@ void player_modes(unsigned shuffle, unsigned repeat)
     void *player = rv_player_lock();
     struct MediaList *list = playback_list(player);
     if (list && RV_FIELD(player, MediaPlayer_current_track, void *)) {
-        unsigned flags = RV_FIELD(list, MediaList_flags, uint8_t);
-        unsigned old_shuffle = !(flags & MediaListFlags_Shuffled) ? 0 :
-                               (flags & MediaListFlags_ShuffleAlbums) ? 2 : 1;
-        unsigned old_repeat = MediaPlayer_IsRepeatOne(player) ? 1 :
-                              MediaPlayer_IsRepeatAll(player) ? 2 : 0;
+        unsigned old_shuffle = shuffle_mode(list);
+        unsigned old_repeat = repeat_mode(player);
         if (old_shuffle != shuffle || old_repeat != repeat)
             MediaPlayer_ClearPreparedTrack(player);
         if (old_repeat != repeat)
@@ -361,10 +390,8 @@ static void mark_once(struct MediaEntry *entry)
     ++queue.used;
 }
 
-static void forget_entry(uint32_t id)
+static void unmark_once(uint32_t id)
 {
-    if (queue.last_insert == id)
-        queue.last_insert = 0;
     if (!queue.used)
         return;
     unsigned slot = once_slot(id);
@@ -385,12 +412,27 @@ static void forget_entry(uint32_t id)
     }
 }
 
+static void forget_entry(uint32_t id)
+{
+    if (queue.last_insert == id)
+        queue.last_insert = 0;
+    unmark_once(id);
+}
+
 static int mapped_library(void)
 {
     void *owner = player_track_data();
     return state.records && owner && owner == state.owner &&
            RV_FIELD(owner, TRACK_DATA_GENERATION, uint32_t) == state.generation &&
            RV_FIELD(owner, TrackData_record_count, uint32_t) == state.native_count;
+}
+
+int player_track_shared(unsigned id)
+{
+    if (!cfw_disk_idle() || id >= state.count || !mapped_library() || !state.records[id])
+        return 0;
+    unsigned mode = RV_FIELD(state.records[id], MediaRecord_path_mode, uint8_t);
+    return mode == RenewSharedPathMode || mode == RenewSharedLosslessPathMode;
 }
 
 /* The session is native, independent of a mounted RDB. A recreated TrackData
@@ -441,88 +483,228 @@ uint32_t player_track_finished(void *track, uint32_t position, const void *next)
     return rv_hook_next(next, (uintptr_t)track, position, 0, 0, 0, 0);
 }
 
-/* A NULL insertion cursor appends to the native root. Each entry is owned
- * by the player's unlisted MediaList and references a TrackData record, not
- * extension storage. Omit missing neighbors from a stale RDB, never replace
- * the selected song with a different song. */
-static int fill_queue(void *player, struct MediaList *list, const uint16_t *order,
-                      unsigned first, unsigned count, unsigned selected, int queue_only)
+static void **order_slot(struct MediaList *list, unsigned mode)
 {
-    struct MediaEntry *chosen = NULL;
-    int position = 0, start = -1;
+    return &RV_FIELD(list, MediaList_order_index + 4 * mode, void *);
+}
+
+static struct MediaEntry **order_rows(struct MediaList *list, unsigned mode, unsigned count)
+{
+    if (MediaList_BuildOrderIndex(list, mode))
+        return NULL;
+    void *order = *order_slot(list, mode);
+    if (!order || RV_FIELD(order, MediaOrder_count, uint32_t) != count ||
+        RV_FIELD(order, MediaOrder_capacity, uint32_t) < count)
+        return NULL;
+    return (struct MediaEntry **)((uint8_t *)order + MediaOrder_entries);
+}
+
+static int valid_song(struct MediaEntry *entry, struct MediaList *list, struct MediaEntry *root)
+{
+    return entry && entry_id(entry) &&
+           RV_FIELD(entry, MediaEntry_list, struct MediaList *) == list &&
+           RV_FIELD(entry, MediaEntry_parent, struct MediaEntry *) == root &&
+           !(RV_FIELD(entry, MediaEntry_flags, uint16_t) & MediaEntryFlags_Group) &&
+           RV_FIELD(entry, MediaEntry_song_record, void *);
+}
+
+/* AcceptAllListEntries acquires the string cache at 0x08051ec0 but its
+ * NULL-entry exit at 0x08051ee4 skips the release. Its database-mode lookup
+ * (0x08047870) indexes this exact array up to the widened root count. Check
+ * all of it, including physical order, under the lock before entering OSOS. */
+static struct MediaEntry **database_rows(struct MediaList *list, unsigned count)
+{
+    struct MediaEntry *root = RV_FIELD(list, MediaList_root, struct MediaEntry *);
+    if (!MediaList_IsValid(list) || RV_FIELD(root, MediaEntry_groups, uint32_t) != count)
+        return NULL;
+    struct MediaEntry **rows = order_rows(list, MediaOrderMode_Database, count);
+    if (!rows)
+        return NULL;
+    struct MediaEntry *entry = RV_FIELD(root, MediaEntry_group_first, struct MediaEntry *);
+    struct MediaEntry *previous = NULL;
     for (unsigned i = 0; i < count; ++i) {
-        unsigned index = order ? order[first + i] : first + i;
-        if (index >= state.count || !state.records[index])
+        if (rows[i] != entry || !valid_song(entry, list, root) ||
+            RV_FIELD(entry, MediaEntry_previous, struct MediaEntry *) != previous)
+            return NULL;
+        previous = entry;
+        entry = RV_FIELD(entry, MediaEntry_next, struct MediaEntry *);
+    }
+    return !entry && previous == RV_FIELD(root, MediaEntry_group_last, struct MediaEntry *)
+               ? rows : NULL;
+}
+
+static int valid_shuffle(struct MediaList *list, struct MediaEntry **rows, unsigned count)
+{
+    struct MediaEntry *root = RV_FIELD(list, MediaList_root, struct MediaEntry *);
+    uint32_t previous = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!valid_song(rows[i], list, root))
+            return 0;
+        uint32_t rank = RV_FIELD(rows[i], MediaEntry_song_shuffle_rank, uint32_t);
+        if (i && rank <= previous)
+            return 0;
+        previous = rank;
+    }
+    return 1;
+}
+
+/* SetShuffle reads the current entry from the singleton player, which still
+ * belongs to the outgoing queue. On a private list use its native rank builder
+ * directly (0x0805c58c..598: list, chosen, force). It returns zero on failure.
+ * No player fields or published modes change while preparing the selection. */
+static RV_ARM int shuffle_selection(struct MediaList *list, struct MediaEntry *chosen,
+                                    unsigned shuffle)
+{
+    typedef int (*build_ranks)(struct MediaList *, struct MediaEntry *, uint32_t);
+    RV_FIELD(list, MediaList_flags, uint8_t) |= MediaListFlags_Shuffled |
+        (shuffle == 2 ? MediaListFlags_ShuffleAlbums : 0);
+    return ((build_ranks)0x0805cf40)(list, chosen, 1);
+}
+
+struct selection {
+    const uint16_t *order;
+    unsigned first, count, selected, shuffle, repeat;
+    int exact, once;
+};
+
+/* Non-owning MediaListView, constructed/assigned in 0x0827aae0/0x0827ab84.
+ * The player has the same vtable from construction (0x081733d4). */
+struct playback_view {
+    void *methods;
+    struct MediaList *list;
+    void *browser;
+    uint32_t generation;
+    uint8_t flags;
+};
+
+static int start_locked(void *player, const struct selection *s)
+{
+    if (!mapped_library())
+        return 0;
+    void *view = (uint8_t *)player + MediaPlayer_playback_view;
+    struct playback_view candidate = {
+        .methods = RV_FIELD(view, 0, void *), .browser = music_browser(),
+        .generation = state.generation
+    };
+    /* CreatePlaybackList registers the browser receiver and creates the
+     * unlisted root. Even a receiver-registration failure can return a list. */
+    void *created = NULL;
+    int error = MediaPlayer_CreatePlaybackList(player, candidate.browser, &created);
+    struct MediaList *list = candidate.list = created;
+    if (error || !editable(list) || !MediaListView_IsValid(&candidate))
+        goto fail;
+
+    /* OSOS maps Repeat One/All to list values 2/1 at 0x08171968. */
+    MediaList_SetRepeatMode(list, s->repeat ? 3 - s->repeat : 0);
+    struct MediaEntry *chosen = NULL;
+    unsigned count = 0, start = 0;
+    for (unsigned i = 0; i < s->count; ++i) {
+        unsigned index = s->order ? s->order[s->first + i] : s->first + i;
+        if (index >= state.count || !state.records[index]) {
+            if (s->exact || i == s->selected)
+                goto fail;
             continue;
+        }
         struct MediaEntry *entry = MediaList_AddRecordEntry(list, state.records[index], NULL);
         if (!entry)
-            return 0;
-        if (queue_only)
-            mark_once(entry);
-        if (i == selected) {
+            goto fail;
+        if (i == s->selected) {
             chosen = entry;
-            start = position;
+            start = count;
         }
-        ++position;
+        ++count;
     }
     MediaList_NotifyChanged(list);
-    MediaBrowser_AcceptAllListEntries(music_browser(), list, MediaOrderMode_Database, 0);
-
-    /* Like MediaPlayer_PlayBrowserSelection, identify the current entry in
-     * insertion order first so native shuffle starts with this song/album. */
-    RV_FIELD(player, MediaPlayer_current_index, int32_t) = start;
-    if (state.shuffle) {
-        MediaList_SetShuffle(list, 1, state.shuffle == 2);
-        start = MediaList_GetEntryOrderIndex(chosen, MediaOrderMode_Shuffle, 0);
+    if (s->shuffle) {
+        /* The native shuffle builder itself copies an order, so check the
+         * requested source before it can read any of its rows. */
+        unsigned mode = s->shuffle == 2 ? MediaOrderMode_Album : MediaOrderMode_Database;
+        if (!order_rows(list, mode, count) || !shuffle_selection(list, chosen, s->shuffle))
+            goto fail;
+        struct MediaEntry **play = order_rows(list, MediaOrderMode_Shuffle, count);
+        if (!play || !valid_shuffle(list, play, count))
+            goto fail;
+        start = RV_FIELD(chosen, MediaEntry_song_shuffle_rank, uint32_t);
     }
-    void *view = (uint8_t *)player + MediaPlayer_playback_view;
-    if (start < 0 || PlaybackList_GetEntryByIndex(view, start) != chosen)
-        return 0;
+    /* These are PlayIndex's only rejection checks (0x08171e9c..1ec8).
+     * Also confirm that the exact occurrence, not merely its record, won. */
+    struct MediaEntry **rows = database_rows(list, count);
+    if (!rows || start >= count || MediaListView_GetCount(&candidate) != count ||
+        PlaybackList_GetEntryByIndex(&candidate, start) != chosen ||
+        (s->once && !reserve_once(count)))
+        goto fail;
+    MediaBrowser_AcceptAllListEntries(candidate.browser, list, MediaOrderMode_Database, 0);
+
+    /* Commit only now. Reset stops the outgoing track, releases the old
+     * list and creates the playback source (0x0816fbf0). The prepared list
+     * transfers to OSOS; none of its entries refer to extension storage.
+     * One-shot starts are only used by insert into an empty native queue. */
+    if (s->once) {
+        for (unsigned i = 0; i < count; ++i)
+            mark_once(rows[i]);
+    } else {
+        forget_queue();
+    }
+    MediaPlayer_ResetPlaybackList(player);
+    RV_FIELD(view, MediaListView_list, struct MediaList *) = list;
+    RV_FIELD(view, MediaListView_browser, void *) = candidate.browser;
+    RV_FIELD(view, MediaListView_generation, uint32_t) = candidate.generation;
+    RV_FIELD(view, 0x10, uint8_t) = 0;
     RV_FIELD(player, MediaPlayer_current_index, int32_t) = start;
     Audio_SetPlaybackSource(RV_FIELD(player, MediaPlayer_playback_source, void *));
     queue.session = session_of(list);
     queue.playing = entry_id(chosen);
     queue.playing_row = start;
-    return MediaPlayer_PlayIndex(player, start, 0, 0, 0);
-}
+    int started = MediaPlayer_PlayIndex(player, start, 0, 0, 0);
+    if (started) {
+        state.shuffle = s->shuffle;
+        state.repeat = s->repeat;
+    }
+    return started;
 
-static int start_locked(void *player, const uint16_t *order, unsigned first, unsigned count,
-                        unsigned selected, int queue_only)
-{
-    if (!mapped_library())
-        return 0;
-    forget_queue();
-    if (queue_only && !reserve_once(count))
-        return 0;
-    /* This stops the old track before disposing its list and creates the
-     * new playback source. Shuffle must wait until the entries exist. */
-    MediaPlayer_InitializePlaybackList(player, 0, state.repeat);
-    struct MediaList *list = playback_list(player);
-    if (editable(list) && fill_queue(player, list, order, first, count, selected, queue_only))
-        return 1;
+fail:
     if (list)
-        MediaPlayer_ResetPlaybackList(player);
-    forget_queue();
+        MediaList_Destroy(list, 0);
     return 0;
 }
 
-int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected)
+static int start_selection(const struct selection *s)
 {
-    if (!cfw_disk_idle() || selected >= count || count > UINT16_MAX || first > UINT32_MAX - count ||
-        (!order && first + count > state.count))
+    if (!cfw_disk_idle() || s->selected >= s->count || s->count > UINT16_MAX ||
+        s->first > UINT32_MAX - s->count || (!s->order && s->first + s->count > state.count) ||
+        s->repeat > 2 || !index_records())
         return 0;
-    unsigned index = order ? order[first + selected] : first + selected;
-    if (index >= state.count || !index_records() || !state.records[index])
+    unsigned index = s->first + s->selected;
+    if (s->order)
+        index = s->order[index];
+    if (index >= state.count || !state.records[index])
         return 0;
-
     void *player = rv_player_lock();
-    int started = start_locked(player, order, first, count, selected, 0);
+    int started = start_locked(player, s);
     rv_player_unlock(player);
     return started;
 }
 
-/* Valid for one locked operation. The first native link/unlink invalidates
- * every order cache, including rows: don't index it during an edit. */
+int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected)
+{
+    return start_selection(&(struct selection){
+        order, first, count, selected, state.shuffle, state.repeat, 0, 0
+    });
+}
+
+int player_start_shuffled(const uint16_t *order, unsigned first, unsigned count,
+                          unsigned selected, unsigned repeat)
+{
+    return start_selection(&(struct selection){order, first, count, selected, 1, repeat, 0, 0});
+}
+
+int player_restore(const uint16_t *order, unsigned count, unsigned selected)
+{
+    return start_selection(&(struct selection){order, 0, count, selected, 0, state.repeat, 1, 0});
+}
+
+/* Valid for one locked operation. Native link/unlink invalidates all cached
+ * orders; only a detached order is safe to consult during an edit. */
 struct live_queue {
     struct MediaList *list;
     struct MediaEntry *root;
@@ -540,20 +722,14 @@ static int valid_row(const struct live_queue *q, unsigned index)
 {
     if (index >= q->count)
         return 0;
-    struct MediaEntry *entry = row(q, index);
-    return entry && entry_id(entry) &&
-           RV_FIELD(entry, MediaEntry_list, struct MediaList *) == q->list &&
-           RV_FIELD(entry, MediaEntry_parent, struct MediaEntry *) == q->root &&
-           RV_FIELD(entry, MediaEntry_song_record, void *);
+    return valid_song(row(q, index), q->list, q->root);
 }
 
 static int load_queue(void *player, struct live_queue *q)
 {
     void *track = RV_FIELD(player, MediaPlayer_current_track, void *);
     struct MediaList *list = playback_list(player);
-    q->list = list;
-    q->current = UINT32_MAX;
-    q->count = 0;
+    *q = (struct live_queue){.list = list, .current = UINT32_MAX};
     if (!list || !editable(list)) {
         forget_queue();
         return !track && !list;
@@ -575,12 +751,9 @@ static int load_queue(void *player, struct live_queue *q)
     q->shuffled = RV_FIELD(list, MediaList_flags, uint8_t) & MediaListFlags_Shuffled;
     q->reverse = RV_FIELD(list, MediaList_order_flags, uint8_t) & MediaListOrderFlags_Reversed;
     unsigned mode = q->shuffled ? MediaOrderMode_Shuffle : MediaOrderMode_Database;
-    if (MediaList_BuildOrderIndex(list, mode))
+    q->rows = order_rows(list, mode, q->count);
+    if (!q->rows)
         return 0;
-    void *order = RV_FIELD(list, MediaList_order_index + 4 * mode, void *);
-    if (!order || RV_FIELD(order, MediaOrder_count, uint32_t) != q->count)
-        return 0;
-    q->rows = (struct MediaEntry **)((uint8_t *)order + MediaOrder_entries);
     if (track) {
         q->current = RV_FIELD(player, MediaPlayer_current_index, uint32_t);
         const void *item = (uint8_t *)track + MediaTrack_item;
@@ -707,50 +880,54 @@ static unsigned insertion_row(const struct live_queue *q, enum player_insert whe
     return first;
 }
 
-/* Once the whole replacement is linked, discard the original tail. Walk
- * physical links, not the now-invalid order. Shuffled ranks have a gap
- * for the new block; reverse playback visits larger ranks first. */
-static void trim_tail(const struct live_queue *q, struct MediaEntry *last,
-                      unsigned rank, unsigned added)
+/* A link/unlink frees every order via 0x080d1928. Temporarily take the two
+ * native order arrays out of their owning slots. This keeps the original
+ * physical and playback orders available for an allocation-free rollback,
+ * without copying either. The derived caches still invalidate normally. */
+static void *take_order(struct MediaList *list, unsigned mode)
 {
-    unsigned step = q->reverse && !q->shuffled ? MediaEntry_previous : MediaEntry_next;
-    struct MediaEntry *entry = q->shuffled ?
-        RV_FIELD(q->root, MediaEntry_group_first, struct MediaEntry *) :
-        RV_FIELD(last, step, struct MediaEntry *);
-    while (entry) {
-        struct MediaEntry *next = RV_FIELD(entry, step, struct MediaEntry *);
-        unsigned r = RV_FIELD(entry, MediaEntry_song_shuffle_rank, uint32_t);
-        if (!q->shuffled || (q->reverse ? r < rank : r >= rank + added))
-            unlink_song(entry);
-        entry = next;
-    }
+    void **slot = order_slot(list, mode);
+    void *order = *slot;
+    *slot = NULL;
+    return order;
+}
+
+static void restore_order(struct MediaList *list, unsigned mode, void *order)
+{
+    MediaList_InvalidateOrderCache(list, mode);
+    *order_slot(list, mode) = order;
 }
 
 static int insert_locked(void *player, struct live_queue *q, const uint16_t *order,
                          unsigned first, unsigned count, unsigned added,
                          enum player_insert where, int queue_only)
 {
-    for (unsigned i = 0; i < q->count; ++i)
-        if (!valid_row(q, i))
-            return 0;
+    struct MediaEntry **physical = database_rows(q->list, q->count);
+    if (!physical || (q->shuffled && !valid_shuffle(q->list, q->rows, q->count)))
+        return 0;
     unsigned at = insertion_row(q, where);
     unsigned kept = where == PLAYER_REPLACE ? at : q->count;
     if (kept + added > UINT16_MAX || (queue_only && !reserve_once(added)))
         return 0;
-    unsigned rank = q->reverse ? q->count - at : at;
+
+    begin_edit(player);
+    void *database = take_order(q->list, MediaOrderMode_Database);
+    void *shuffled = q->shuffled ? take_order(q->list, MediaOrderMode_Shuffle) : NULL;
+
+    /* Replace must preflight the FINAL order. Detach, but don't destroy,
+     * the old tail. Unlink keeps the record, entry ID and pool slot alive.
+     * MediaEntry_Remove also handles such parentless entries (0x0803db94). */
+    for (unsigned i = kept; i < q->count; ++i)
+        MediaEntry_Unlink(row(q, i), 1);
+
     struct MediaEntry *after = at ? row(q, at - 1) : NULL;
     if (q->reverse)
         after = after ? RV_FIELD(after, MediaEntry_previous, struct MediaEntry *) :
                         RV_FIELD(q->root, MediaEntry_group_last, struct MediaEntry *);
-    struct MediaEntry *cursor[] = { q->root, after };
+    struct MediaEntry *cursor[] = {q->root, after};
     struct MediaEntry *last = NULL;
+    unsigned rank = q->reverse ? kept - at : at;
     unsigned linked = 0;
-    begin_edit(player);
-    if (q->shuffled)
-        for (unsigned i = 0; i < q->count; ++i)
-            RV_FIELD(q->rows[i], MediaEntry_song_shuffle_rank, uint32_t) =
-                i < rank ? i : i + added;
-
     for (unsigned i = 0; i < count; ++i) {
         unsigned index = order ? order[first + i] : first + i;
         if (index >= state.count || !state.records[index])
@@ -763,35 +940,64 @@ static int insert_locked(void *player, struct live_queue *q, const uint16_t *ord
                 rank + (q->reverse ? added - 1 - linked : linked);
         if (!q->reverse)
             cursor[1] = entry;
-        if (queue_only)
-            mark_once(entry);
         last = entry;
         ++linked;
     }
-    /* Add notifications can rebuild shuffle before we set the new rank.
-     * Ensure OSOS can address the new list before committing the edit. */
-    if (q->shuffled)
+
+    int ok = linked == added && database_rows(q->list, kept + added);
+    if (ok && q->shuffled) {
+        for (unsigned i = 0; i < kept; ++i) {
+            unsigned r = q->reverse ? kept - 1 - i : i;
+            RV_FIELD(row(q, i), MediaEntry_song_shuffle_rank, uint32_t) =
+                r < rank ? r : r + added;
+        }
+        /* Add notifications may have built an order before the rank writes. */
         MediaList_InvalidateOrderCache(q->list, MediaOrderMode_Shuffle);
-    unsigned mode = q->shuffled ? MediaOrderMode_Shuffle : MediaOrderMode_Database;
-    if (linked != added || MediaList_BuildOrderIndex(q->list, mode)) {
-        /* Allocation failed: the old tail is still intact. No entry outside
-         * the newly linked physical block belongs to this transaction. */
-        unsigned undo = q->reverse ? MediaEntry_next : MediaEntry_previous;
+        struct MediaEntry **play = order_rows(q->list, MediaOrderMode_Shuffle, kept + added);
+        ok = play && valid_shuffle(q->list, play, kept + added);
+        if (!ok)
+            for (unsigned i = 0; i < q->count; ++i)
+                RV_FIELD(q->rows[i], MediaEntry_song_shuffle_rank, uint32_t) = i;
+    }
+
+    unsigned undo = q->reverse ? MediaEntry_next : MediaEntry_previous;
+    if (ok) {
+        MediaBrowser_AcceptAllListEntries(music_browser(), q->list, MediaOrderMode_Database, 0);
+        if (where != PLAYER_SHUFFLED)
+            queue.last_insert = entry_id(last);
+        if (queue_only)
+            for (unsigned i = 0; i < linked; ++i) {
+                mark_once(last);
+                last = RV_FIELD(last, undo, struct MediaEntry *);
+            }
+        for (unsigned i = kept; i < q->count; ++i)
+            unlink_song(row(q, i));
+        MediaOrder_Free(database);
+        if (shuffled)
+            MediaOrder_Free(shuffled);
+    } else {
+        /* Reverse the new block, then relink detached entries in original
+         * database order. Every predecessor is back in place when used. */
         while (linked) {
             struct MediaEntry *prev = RV_FIELD(last, undo, struct MediaEntry *);
-            unlink_song(last);
+            MediaEntry_Remove(last);
             last = prev;
             --linked;
         }
-    } else {
-        if (where == PLAYER_REPLACE)
-            trim_tail(q, last, rank, added);
-        if (where != PLAYER_SHUFFLED)
-            queue.last_insert = entry_id(last);
-        MediaBrowser_AcceptAllListEntries(music_browser(), q->list, MediaOrderMode_Database, 0);
+        if (kept != q->count) {
+            cursor[1] = NULL;
+            for (unsigned i = 0; i < q->count; ++i) {
+                if (!RV_FIELD(physical[i], MediaEntry_parent, struct MediaEntry *))
+                    MediaList_LinkEntryAfterCursor(physical[i], cursor, 1);
+                cursor[1] = physical[i];
+            }
+        }
+        restore_order(q->list, MediaOrderMode_Database, database);
+        if (shuffled)
+            restore_order(q->list, MediaOrderMode_Shuffle, shuffled);
     }
     end_edit(player, q->list);
-    return linked == added;
+    return ok;
 }
 
 int player_insert(const uint16_t *order, unsigned first, unsigned count,
@@ -817,7 +1023,9 @@ int player_insert(const uint16_t *order, unsigned first, unsigned count,
     struct live_queue q;
     int ok = mapped_library() && load_queue(player, &q);
     if (ok && !q.count) {
-        ok = start_locked(player, order, first, count, selected, queue_only);
+        ok = start_locked(player, &(struct selection){
+            order, first, count, selected, state.shuffle, state.repeat, 0, queue_only
+        });
         if (ok && where != PLAYER_SHUFFLED && load_queue(player, &q) && q.count)
             queue.last_insert = entry_id(row(&q, q.count - 1));
     } else if (ok) {
@@ -842,7 +1050,16 @@ static int snapshot_matches(const struct live_queue *q)
            same_session(queue.session, state.snapshot);
 }
 
-int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current)
+static int same_occurrence(const struct live_queue *q, unsigned i)
+{
+    if (!valid_row(q, i))
+        return 0;
+    struct MediaEntry *entry = row(q, i);
+    return entry_id(entry) == state.ids[i] &&
+           RV_FIELD(entry, MediaEntry_song_record, void *) == state.records[snapshot_rows()[i]];
+}
+
+static int read_queue(const uint16_t **rows, unsigned *count, unsigned *current, int full)
 {
     if (!cfw_disk_idle() || (state.count && !index_records())) {
         state.rows = 0;
@@ -872,7 +1089,28 @@ int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current)
             goto done;
     }
     uint16_t *tracks = snapshot_rows();
+    unsigned flags = q.shuffled | q.reverse;
+    uint32_t generation = q.shuffled ? RV_FIELD(q.list, SHUFFLE_GENERATION, uint32_t) : 0;
     changed = !snapshot_matches(&q);
+    /* No reliable native mutation counter. An order pointer is only a
+     * dirty hint: check a rolling window even if OSOS reused its address.
+     * On any mismatch rebuild the whole snapshot, never a partial mix. */
+    if (!full && !changed && (uintptr_t)q.rows == state.order && flags == state.order_flags &&
+        generation == state.shuffle_generation &&
+        (q.current == UINT32_MAX || same_occurrence(&q, q.current))) {
+        enum { POLL_ROWS = 512 };
+        unsigned end = state.check + POLL_ROWS;
+        if (end > q.count)
+            end = q.count;
+        unsigned i = state.check;
+        while (i < end && same_occurrence(&q, i))
+            ++i;
+        if (i == end) {
+            state.check = end == q.count ? 0 : end;
+            goto publish;
+        }
+    }
+    state.check = 0;
     for (unsigned i = 0; i < q.count; ++i) {
         if (!valid_row(&q, i)) {
             changed = -1;
@@ -892,6 +1130,10 @@ int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current)
         tracks[i] = (uint16_t)index;
     }
     state.snapshot = queue.session;
+    state.order = (uintptr_t)q.rows;
+    state.order_flags = flags;
+    state.shuffle_generation = generation;
+publish:
     *rows = tracks;
     *count = state.rows = q.count;
     *current = state.current = q.current;
@@ -902,16 +1144,48 @@ done:
     return changed;
 }
 
+int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current)
+{
+    return read_queue(rows, count, current, 0);
+}
+
+int player_queue_capture(const uint16_t **rows, unsigned *count, unsigned *current)
+{
+    return read_queue(rows, count, current, 1);
+}
+
 /* Recheck under the mutation lock; even an equal-sized list with identical
  * track indices may have moved, replaced or recycled this occurrence. */
 static int selected_row(void *player, struct live_queue *q, unsigned index)
 {
     if (!cfw_disk_idle() || sync_queue(player) || !mapped_library() || !load_queue(player, q) ||
-        !snapshot_matches(q) || !valid_row(q, index))
+        !snapshot_matches(q) || index >= q->count)
         return 0;
-    struct MediaEntry *entry = row(q, index);
-    return entry_id(entry) == state.ids[index] &&
-           RV_FIELD(entry, MediaEntry_song_record, void *) == state.records[snapshot_rows()[index]];
+    for (unsigned i = 0; i < q->count; ++i) {
+        if (!same_occurrence(q, i)) {
+            state.order = 0; /* force a complete refresh on the next poll */
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int player_queue_keep(unsigned index)
+{
+    void *player = rv_player_lock();
+    struct live_queue q;
+    int kept = 0;
+    if (selected_row(player, &q, index) && queue.used) {
+        struct MediaEntry *entry = row(&q, index);
+        uint32_t id = entry_id(entry);
+        struct occurrence *once = &queue.once[once_slot(id)];
+        if (once->id && once->record == (uintptr_t)RV_FIELD(entry, MediaEntry_song_record, void *)) {
+            unmark_once(id);
+            kept = 1;
+        }
+    }
+    rv_player_unlock(player);
+    return kept;
 }
 
 int player_queue_play(unsigned index)
@@ -962,26 +1236,43 @@ void player_toggle(void)
         MediaPlayer_TogglePlayback(MediaPlayer_GetInstance());
 }
 
-int player_seek(int seconds_delta)
+static int seek_track(int absolute, unsigned id, int64_t target)
 {
     if (!cfw_disk_idle())
         return 0;
     void *player = rv_player_lock();
     struct MediaTrack *track = RV_FIELD(player, MediaPlayer_current_track, struct MediaTrack *);
-    int ready = track && MediaTrack_IsReady(track) && playback_list(player);
+    const void *item = track ? (uint8_t *)track + MediaTrack_item : NULL;
+    int ready = track && MediaTrack_IsReady(track) && playback_list(player) && rv_item_valid(item);
+    if (ready && absolute)
+        ready = id < state.count && mapped_library() &&
+                RV_FIELD(item, MediaItem_generation, uint32_t) == state.generation &&
+                RV_FIELD(item, MediaItem_record, void *) == state.records[id];
     if (ready) {
-        const void *item = (uint8_t *)track + MediaTrack_item;
         uint32_t duration = rv_item_value(item, MediaItem_duration_method);
-        int64_t target = MediaPlayer_GetPosition(player) + (int64_t)seconds_delta * 1000;
+        if (!absolute)
+            target += MediaPlayer_GetPosition(player);
         if (target < 0)
             target = 0;
         if (duration && target >= duration)
             target = duration - 1;
+        if (target > UINT32_MAX)
+            target = UINT32_MAX;
         /* OSOS exits through Mutex_Unlock; its r0 is not a seek result. */
         MediaPlayer_Seek(player, (uint32_t)target);
     }
     rv_player_unlock(player);
     return ready;
+}
+
+int player_seek(int seconds_delta)
+{
+    return seek_track(0, 0, (int64_t)seconds_delta * 1000);
+}
+
+int player_seek_to(unsigned id, uint32_t position_ms)
+{
+    return seek_track(1, id, position_ms);
 }
 
 static RV_ARM uint32_t volume_ceiling(void *volume)
@@ -992,7 +1283,6 @@ static RV_ARM uint32_t volume_ceiling(void *volume)
 
 /* OSOS stores the listening level and all positive limits. The extension
  * only owns the curve and the zero cap that its native setter cannot store. */
-enum { PERCEPTUAL = 1, ZERO_LIMIT = 2 };
 static volatile uint8_t volume_flags;
 static void *volatile volume_service;
 
@@ -1047,24 +1337,49 @@ uint32_t player_volume_output(uint32_t samples, uint32_t frames, uint32_t contex
     /* A saved zero is effective even before the first UI snapshot. */
     int muted = volume_flags & ZERO_LIMIT;
     if ((muted || volume) &&
-        rv_audio_stereo16((const void *)context, frames, 0, UINT32_MAX, &rate)) {
+        rv_audio_stereo16((const void *)(uintptr_t)context, frames, 0, UINT32_MAX, &rate)) {
         int level = muted ? 0 : RV_FIELD(volume, Volume_current, volatile uint32_t);
         int limit = muted ? 0 : RV_FIELD(volume, Volume_limit, volatile uint32_t);
-        volume_output_pcm((int16_t *)samples, frames, level, limit);
+        volume_output_pcm((int16_t *)(uintptr_t)samples, frames, level, limit);
     }
     return rv_hook_next(next, samples, frames, context, 0, 0, 0);
 }
 
-void player_volume(int steps)
+/* 0x08155d0c..2c: Volume_Apply clamps above this until OSOS acknowledges
+ * the warning. Region, exposure resets and persistence remain OSOS policy. */
+enum { WARNING_LEVEL = 168 };
+extern int VolumePolicy_IsWarningAcknowledged(void *volume);
+
+int player_volume(int steps)
 {
-    if (!cfw_disk_idle()) return;
+    if (!cfw_disk_idle()) return 0;
     void *volume = Volume_Get();
     int limit = rv_clamp(player_volume_limit(volume), 0, (int)volume_ceiling(volume));
     int level = (int)RV_FIELD(volume, Volume_current, uint32_t);
     int next = volume_step(level, steps, limit, player_volume_perceptual());
-    /* Leave the native warning, persistence and exposure policy in charge. */
-    if (next != level)
-        Volume_Apply(volume, (uint32_t)next, 1);
+    if (next == level)
+        return 0;
+    Volume_Apply(volume, (uint32_t)next, 1);
+    /* next already includes the regional ceiling, EU setting and user cap.
+     * A limit at or below the warning must never offer to exceed it. */
+    return next > level && next > WARNING_LEVEL &&
+           RV_FIELD(volume, Volume_current, uint32_t) == WARNING_LEVEL &&
+           !VolumePolicy_IsWarningAcknowledged(volume);
+}
+
+RV_ARM void player_volume_acknowledge(void)
+{
+    if (!cfw_disk_idle())
+        return;
+    void *volume = Volume_Get();
+    if (RV_FIELD(volume, Volume_current, uint32_t) == WARNING_LEVEL &&
+        player_volume_limit(volume) > WARNING_LEVEL && volume_ceiling(volume) > WARNING_LEVEL &&
+        !VolumePolicy_IsWarningAcknowledged(volume)) {
+        /* Native Now Playing at 0x0820d484: set the acknowledgment and its
+         * dirty bit. A subsequent wheel gesture may request a higher level. */
+        typedef void (*acknowledge)(void *);
+        ((acknowledge)0x08155aa4)(volume);
+    }
 }
 
 int player_volume_percent(void)
@@ -1076,6 +1391,11 @@ int player_volume_percent(void)
     return volume_percent(level, (int)volume_ceiling(volume));
 }
 
+uint32_t player_elapsed_ms(void)
+{
+    return state.elapsed_ms;
+}
+
 int player_sync(ui_playback_t *playback, ui_status_t *status)
 {
     if (!cfw_disk_idle())
@@ -1084,12 +1404,12 @@ int player_sync(ui_playback_t *playback, ui_status_t *status)
     int removed = sync_queue(player);
     void *track = RV_FIELD(player, MediaPlayer_current_track, void *);
     const void *record = NULL;
-    uint32_t elapsed = 0;
+    state.elapsed_ms = 0;
     if (track) {
         const void *item = (uint8_t *)track + MediaTrack_item;
         if (rv_item_valid(item)) {
             record = RV_FIELD(item, MediaItem_record, const void *);
-            elapsed = MediaPlayer_GetPosition(player) / 1000u;
+            state.elapsed_ms = MediaPlayer_GetPosition(player);
         }
     }
     int playing = MediaPlayer_IsPlaying(player);
@@ -1097,6 +1417,7 @@ int player_sync(ui_playback_t *playback, ui_status_t *status)
 
     int index = record && index_records() ? track_index(record) : -1;
     unsigned pct = player_volume_percent();
+    unsigned elapsed = state.elapsed_ms / 1000u;
     int changed = playback->track_index != index || playback->elapsed_sec != elapsed ||
                   playback->volume_pct != pct || status->is_playing != playing;
     playback->track_index = index;

@@ -21,6 +21,7 @@ RENEW_EXTRAS = (
     "usb-debug",
     "codec",
     "flac",
+    "ogg",
 )
 
 

@@ -62,9 +62,29 @@ $(OUT)/host/test_usb: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb.c \
 	../payload/usb_mode_policy.h ../payload/usb_disk.h | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iusb $(filter %.c,$^) -o $@
 
-FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h
+FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h ui/ui_font.h ui/ui_font_cjk.h
 
-$(OUT)/host/test_ui_font: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
+TAG_TESTS := $(OUT)/host/test_words $(OUT)/host/test_chapters $(OUT)/host/sound_host
+BROWSE_TESTS := $(OUT)/host/test_search $(OUT)/host/test_listening
+MUSIC_TESTS := $(TAG_TESTS) $(BROWSE_TESTS)
+$(MUSIC_TESTS): HOST_CFLAGS += -Iui -Ilib -Ihal/renewos -Igenerated
+$(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h ui/ui_shell.h | $(OUT)/host
+	$(CC) $(HOST_CFLAGS) $(filter-out $(INCLUDED),$(filter %.c,$^)) -o $@
+
+$(TAG_TESTS): hal/renewos/tag_reader.c hal/renewos/tag_reader.h
+$(BROWSE_TESTS): hal/renewos/browse.c lib/renew_db.c lib/art_worker.c generated/path_pairs.inc
+$(OUT)/host/test_words: tests/test_words.c hal/renewos/words.c ui/ui_font.c $(FONT_INPUTS)
+$(OUT)/host/test_chapters: tests/test_chapters.c hal/renewos/chapters.c
+$(OUT)/host/test_search: tests/test_search.c hal/renewos/search.c
+$(OUT)/host/test_search $(OUT)/host/test_chapters: ../rvx-sdk/rv_libc.c
+$(OUT)/host/test_search $(OUT)/host/test_chapters: HOST_CFLAGS += -fno-builtin
+$(OUT)/host/sound_host: tests/sound_host.c hal/renewos/sound.c
+$(OUT)/host/sound_host: INCLUDED := hal/renewos/sound.c
+$(OUT)/host/test_listening: tests/test_listening.c hal/renewos/listening.c
+$(OUT)/host/test_listening: INCLUDED := hal/renewos/listening.c
+
+$(OUT)/host/test_ui_font_module: HOST_CFLAGS += -DRENEW_RVX
+$(OUT)/host/test_ui_font $(OUT)/host/test_ui_font_module: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
 $(OUT)/host/ui_locale.inc: ui/gen_locale.py ui/native_strings.toml ../rvx-sdk/translations.py \
@@ -88,8 +108,11 @@ $(OUT)/host/sim_main: ui/ui_draw.c ui/ui_font.c ui/ui_shell.c sim/sim_main.c $(F
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
 test: $(OUT)/host/test_boot_diag $(OUT)/host/test_renew_db $(OUT)/host/test_art_worker \
-      $(OUT)/host/test_usb $(OUT)/host/test_integration $(OUT)/host/test_ui_font
+      $(OUT)/host/test_usb $(OUT)/host/test_integration $(OUT)/host/test_ui_font \
+      $(OUT)/host/test_ui_font_module $(MUSIC_TESTS)
+	@set -e; for t in $(MUSIC_TESTS); do ./$$t; done
 	./$(OUT)/host/test_ui_font
+	./$(OUT)/host/test_ui_font_module
 	./$(OUT)/host/test_boot_diag
 	./$(OUT)/host/test_renew_db
 	./$(OUT)/host/test_art_worker
@@ -132,6 +155,7 @@ arm: $(ARM_OBJS)
 
 db-scanner:
 	$(PYTHON) tests/test_build_renew_db.py
+	$(PYTHON) tests/test_build_renew_style.py
 
 rvx: abi | $(OUT)/arm
 	$(MAKE) -C hal/renewos CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)

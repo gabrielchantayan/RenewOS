@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "../../../payload/rvx/memory.h"
 
@@ -7,6 +8,16 @@
 
 int main(void)
 {
+    /* Forward ranks, reverse views, and holes or stale ranks after edits. */
+    const uint32_t items[] = {99, 54, 18, 21};
+    assert(rvx_entry_position(items, 4, 54, 1, 0) == 1);
+    assert(rvx_entry_position(items, 4, 54, 1, 1) == 2);
+    assert(rvx_entry_position(items, 4, 18, 1, 1) == 1);
+    assert(rvx_entry_position(items, 4, 99, 4, 0) == 0);
+    assert(rvx_entry_position(items, 4, 21, UINT32_MAX, 1) == 0);
+    assert(rvx_entry_position(items, 4, 31, 0, 1) == UINT32_MAX);
+    assert(rvx_entry_position(NULL, 0, 31, 0, 0) == UINT32_MAX);
+
     uint32_t heap = 54316592u;
 
     /* Hard disks: Apple's rule, max(heap - import - 14 MiB, 14 MiB). */

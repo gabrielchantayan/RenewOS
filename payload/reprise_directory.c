@@ -105,13 +105,21 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
         cfw_rvx_unlock(state);
         const struct shared_position *pos = scan ? scan_position(scan, parent, name) : NULL;
         if (pos) {
+            typedef uint32_t (*clock_fn)(void);
+            uint32_t start = ((clock_fn)ADDR_Clock_GetMicroseconds)();
             struct directory_ref *match = lookup(NULL, parent, name, work, mode, pos->start);
+            uint32_t elapsed = ((clock_fn)ADDR_Clock_GetMicroseconds)() - start;
             uint32_t irq = cfw_rvx_lock();
             int valid = active_scan == scan && is_directory(match) &&
                         match->volume == parent->volume && match->sector == pos->sector &&
                         match->slot == pos->slot;
-            if (valid)
+            if (valid) {
                 scan->seeded++;
+                scan->seeded_us += elapsed;
+            } else if (active_scan == scan) {
+                scan->missed++;
+                scan->missed_us += elapsed;
+            }
             cfw_rvx_unlock(irq);
             if (valid)
                 return match;
@@ -166,6 +174,14 @@ static void begin_change(void)
     generation++;
     changes_in_progress++;
     cfw_rvx_unlock(irq);
+}
+
+uint32_t cfw_reprise_generation(void)
+{
+    uint32_t irq = cfw_rvx_lock();
+    uint32_t epoch = generation;
+    cfw_rvx_unlock(irq);
+    return epoch;
 }
 
 static void end_change(void)

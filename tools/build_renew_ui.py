@@ -19,7 +19,7 @@ SDK = ROOT / "rvx-sdk"
 THEME = ROOT / "themes/renew-dark"
 PRIVATE = ROOT / "build/renew-ui-private"
 HAL = ROOT / "renewos/hal"
-IN_TREE = {name: HAL / name for name in ("renewos", "usb-debug")}
+IN_TREE = {name: HAL / name for name in ("renewos", "usb-debug", "ogg")}
 CODECS = ("codec", "flac")
 
 
@@ -62,6 +62,7 @@ def compile_theme(source, folder, work, output, extension=None):
 def _build_extensions(work, output, make_args):
     source = stage_native_flac(output.parent / "Native-FLAC-Source")
     packages = {name: source / "extensions" / name for name in CODECS}
+    make_args = [*make_args, f"CODEC_DIR={packages['codec']}"]
     for package, directory in (packages | IN_TREE).items():
         obj = work / "obj" / package
         subprocess.run(

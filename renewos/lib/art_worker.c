@@ -69,8 +69,10 @@ static struct art_neg_slot *art_find_neg(struct art_worker *w, uint32_t album_id
     return NULL;
 }
 
-static void art_insert_neg(struct art_worker *w, uint32_t album_id)
+void art_worker_remember_missing(struct art_worker *w, uint32_t album_id)
 {
+    if (art_find_thumb(w, album_id) || art_find_np(w, album_id))
+        return;
     struct art_neg_slot *existing = art_find_neg(w, album_id);
     if (existing) {
         existing->last_used = ++w->lru_clock;
@@ -137,8 +139,18 @@ static struct art_np_slot *art_select_np_slot(struct art_worker *w,
     return &w->np[victim];
 }
 
+static void art_cancel_decode(struct art_worker *w)
+{
+    if (w->cancel_decode) {
+        w->cancel_decode(w->decode_ctx);
+        w->cancel_decode = NULL;
+    }
+}
+
 static void art_purge_stale_kind(struct art_worker *w, enum art_slot_kind kind)
 {
+    if (w->decode_idle || w->decode_kind == kind)
+        art_cancel_decode(w);
     uint32_t active = art_active_gen(w, kind);
     for (uint32_t i = 0u; i < ART_QUEUE_CAP; i++) {
         struct art_queue_entry *e = &w->queue[i];
@@ -373,6 +385,8 @@ static enum art_request_status art_request_common(struct art_worker *w,
         w->stats.dropped_overflow++;
         if (w->queue[victim].priority > prio)
             return ART_REQ_INVALID;
+        if (!w->queue[victim].seq)
+            art_cancel_decode(w);
         free_idx = victim;
     } else {
         w->queue_count++;
@@ -500,6 +514,7 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
         uint32_t epoch = w->invalidation;
         enum art_decode_result res = decode_cb(ctx, req.album_id, kind, target, edge, edge);
         if (req.generation != art_active_gen(w, kind) || epoch != w->invalidation) {
+            art_cancel_decode(w);
             w->stats.dropped_stale++;
             return true;
         }
@@ -507,10 +522,12 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
             w->np_probes = 0;
         else if (!fifo)
             w->np_probes++;
-        if (res == ART_DECODE_MORE) {
-            /* No second LRU or queue search for an ongoing source scan. */
+        if (res == ART_DECODE_MORE || res == ART_DECODE_SLICE) {
+            /* Rotate file probes for fairness. Partial pixels, however,
+             * must finish before another same-tier job reuses scratch.
+             * Higher priority work can still preempt a slice. */
             if (!w->queue[best].occupied) {
-                req.seq = ++w->next_seq;
+                req.seq = res == ART_DECODE_SLICE ? 0 : ++w->next_seq;
                 w->queue[best] = req;
                 w->queue_count++;
             } else {
@@ -541,8 +558,7 @@ bool art_worker_step(struct art_worker *w, art_decode_fn decode_cb, void *ctx)
             w->published_visible = req.priority != 0;
         } else if (res == ART_DECODE_NO_ART) {
             w->stats.decoded_no_art++;
-            if (!art_find_thumb(w, req.album_id))
-                art_insert_neg(w, req.album_id);
+            art_worker_remember_missing(w, req.album_id);
         } else {
             w->stats.decoded_io_err++;
         }
@@ -578,6 +594,7 @@ void art_worker_invalidate_album(struct art_worker *w, uint32_t album_id)
         return;
     }
     ++w->invalidation;
+    art_cancel_decode(w);
     for (unsigned i = 0; i < ART_QUEUE_CAP; i++) {
         if (w->queue[i].occupied && w->queue[i].album_id == album_id) {
             w->queue[i].occupied = 0;

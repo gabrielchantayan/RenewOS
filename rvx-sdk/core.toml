@@ -19,6 +19,8 @@ exports = [
     { name = "rv_setting_read", since = "2.0" },
     { name = "rv_setting_write", since = "2.0" },
     { name = "rv_setting_flush", since = "2.0" },
+    { name = "rv_setting_commit", since = "2.19" },
+    { name = "rv_settings_reset_all", since = "2.19" },
     # Memory and interrupts
     { name = "rv_alloc", since = "2.0" },
     { name = "rv_free", since = "2.0" },
@@ -77,11 +79,13 @@ exports = [
     { name = "rv_text_locale", since = "2.12" },
     { name = "rv_language_set", since = "2.16" },
     # Media
+    { name = "rv_shared_catalog_stats", since = "2.19" },
     { name = "rv_media_library_reload", since = "2.0" },
     { name = "rv_media_library_reload_offer", since = "2.0" },
     # Debugging
     { name = "rv_log", since = "2.0" },
     { name = "rv_debug_info", since = "2.0" },
+    { name = "rv_debug_boot_log", since = "2.19" },
     { name = "rv_debug_set_enabled", since = "2.0" },
     { name = "rv_debug_site_argc", since = "2.0" },
     { name = "rv_debug_trace_slot", since = "2.0" },

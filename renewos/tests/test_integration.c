@@ -114,6 +114,17 @@ static void test_click_wheel(ui_fb_t *fb)
     assert(rockbox > gentle && gentle > 1);
     ui_wheel_cycle(&prefs, UI_WHEEL_ACCELERATION);
     assert(wheel_burst(&prefs, 1000) == 1);
+    wheel = (ui_wheel_state_t){0};
+    assert(ui_wheel_steps(&wheel, &prefs, 8, UINT32_MAX - 50) == 2);
+    assert(ui_wheel_steps(&wheel, &prefs, 5, 10) == 1);
+    assert(ui_wheel_steps(&wheel, &prefs, 3, 20) == 1);
+    assert(ui_wheel_steps(&wheel, &prefs, 4, 30) == 1);
+    assert(ui_wheel_steps(&wheel, &prefs, 4, 40) == 1);
+    assert(!ui_wheel_steps(&wheel, &prefs, 3, 50));
+    assert(!ui_wheel_steps(&wheel, &prefs, -2, 60));
+    assert(ui_wheel_steps(&wheel, &prefs, -6, 70) == -2);
+    assert(!ui_wheel_steps(&wheel, &prefs, -3, 80));
+    assert(!ui_wheel_steps(&wheel, &prefs, -1, 250080));
     ui_wheel_cycle(&prefs, UI_WHEEL_ACCELERATION);
     ui_wheel_cycle(&prefs, UI_WHEEL_START);
     assert(wheel_burst(&prefs, 35000) < rockbox);
@@ -335,8 +346,8 @@ static void test_menu_visibility(void)
     ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS);
     down(&sh, UI_SETTING_MUSIC_MENU);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    for (int i = 0; i < 7; ++i) {
-        ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    for (int i = 0; i < 8; ++i) {
+        if (i != 6) ui_shell_handle_key(&sh, UI_KEY_SELECT);
         down(&sh, 1);
     }
     ui_shell_handle_key(&sh, UI_KEY_SELECT); /* reset, then cancel */
@@ -356,7 +367,7 @@ static void test_menu_visibility(void)
     assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
     down(&sh, UI_SETTING_MUSIC_MENU);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    down(&sh, 7);
+    down(&sh, 8);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
@@ -365,7 +376,13 @@ static void test_menu_visibility(void)
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_COVER_FLOW);
 
-    saved.hidden[1] = 127; /* invalid: no Music entries left */
+    saved = (ui_menus_t){.version = 1, .hidden = {2, 63}};
+    ui_shell_load_menus(&sh, (const uint8_t *)&saved, sizeof saved);
+    ui_shell_goto(&sh, UI_SCREEN_MUSIC, -1);
+    down(&sh, 1);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_EXPLORE);
+    saved.hidden[1] = 127; /* invalid: no Music entries left in v1 */
     ui_shell_load_menus(&sh, (const uint8_t *)&saved, sizeof saved);
     assert(!sh.settings.menus.hidden[0] && !sh.settings.menus.hidden[1]);
 }
@@ -497,8 +514,9 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     assert(ui_shell_selected(&sh) == 2 && ui_shell_scroll(&sh) == 0);
     assert(ui_shell_context(&sh));
     down(&sh, 3);
-    assert(ui_shell_selected(&sh) == 1);
+    assert(ui_shell_selected(&sh) == 3);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_QUEUE && ui_shell_selected(&sh) == 2);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SONGS);
 }
@@ -818,7 +836,14 @@ static void test_random_browse(ui_library_t *lib, ui_fb_t *fb)
     }
 }
 
-static void test_playlists(ui_library_t *lib)
+static const char *playlist_error;
+
+static void playlist_notice(const char *message)
+{
+    playlist_error = message;
+}
+
+static void test_playlists(ui_library_t *lib, const struct rdb *db)
 {
     char volume[] = "/tmp/renew-playlists-XXXXXX";
     int cwd = open(".", O_RDONLY);
@@ -837,12 +862,28 @@ static void test_playlists(ui_library_t *lib)
     fp = fopen("Playlists/Local.m3u", "wb");
     assert(fp && fputs("../Music/Lana/01.flac\n/<HDD1>/Music/Lana/02.flac\n"
                        "/<HDD0>/Music/Kino/02-Cafe\xcc\x81.mp3", fp) >= 0 && !fclose(fp));
+    /* The custom directory is enumerated before the defaults, which are
+     * enumerated before root. Equal folded titles must keep that order. */
+    const char *extra[] = {"Road Trip/Zulu.m3u", "Playlists/zulu.m3u8", "Tea.m3u"};
+    for (unsigned i = 0; i < 3; ++i) {
+        fp = fopen(extra[i], "wb");
+        assert(fp && fputs("/Music/Lana/01.flac\n", fp) >= 0 && !fclose(fp));
+    }
+    browse_providers(&g_worker, playlist_notice);
+    /* Stored identities do not accept the aliases allowed in an M3U. */
+    assert(browse_track_path("/Music/Lana/01.flac") == 1);
+    assert(browse_track_path("/Music/Lana/01.FLAC") == -1);
+    assert(browse_track_path("/Music/Kino/02-Cafe\xcc\x81.mp3") == -1);
     ui_shell_t sh;
     ui_shell_init(&sh, lib);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_PLAYLISTS);
-    assert(lib->playlist_count == 3 && !strcmp(lib->playlists[0].name, "Evening"));
+    assert(lib->playlist_count == 11 && !strcmp(lib->playlists[0].name, "Evening"));
+    assert(!strcmp(lib->playlists[1].name, "Local"));
+    assert(!strcmp(lib->playlists[2].path, "/Tea.m3u"));
+    assert(!strcmp(lib->playlists[3].path, "/Road Trip/Zulu.m3u"));
+    assert(!strcmp(lib->playlists[4].path, "/Playlists/zulu.m3u8"));
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_PLAYLIST_TRACKS);
     const uint16_t *order;
@@ -880,10 +921,45 @@ static void test_playlists(ui_library_t *lib)
     ui_shell_goto(&sh, UI_SCREEN_MUSIC, -1);
     down(&sh, 6);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    down(&sh, 3);
+    down(&sh, 6);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_queue(&sh, &order, &first, &count, &selected));
     assert(order && count == 2 && order[first] == 1 && order[first + 1] == 0);
+    const struct {
+        const char *name;
+        unsigned count;
+        uint16_t songs[2];
+    } smart[] = {
+        {"High-Resolution Audio", 1, {1}},
+        {"Long-Form Tracks", 1, {3}},
+        {"1980s", 2, {3, 2}},
+        {"2010s", 2, {1, 0}},
+        {"Missing Artwork", 2, {3, 2}},
+    };
+    for (unsigned i = 0; i < 5; ++i) {
+        lib->load_playlist(6 + i);
+        const ui_playlist_t *list = &lib->playlists[6 + i];
+        assert(!list->path && !strcmp(list->name, smart[i].name));
+        assert(list->tracks.count == smart[i].count);
+        assert(!memcmp(list->tracks.order, smart[i].songs, smart[i].count * sizeof(uint16_t)));
+    }
+    art_worker_invalidate_album(&g_worker, 1);
+    lib->discover_playlists();
+    assert(lib->playlist_count == 10 && !playlist_error);
+    const uint16_t *pixels;
+    assert(art_worker_request_thumb(&g_worker, 1, &pixels) == ART_REQ_QUEUED);
+    assert(art_worker_step(&g_worker, synth_decode, (void *)db));
+    lib->discover_playlists();
+    assert(lib->playlist_count == 11 && !strcmp(lib->playlists[10].name, "Missing Artwork"));
+    /* Failure is reported, not cached as a successful empty playlist. */
+    assert(!unlink("Tea.m3u"));
+    lib->load_playlist(2);
+    assert(playlist_error && !lib->playlists[2].tracks.count);
+    fp = fopen("Tea.m3u", "wb");
+    assert(fp && fputs("/Music/Kino/01.mp3\n", fp) >= 0 && !fclose(fp));
+    lib->load_playlist(2);
+    assert(lib->playlists[2].tracks.count == 1 && lib->playlists[2].tracks.order[0] == 2);
+    for (unsigned i = 0; i < 3; ++i) assert(!unlink(extra[i]));
     assert(!unlink(".rockbox/config.cfg") && !unlink("Road Trip/Evening.M3U8"));
     assert(!unlink("Playlists/Local.m3u") && !rmdir("Playlists") && !rmdir("Road Trip"));
     assert(!rmdir(".rockbox") && !fchdir(cwd) && !close(cwd) && !rmdir(volume));
@@ -993,6 +1069,62 @@ static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
         sh.settings.appearance = custom;
         ui_shell_load_appearance(&sh, bytes, n);
         assert(!memcmp(&original, &sh.settings.appearance, sizeof original));
+    }
+}
+
+static void test_redraw_art(ui_fb_t *fb)
+{
+    static uint16_t full[UI_FB_W * UI_FB_H];
+    ui_fb_t expected = {full, UI_FB_W, UI_FB_H};
+    uint16_t art[17 * 23];
+    for (unsigned i = 0; i < sizeof art / sizeof *art; ++i)
+        art[i] = (uint16_t)(i * 7879u);
+
+    /* The old full backdrop and an occluded expansion must agree even
+     * through the fractional coverage at all four corners. */
+    ui_fb_clear(fb, 0xf81f);
+    ui_draw_blurred_backdrop(fb, art, 17, 23, 0x1903, UI_NP_ART_WEIGHT, 1);
+    ui_draw_blurred_backdrop(&expected, art, 17, 23, 0x1903, UI_NP_ART_WEIGHT, 0);
+    assert(fb->pixels[(UI_NP_ART_Y + UI_NP_ART_R) * UI_FB_W + UI_NP_ART_X] == 0xf81f);
+    ui_blit_rrect_rgb565(fb, UI_NP_ART_X, UI_NP_ART_Y, UI_NP_ART_SIZE, UI_NP_ART_SIZE,
+                         UI_NP_ART_R, art, 17, 23);
+    ui_blit_rrect_rgb565(&expected, UI_NP_ART_X, UI_NP_ART_Y, UI_NP_ART_SIZE, UI_NP_ART_SIZE,
+                         UI_NP_ART_R, art, 17, 23);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+
+    /* Resolve arrivals by album ID, not the row in the sorted deck.
+     * Exercise both wings with and without an opaque center texture. */
+    const uint16_t order[] = {6, 10, 5, 3, 7, 2, 0, 11, 1, 4, 9, 8};
+    ui_album_t albums[12];
+    for (int i = 0; i < 12; ++i)
+        albums[i] = (ui_album_t){.title = "Album", .album_artist = "Artist",
+                                .art_w = 17, .art_h = 23};
+    ui_library_t lib = {.albums = albums, .album_count = 12, .flow_order = order};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    assert(!ui_shell_redraw_art(&sh, fb, 0));
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    assert(ui_shell_adjust(&sh, 5));
+    assert(!ui_shell_redraw_art(&sh, fb, order[5]));
+    assert(!memcmp(full, fb->pixels, sizeof full));
+    assert(ui_shell_tick(&sh, 1000000));
+    ui_shell_render(&sh, fb);
+    assert(!ui_shell_redraw_art(&sh, fb, order[11]));
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int row = 0; row <= 10; ++row) {
+            int id = order[row];
+            albums[id].art_pixels = pass ? NULL : art;
+            /* A whole-deck repaint would erase this unrelated card. */
+            int other = 100 * UI_FB_W + (row < 5 ? 300 : 20);
+            uint16_t saved = fb->pixels[other];
+            uint16_t marker = saved ^ 0xffff;
+            fb->pixels[other] = marker;
+            assert(ui_shell_redraw_art(&sh, fb, id));
+            assert(fb->pixels[other] == marker);
+            fb->pixels[other] = saved;
+            ui_shell_render(&sh, &expected);
+            assert(!memcmp(full, fb->pixels, sizeof full));
+        }
     }
 }
 
@@ -1315,6 +1447,33 @@ static void test_library_sorting(ui_library_t *lib, ui_fb_t *fb)
     assert(browse_sort((struct rv_sort_choices){.list = {[RV_SORT_FLOW] = RV_FLOW_NAME}}, NULL));
     assert(ui_visible_album(&sh, 1) == 0 && ui_visible_album(&sh, 2) == 1);
     assert(!memcmp(lib->title_order, (uint16_t[]){3, 1, 0, 2}, sizeof songs));
+
+    /* Letter jumps must use the displayed order, never the underlying id. */
+    ui_shell_goto(&sh, UI_SCREEN_SONGS, -1);
+    assert(!ui_browse_label(&sh, 0) && !ui_browse_label(&sh, 5));
+    assert(!strcmp(ui_browse_label(&sh, 2), "Kill Kill"));
+    ui_show_album(&sh, 1);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_ALBUM_TRACKS);
+    assert(ui_browse_label(&sh, 1) == lib->tracks[lib->albums[1].first_track].title);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_SONGS);
+    ui_show_artist(&sh, 1);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_ALBUMS);
+    assert(ui_browse_label(&sh, 1) == lib->albums[ui_visible_album(&sh, 1)].title);
+    ui_shell_goto(&sh, UI_SCREEN_COVER_FLOW, -1);
+    assert(ui_browse_label(&sh, 0) == lib->albums[ui_visible_album(&sh, 0)].title);
+    assert(!ui_browse_label(&sh, 2));
+    sh.settings.reduce_motion = 1;
+    down(&sh, 1);
+    ui_shell_tick(&sh, 1);
+    assert(sh.cf_anim_q8 == 256 && !ui_shell_tick(&sh, 1));
+
+    ui_shell_goto(&sh, UI_SCREEN_MUSIC, -1);
+    down(&sh, 7);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_EXPLORE);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_MUSIC && ui_shell_selected(&sh) == 7);
 }
 
 static void test_locale_switch(ui_fb_t *fb)
@@ -1375,7 +1534,7 @@ int main(void)
             .path = "/Music/Lana/01.flac", .title = "Kill Kill",
             .artist = "Lana Del Ray", .album_artist = "Lana Del Rey",
             .album = "A.K.A. Lizzy Grant", .genre = "Pop",
-            .duration_ms = 237000, .sample_rate = 44100,
+            .duration_ms = 237000, .sample_rate = 96000,
             .disc_number = 1, .track_number = 2, .year = 2010,
             .codec = RDB_CODEC_FLAC, .flags = RDB_TRACK_FLAG_LOSSLESS,
             .art_kind = RDB_ART_EMBEDDED, .art_offset = 64, .art_length = 4096,
@@ -1402,7 +1561,7 @@ int main(void)
             .path = "/Music/Kino/02-Café.mp3", .title = "A New Start",
             .artist = "Lana Del Rey", .album_artist = "Кино",
             .album = "Группа крови", .genre = "Rock",
-            .duration_ms = 210000, .sample_rate = 44100,
+            .duration_ms = 600000, .sample_rate = 44100,
             .disc_number = 1, .track_number = 2, .year = 1988,
             .codec = RDB_CODEC_MP3, .art_kind = RDB_ART_NONE,
         },
@@ -1461,8 +1620,6 @@ int main(void)
         ui_tracks[i] = (ui_track_t){
             .title = rdb_str(&db, tr->title_off),
             .artist = rdb_str(&db, tr->artist_off),
-            .album = rdb_str(&db, tr->album_off),
-            .album_artist = rdb_str(&db, tr->album_artist_off),
             .album_index = (uint16_t)tr->album_id,
             .track_num = tr->track_number,
             .duration_sec = tr->duration_ms / 1000u,
@@ -1498,6 +1655,7 @@ int main(void)
     test_appearance_pixels(&lib, &fb);
     test_neutral_light(&fb);
     test_accent_surfaces(&lib, &fb);
+    test_redraw_art(&fb);
     test_blur_contrast(&fb);
     test_browse(&lib, &fb);
     test_random_browse(&lib, &fb);
@@ -1507,7 +1665,7 @@ int main(void)
     test_shortcut_navigation(&lib);
     test_menu_visibility();
     test_wheel_and_queue(&lib, &fb);
-    test_playlists(&lib);
+    test_playlists(&lib, &db);
     test_locale_switch(&fb);
     test_motion(&lib, &fb, &db);
     test_library_sorting(&lib, &fb);

@@ -3,6 +3,7 @@
 #include "cfw.h"
 #include "osos.h"
 #include "directory.h"
+#include "package_io.h"
 #include "../../rvx-sdk/rv_debug.h"
 #include "native/layout.h"
 #include "runtime.h"
@@ -241,6 +242,11 @@ int rvx_open_entry(Pkg *p, const struct entry *e, File **out)
     if (status != OK)
         return status;
     File *f = *out;
+    if (!rvx_package_current(p, f->handle)) {
+        rvx_file_close(p, f);
+        *out = NULL;
+        return NOT_FOUND;
+    }
     f->bounded = 1;
     f->base = e->offset;
     f->size = e->stored;
@@ -253,8 +259,12 @@ int rvx_open_entry(Pkg *p, const struct entry *e, File **out)
 
 int rvx_read_exact(Pkg *p, File *f, void *out, u32 n)
 {
-    u32 got = 0;
-    return rvx_file_read(p, f, out, n, &got) == OK && got == n;
+    if (!f || !*find(p, f) || (!out && n) || (f->bounded && n > f->size - f->pos))
+        return 0;
+    u32 offset = f->base + f->pos;
+    int ok = package_read_exact(f->handle, &offset, out, n);
+    f->pos = offset - f->base;
+    return ok;
 }
 
 static int read_asset(Pkg *p, const struct entry *e, void *out)

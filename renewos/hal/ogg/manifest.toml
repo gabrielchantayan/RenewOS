@@ -1,0 +1,18 @@
+id = "ogg"
+name = "Ogg Vorbis and Opus"
+description = "Play mono and stereo Vorbis and Opus in Ogg files, with seeking."
+version = "0.1.0"
+author = "RenewOS contributors"
+note = "Fixed-point decoders from Rockbox and Xiph.Org"
+license = "GPL-3.0-only"
+repository = "https://github.com/RepriseOS/repriseos"
+api = "2.12"
+stability = "beta"
+category = "codecs"
+
+[libraries]
+required = ["codec"]
+
+[[module]]
+name = "main"
+trigger = "always"

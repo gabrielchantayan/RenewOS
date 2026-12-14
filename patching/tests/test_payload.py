@@ -8,6 +8,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from patching import rvx_exports, rvx_texts
+
+
+def rvx_fixture_headers(root, directory):
+    texts = rvx_texts.catalog(root / "payload")
+    (directory / "translations.h").write_text(texts.header(symbol=False))
+    # Keep the generated library IDs and just the symbols linked on the host.
+    for library in rvx_exports.LIBRARIES:
+        rows = rvx_exports.include(library).splitlines()
+        (directory / f"rvx_{library}_exports.inc").write_text(
+            "".join(
+                row + "\n"
+                for row in rows
+                if row.startswith("#")
+                or row.endswith((", rv_alloc)", ", reprise_extension_count)"))
+            )
+        )
+
 
 @unittest.skipUnless(shutil.which("cc"), "Host C compiler is required")
 class PayloadTests(unittest.TestCase):
@@ -15,6 +33,7 @@ class PayloadTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory(prefix="payload-test-") as temporary:
             directory = Path(temporary)
+            rvx_fixture_headers(root, directory)
             for name in (
                 "media_menus",
                 "ui_visibility",
@@ -27,6 +46,10 @@ class PayloadTests(unittest.TestCase):
                 "recovery",
                 "panic_backlight",
                 "rvx_crash",
+                "rvx_boot",
+                "rvx_package",
+                "rvx_settings",
+                "rvx_text",
                 "rvx_push",
                 "usb_mode",
                 "usb_files",
@@ -34,11 +57,26 @@ class PayloadTests(unittest.TestCase):
             ):
                 with self.subTest(fixture=name):
                     executable = directory / name
-                    # The queue fixture uses the real adapter, but not its
-                    # unrelated native audio/volume controls.
                     flags = []
-                    if name in ("player", "usb_files"):
+                    if name in (
+                        "player",
+                        "usb_files",
+                        "rvx_boot",
+                        "rvx_package",
+                        "rvx_text",
+                    ):
                         flags.extend(["-I", str(root / "rvx-sdk")])
+                    if name in ("rvx_boot", "rvx_package", "rvx_text"):
+                        flags.extend(["-I", str(directory)])
+                    if name == "rvx_text":
+                        flags.extend(
+                            [
+                                "-I",
+                                str(root / "renewos/generated"),
+                                "-I",
+                                str(root / "renewos/ui"),
+                            ]
+                        )
                     if name == "player":
                         flags.extend(
                             [
@@ -48,6 +86,14 @@ class PayloadTests(unittest.TestCase):
                                 str(root / "renewos/lib"),
                             ]
                         )
+                    # Drop unrelated native services not linked on the host.
+                    if name in (
+                        "player",
+                        "rvx_boot",
+                        "rvx_package",
+                        "rvx_settings",
+                        "rvx_text",
+                    ):
                         flags.extend(
                             ["-Wl,-dead_strip"]
                             if sys.platform == "darwin"

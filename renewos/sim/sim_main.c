@@ -308,29 +308,23 @@ static ui_album_t g_albums[6] = {
 };
 
 static const ui_track_t k_tracks[] = {
-    /* Album 0: Random Access Memories */
-    { "Give Life Back to Music", "Daft Punk", "Random Access Memories", "Daft Punk", 0, 1, 274, 1 },
-    { "The Game of Love",        "Daft Punk", "Random Access Memories", "Daft Punk", 0, 2, 322, 1 },
-    { "Giorgio by Moroder",      "Daft Punk", "Random Access Memories", "Daft Punk", 0, 3, 544, 1 },
-    { "Instant Crush (feat. Julian Casablancas)", "Daft Punk", "Random Access Memories", "Daft Punk", 0, 4, 337, 1 },
-    /* Album 1: Blonde */
-    { "Nikes",                   "Frank Ocean", "Blonde", "Frank Ocean", 1, 1, 314, 1 },
-    { "Ivy",                     "Frank Ocean", "Blonde", "Frank Ocean", 1, 2, 249, 1 },
-    { "Pink + White",            "Frank Ocean", "Blonde", "Frank Ocean", 1, 3, 184, 1 },
-    /* Album 2: In Rainbows */
-    { "15 Step",                 "Radiohead", "In Rainbows", "Radiohead", 2, 1, 237, 1 },
-    { "Bodysnatchers",           "Radiohead", "In Rainbows", "Radiohead", 2, 2, 242, 1 },
-    { "Weird Fishes / Arpeggi",  "Radiohead", "In Rainbows", "Radiohead", 2, 3, 318, 1 },
-    /* Album 3: Группа крови */
-    { "Группа крови",            "Кино", "Группа крови", "Кино", 3, 1, 285, 1 },
-    { "Закрой за мной дверь",    "Кино", "Группа крови", "Кино", 3, 2, 256, 1 },
-    /* Album 4: Dnevnik starog momka */
-    { "Otilija",                 "Đorđe Balašević", "Dnevnik starog momka", "Đorđe Balašević", 4, 1, 275, 0 },
-    { "Ljerka",                  "Đorđe Balašević", "Dnevnik starog momka", "Đorđe Balašević", 4, 2, 261, 0 },
-    /* Album 5: Untagged */
-    { "Late Night Tape Sketch",  "Nujabes", "Untitled Demos", "Various Artists", 5, 1, 198, 0 },
-    { "Summer",                  "Sade", "Untitled Demos", "Various Artists", 5, 2, 215, 0 },
-    { "Waves",                   "Tame Impala", "Untitled Demos", "Various Artists", 5, 3, 184, 0 }
+    { "Give Life Back to Music", "Daft Punk", 0, 1, 274, 1 },
+    { "The Game of Love", "Daft Punk", 0, 2, 322, 1 },
+    { "Giorgio by Moroder", "Daft Punk", 0, 3, 544, 1 },
+    { "Instant Crush (feat. Julian Casablancas)", "Daft Punk", 0, 4, 337, 1 },
+    { "Nikes", "Frank Ocean", 1, 1, 314, 1 },
+    { "Ivy", "Frank Ocean", 1, 2, 249, 1 },
+    { "Pink + White", "Frank Ocean", 1, 3, 184, 1 },
+    { "15 Step", "Radiohead", 2, 1, 237, 1 },
+    { "Bodysnatchers", "Radiohead", 2, 2, 242, 1 },
+    { "Weird Fishes / Arpeggi", "Radiohead", 2, 3, 318, 1 },
+    { "Группа крови", "Кино", 3, 1, 285, 1 },
+    { "Закрой за мной дверь", "Кино", 3, 2, 256, 1 },
+    { "Otilija", "Đorđe Balašević", 4, 1, 275, 0 },
+    { "Ljerka", "Đorđe Balašević", 4, 2, 261, 0 },
+    { "Late Night Tape Sketch", "Nujabes", 5, 1, 198, 0 },
+    { "Summer", "Sade", 5, 2, 215, 0 },
+    { "Waves", "Tame Impala", 5, 3, 184, 0 }
 };
 
 static const uint16_t k_title_order[] = {
@@ -451,7 +445,8 @@ int main(int argc, char **argv) {
         {UI_SCREEN_CHOICE, UI_SETTING_PLAY_MODE, "play_mode"},
         {UI_SCREEN_MENU_EDITOR, 0, "main_menu"},
         {UI_SCREEN_MENU_EDITOR, 1, "music_menu"},
-        {UI_SCREEN_NOW_PLAYING, -1, "not_playing"}
+        {UI_SCREEN_NOW_PLAYING, -1, "not_playing"},
+        {UI_SCREEN_EXPLORE, -1, "explore"}
     };
     static const struct {
         int preset;
@@ -474,7 +469,9 @@ int main(int argc, char **argv) {
         {UI_PRESET_DUSK, UI_SCREEN_HOME, 2, 0, "dusk_home"},
         {UI_PRESET_BLOSSOM, UI_SCREEN_MUSIC, 1, 0, "blossom_music"},
         {UI_PRESET_GROVE, UI_SCREEN_SETTINGS, UI_SETTING_PLAY_MODE, 0, "grove_settings"},
-        {UI_PRESET_GLACIER, UI_SCREEN_NOW_PLAYING, 0, 0, "glacier_now_playing"}
+        {UI_PRESET_GLACIER, UI_SCREEN_NOW_PLAYING, 0, 0, "glacier_now_playing"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_DISPLAY, 0, "settings_display"},
+        {UI_PRESET_PAPER, UI_SCREEN_EXPLORE, UI_EXPLORE_TRACK, 0, "paper_explore"}
     };
     enum { STANDARD_SCENES = 10 + sizeof(extra) / sizeof(extra[0]),
            SCENES = STANDARD_SCENES + sizeof(looks) / sizeof(looks[0]) };

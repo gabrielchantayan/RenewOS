@@ -11,12 +11,14 @@
  * policy, not the regional ceiling, to decide whether to show the EU menu. */
 extern int Platform_UsesVolumeWarningPolicy(void);
 
-enum page { REGION, ENABLE_EU, UNLOCK, LIMIT, REMOVE_LOCK, NEW_CODE, CONFIRM_CODE, PLAYBACK };
+enum page { REGION, ENABLE_EU, UNLOCK, LIMIT, REMOVE_LOCK, NEW_CODE, CONFIRM_CODE,
+            PLAYBACK, WARNING };
 enum { UNLOCKED, LOCKED, CODE_READY };
 static struct {
     void *service; /* borrowed, as in 0x08204d40 / 0x08204db0 */
     enum page page;
     int regional, eu, row, locked;
+    int warning_only;
     int ceiling, saved, limit;
     int digit;
     char input[5], verified[5], proposed[5];
@@ -31,8 +33,7 @@ static uint32_t failed_at;
 
 static RV_ARM int volume_state(void)
 {
-    typedef int (*get_state)(void *);
-    return ((get_state)0x082760a0)(edit.service);
+    return volume_lock_state(edit.service);
 }
 
 static RV_ARM int ceiling(void *volume)
@@ -217,6 +218,10 @@ static void row_text(struct rv_panel *p, int row)
         p->label = ui_tr(row ? "EU Volume Limit" : "Set Volume Limit");
         if (row) p->value = ui_tr(edit.eu ? "On" : "Off");
         break;
+    case WARNING:
+        p->label = ui_tr(row ? "Allow high volume" : "Cancel");
+        if (!row) p->value = ui_tr("Hearing damage risk");
+        break;
     case ENABLE_EU:
         p->label = ui_tr(row ? "Enable EU Volume Limit" : "Cancel");
         break;
@@ -260,6 +265,7 @@ static void present(struct rv_panel *p)
         p->count = 2;
         p->meter = volume_percent(edit.limit, edit.ceiling);
         break;
+    case WARNING:
     case ENABLE_EU:
     case REMOVE_LOCK:
         p->flags = 0;
@@ -278,7 +284,8 @@ int panel_volume(struct rv_panel *p, int event, int arg)
     case RV_PANEL_OPEN:
         memset(&edit, 0, sizeof edit);
         if (arg) {
-            edit.page = PLAYBACK;
+            edit.warning_only = arg == 2;
+            edit.page = edit.warning_only ? WARNING : PLAYBACK;
             break;
         }
         edit.service = ScreenLockService_Get();
@@ -295,7 +302,7 @@ int panel_volume(struct rv_panel *p, int event, int arg)
         return RV_PANEL_OK;
     case RV_PANEL_WHEEL:
         if (edit.page == PLAYBACK) {
-            player_volume(arg);
+            if (player_volume(arg)) edit.page = WARNING;
         } else if (edit.page == LIMIT) {
             edit.limit = volume_limit_step(edit.limit, arg, edit.ceiling);
         } else {
@@ -309,6 +316,11 @@ int panel_volume(struct rv_panel *p, int event, int arg)
     case RV_PANEL_SELECT:
         switch (edit.page) {
         case PLAYBACK: return finish(p);
+        case WARNING:
+            if (arg == 1) player_volume_acknowledge();
+            if (edit.warning_only) return finish(p);
+            edit.page = PLAYBACK;
+            break;
         case REGION: result = choose(p, arg); break;
         case ENABLE_EU:
             if (arg == 1) Settings_SetEUVolumeLimit(browser(), 1);
@@ -326,7 +338,8 @@ int panel_volume(struct rv_panel *p, int event, int arg)
         break;
     case RV_PANEL_BACK:
         if (edit.page == REGION) return RV_PANEL_CLOSE;
-        if (edit.page == REMOVE_LOCK) edit.page = LIMIT;
+        if (edit.page == WARNING && !edit.warning_only) edit.page = PLAYBACK;
+        else if (edit.page == REMOVE_LOCK) edit.page = LIMIT;
         else if (edit.page == NEW_CODE || edit.page == CONFIRM_CODE || edit.page == UNLOCK) {
             if (edit.digit) --edit.digit;
             else if (edit.page == UNLOCK) return finish(p);

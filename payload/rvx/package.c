@@ -6,6 +6,8 @@
 #include "osos.h"
 #include "store.h"
 #include "directory.h"
+#include "package_io.h"
+#include "shared_path.h"
 #include "../../rvx-sdk/rv_api.h"
 #include "../../rvx-sdk/rv_debug.h"
 #include "../../rvx-sdk/reprise.h"
@@ -91,10 +93,57 @@ static void scan(Pkg **list, const char *folder)
     osos_path_string_destroy(&path);
 }
 
-static int read_exact(void *handle, void *buffer, uint32_t bytes)
+static int read_and_hash(void *f, u32 *offset, void *dest, u32 bytes, u32 *hash)
 {
-    uint32_t got = 0;
-    return !osos_file_read(handle, buffer, bytes, &got) && got == bytes;
+    if (!package_read_exact(f, offset, dest, bytes))
+        return 0;
+    const uint8_t *data = dest;
+    for (u32 i = 0; i < bytes; i++)
+        *hash = (*hash ^ data[i]) * 16777619u;
+    return 1;
+}
+
+/* Hash exactly the metadata we parse, including padding, without a second
+ * seek. Reusing a multi-sector destination for successive native reads
+ * produced incorrect bytes on a Classic even with successful byte counts.
+ * Keep the sector-sized staging area distinct from bulk module loading. */
+static int read_body(void *f, void *manifest, u32 metadata, u32 left, u32 expected)
+{
+    u32 hash = 2166136261u, offset = sizeof(struct rvx_header);
+    if (metadata && !read_and_hash(f, &offset, manifest, metadata, &hash))
+        return 0;
+    uint8_t block[512];
+    while (left) {
+        u32 n = left < sizeof block ? left : sizeof block;
+        if (!read_and_hash(f, &offset, block, n, &hash))
+            return 0;
+        left -= n;
+    }
+    if (hash != expected)
+        rvx_boot_log_pair("EXT HASH GOT/WANT:", hash, expected);
+    return hash == expected;
+}
+
+/* A host may have replaced an extension during USB storage. Never use its
+ * old entry offsets with a new file, even for a lazy module or text pool.
+ * Check the handle we will seek, once per mount, without altering the live
+ * manifest. A failed read must not publish a new generation. */
+int rvx_package_current(Pkg *p, void *handle)
+{
+    u32 epoch = cfw_reprise_generation();
+    if (p->verified_generation == epoch)
+        return 1;
+    struct rvx_header h;
+    u32 bytes, offset = 0;
+    if (osos_file_size(handle, &bytes) || bytes != p->bytes || bytes < sizeof h ||
+        !package_read_exact(handle, &offset, &h, sizeof h) ||
+        h.magic != 0x30585652 || h.format != 1 || h.firmware != RVX_FIRMWARE_ID ||
+        h.hash != p->hash || h.entries != p->entries ||
+        !read_body(handle, NULL, 0, bytes - sizeof h, p->hash) ||
+        epoch != cfw_reprise_generation())
+        return 0;
+    p->verified_generation = epoch;
+    return 1;
 }
 
 static int strings_valid(Pkg *p, unsigned off, unsigned count)
@@ -137,40 +186,42 @@ static int content_valid(Pkg *p, unsigned off, unsigned count)
 static int inspect(Pkg *p, void *f)
 {
     struct rvx_header h;
-    u32 bytes;
-    if (!read_exact(f, &h, sizeof h) || h.magic != 0x30585652)
+    u32 bytes, offset = 0;
+    if (!package_read_exact(f, &offset, &h, sizeof h))
         return RVX_FAIL_UNREADABLE;
+    if (h.magic != 0x30585652) {
+        rvx_boot_log_u32("EXT BAD MAGIC:", h.magic);
+        return RVX_FAIL_UNREADABLE;
+    }
     if (h.format != 1 || h.firmware != RVX_FIRMWARE_ID ||
         (h.sdk_api >> 16) != RVX_API_MAJOR || h.sdk_api < RVX_API_LAYOUT)
         return RVX_FAIL_INCOMPATIBLE;
     if (h.manifest_bytes < sizeof(struct rvx_manifest) ||
-        h.manifest_bytes > MAX_MANIFEST || !h.entries || h.entries > 4096 ||
-        osos_file_size(f, &bytes))
+        h.manifest_bytes > MAX_MANIFEST || !h.entries || h.entries > 4096) {
+        rvx_boot_log_pair("EXT BAD MANIFEST/ENTRIES:", h.manifest_bytes, h.entries);
         return RVX_FAIL_UNREADABLE;
+    }
+    int status = osos_file_size(f, &bytes);
+    if (status) {
+        rvx_boot_log_u32("EXT SIZE STATUS:", (u32)status);
+        return RVX_FAIL_UNREADABLE;
+    }
     u32 cat = (h.manifest_bytes + 3) & ~3u,
         metadata = cat + h.entries * sizeof(struct entry);
-    if (bytes < sizeof h + metadata)
+    if (bytes < sizeof h + metadata) {
+        rvx_boot_log_pair("EXT SIZE/MIN:", bytes, sizeof h + metadata);
         return RVX_FAIL_UNREADABLE;
-    uint8_t block[512];
-    u32 hash = 2166136261u;
-    for (u32 left = bytes - sizeof h; left;) {
-        u32 n = left < sizeof block ? left : sizeof block;
-        if (!read_exact(f, block, n))
-            return RVX_FAIL_UNREADABLE;
-        for (u32 i = 0; i < n; i++)
-            hash = (hash ^ block[i]) * 16777619u;
-        left -= n;
     }
-    if (hash != h.hash || osos_file_seek(f, sizeof h, 0))
-        return RVX_FAIL_UNREADABLE;
-    p->bytes = bytes;
-    p->hash = hash;
     struct rvx_manifest *m = p->manifest = osos_import_alloc(metadata);
     if (!m)
         return RVX_FAIL_NO_MEMORY;
     rvx_count_alloc(p, metadata);
-    if (!read_exact(f, m, metadata) || m->magic != 0x464d5652 || m->version != 5)
+    if (!read_body(f, m, metadata, bytes - sizeof h - metadata, h.hash) ||
+        m->magic != 0x464d5652 || m->version != 5)
         return RVX_FAIL_UNREADABLE;
+    p->bytes = bytes;
+    p->hash = h.hash;
+    p->verified_generation = cfw_reprise_generation();
     if ((m->minimum_api >> 16) != RVX_API_MAJOR)
         return RVX_FAIL_INCOMPATIBLE;
     if (m->minimum_api > RVX_API)
@@ -390,7 +441,7 @@ static u32 find_export(const struct export *table, u32 count, u32 symbol)
     while (low < high) {
         u32 middle = (low + high) / 2;
         if (table[middle].hash == symbol)
-            return (u32)table[middle].function;
+            return (u32)(uintptr_t)table[middle].function;
         if (table[middle].hash < symbol)
             low = middle + 1;
         else
@@ -440,7 +491,7 @@ static int resolve(Pkg *p, const struct symbol_import *imp, u32 *value)
                 const struct rvx_module *m = lib->modules;
                 for (unsigned j = 0; j < m->export_count; j++)
                     if (m->exports[j].name == imp->symbol) {
-                        *value = (u32)m->image + m->exports[j].offset;
+                        *value = (u32)(uintptr_t)m->image + m->exports[j].offset;
                         return 1;
                     }
             }
@@ -451,6 +502,25 @@ static int resolve(Pkg *p, const struct symbol_import *imp, u32 *value)
         }
     }
     return 0;
+}
+
+static int read_imports(Pkg *p, File *file, uint8_t *image, u32 code, u32 left)
+{
+    enum { IMPORT_BATCH = 16 };
+    struct symbol_import batch[IMPORT_BATCH];
+    while (left) {
+        u32 count = left < IMPORT_BATCH ? left : IMPORT_BATCH;
+        if (!rvx_read_exact(p, file, batch, count * sizeof *batch))
+            return 0;
+        for (u32 i = 0; i < count; i++) {
+            u32 off = batch[i].offset;
+            if ((off & 3) || off > code - 4 ||
+                !resolve(p, &batch[i], (u32 *)(image + off)))
+                return 0;
+        }
+        left -= count;
+    }
+    return 1;
 }
 
 static int within(const struct rvx_module *m, const void *ptr, u32 count, u32 stride)
@@ -521,12 +591,8 @@ static int link_module(Pkg *p, u32 index, const struct module_header *h, File *f
         }
         done += count;
     }
-    for (u32 i = 0; i < h->imports; i++) {
-        struct symbol_import imp;
-        if (!rvx_read_exact(p, file, &imp, sizeof imp) || (imp.offset & 3) ||
-            imp.offset > code - 4 || !resolve(p, &imp, (u32 *)(m->image + imp.offset)))
-            return 0;
-    }
+    if (!read_imports(p, file, m->image, code, h->imports))
+        return 0;
     m->exports = (void *)(m->image + m->size);
     m->export_count = h->exports;
     if (bytes && !rvx_read_exact(p, file, m->exports, bytes))
@@ -744,9 +810,12 @@ static void load_extensions(void)
         osos_path_init(&path, p->path);
         void *f;
         int failure = RVX_FAIL_UNREADABLE;
-        if (!osos_file_open(&path, 1, &f)) {
+        int status = osos_file_open(&path, 1, &f);
+        if (!status) {
             failure = inspect(p, f);
             osos_file_close(f);
+        } else {
+            rvx_boot_log_u32("EXT OPEN STATUS:", (u32)status);
         }
         for (Pkg *prior = rvx_packages; !failure && prior != p; prior = prior->next)
             if (cfw_string_equal(prior->id, p->id))
@@ -755,6 +824,8 @@ static void load_extensions(void)
             link = &p->next;
             continue;
         }
+        rvx_boot_log_str("EXT REJECT:", p->path);
+        rvx_boot_log_u32("EXT REASON:", (u32)failure);
         /* A rejected file keeps its record, without the manifest, to name
          * the file and why it was refused; the record counts to the core. */
         *link = p->next;

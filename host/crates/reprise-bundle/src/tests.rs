@@ -134,6 +134,13 @@ fn renewos_assets_validate_exact_set_and_installer_floor() {
     manifest.minimum_installer_version = "0.3.6".into();
     assert!(manifest.validate("0.3.5").is_err());
     assert!(manifest.validate("0.3.6").is_ok());
+    manifest
+        .components
+        .get_mut("renewos_assets")
+        .unwrap()
+        .files
+        .insert("ogg".into(), hash.clone());
+    assert!(manifest.validate("0.3.6").is_ok());
     for (key, value) in [("font", hash.clone()), ("theme", "0".repeat(64))] {
         let mut bad = manifest.clone();
         let files = &mut bad.components.get_mut("renewos_assets").unwrap().files;

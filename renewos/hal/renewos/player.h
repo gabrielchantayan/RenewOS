@@ -20,12 +20,18 @@ player_date_fn player_dates(void);
 void player_close(void);
 void player_unload(void);
 uint32_t player_track_finished(void *track, uint32_t position, const void *next);
+/* Adopt a running or paused native queue without changing it. */
+int player_active_modes(unsigned *shuffle, unsigned *repeat);
 void player_modes(unsigned shuffle, unsigned repeat);
 
 /* order[first..first+count) contains UI (album-order) track indices. NULL
  * means consecutive indices. selected is relative. No order storage escapes.
  * Returns 1 when OSOS accepted the selected track, not a decoder result. */
 int player_start(const uint16_t *order, unsigned first, unsigned count, unsigned selected);
+int player_start_shuffled(const uint16_t *order, unsigned first, unsigned count,
+                          unsigned selected, unsigned repeat);
+/* A saved playback order is exact: never reshuffle it or omit missing tracks. */
+int player_restore(const uint16_t *order, unsigned count, unsigned selected);
 
 enum player_insert { PLAYER_INSERT, PLAYER_NEXT, PLAYER_LAST, PLAYER_SHUFFLED, PLAYER_REPLACE };
 
@@ -38,14 +44,21 @@ int player_insert(const uint16_t *order, unsigned first, unsigned count,
  * change, 0 if unchanged, -1 on failure. No current row = UINT32_MAX.
  * Actions only accept occurrences from the last successful snapshot. */
 int player_queue_read(const uint16_t **rows, unsigned *count, unsigned *current);
+/* Save/export needs a full refresh, not the screen's incremental poll. */
+int player_queue_capture(const uint16_t **rows, unsigned *count, unsigned *current);
+int player_queue_keep(unsigned index); /* only the selected one-shot occurrence */
 int player_queue_play(unsigned index);
 int player_queue_remove(unsigned index); /* never the current song */
 
 int player_sync(ui_playback_t *playback, ui_status_t *status);
+uint32_t player_elapsed_ms(void); /* from the same locked snapshot as player_sync */
+int player_track_shared(unsigned id);
 void player_step(int delta);
 void player_toggle(void);
 int player_seek(int seconds_delta); /* 1 when sent to a ready track; asynchronous */
-void player_volume(int steps);
+int player_seek_to(unsigned id, uint32_t position_ms); /* matching ready track only */
+int player_volume(int steps); /* 1: native warning stopped an increase */
+void player_volume_acknowledge(void); /* explicit confirmation, no level change */
 int player_volume_percent(void);
 int player_volume_limit(void *volume);
 int player_volume_perceptual(void);

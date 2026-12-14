@@ -109,22 +109,25 @@ fn preserved_ipsw_prepares_identical_assembly_inputs() {
     let ipsw = Ipsw::load(&root.join("inputs/ipsw/iPod_38.2.0.5.ipsw")).unwrap();
     let osos = fs::read(inputs.join("osos.bin")).unwrap();
     let aupd = fs::read(inputs.join("aupd.decrypted.body.bin")).unwrap();
-    assert_eq!(ipsw.wrap_plaintext(&osos[0x800..]).unwrap(), osos);
+    assert_eq!(ipsw.wrap_plaintext(&osos[0x800..]).unwrap().bytes(), osos);
     assert_eq!(ipsw.aupd_ciphertext().len(), aupd.len());
-    ipsw.validate_aupd_plaintext(&aupd).unwrap();
     assert!(ipsw
-        .validate_aupd_plaintext(&aupd[..aupd.len() - 8])
+        .validate_aupd_plaintext(aupd[..aupd.len() - 8].to_vec())
         .is_err());
-    let prepared = PreparedInputs::from_plaintext(&ipsw, &osos, &aupd).unwrap();
+    let mut corrupt = aupd.clone();
+    corrupt[0] ^= 1;
+    assert!(ipsw.validate_aupd_plaintext(corrupt).is_err());
+    let mut corrupt = osos.clone();
+    corrupt[0x800] ^= 1;
+    assert!(ipsw.validate_plaintext(corrupt).is_err());
+    let prepared = PreparedInputs::from_plaintext(
+        ipsw.validate_plaintext(osos).unwrap(),
+        ipsw.validate_aupd_plaintext(aupd).unwrap(),
+    )
+    .unwrap();
     for (name, bytes) in &prepared.files {
         assert_eq!(bytes, &fs::read(inputs.join(name)).unwrap(), "{name}");
     }
-    let mut corrupt = aupd.clone();
-    corrupt[0] ^= 1;
-    assert!(PreparedInputs::from_plaintext(&ipsw, &osos, &corrupt).is_err());
-    let mut corrupt = osos.clone();
-    corrupt[0x800] ^= 1;
-    assert!(PreparedInputs::from_plaintext(&ipsw, &corrupt, &aupd).is_err());
     let out = tempfile::tempdir().unwrap();
     let directory = out.path().join("inputs");
     prepared.write(&directory).unwrap();

@@ -4,6 +4,7 @@ use super::{
     invalid, sleep, Debugger, Duration, Instant, Result, FILE_CMD, FILE_DATA, FILE_STATUS,
     VENDOR_IN, VENDOR_OUT,
 };
+use crate::UploadProgress;
 
 const OPEN_READ: u16 = 0;
 const LEGACY_OPEN: u16 = 1;
@@ -16,6 +17,8 @@ const RETIRE: u16 = 9;
 const READ: u16 = 0x8000;
 const MAX_BLOCK: usize = 4096;
 const MAX_PATH: usize = 240;
+const COMMIT_IDLE: Duration = Duration::from_secs(120);
+const COMMIT_LIMIT: Duration = Duration::from_secs(15 * 60);
 const BOOTSTRAP: &str = "/Reprise/Extensions/000-usb-debug.rvx";
 const DEBUG: &str = "/Reprise/Extensions/usb-debug.rvx";
 const FIRMWARE: &str = "/Reprise/Firmware/reprise.bin";
@@ -119,6 +122,49 @@ fn check_total(actual: u32, expected: usize) -> Result<()> {
     Ok(())
 }
 
+fn progress(stage: &'static str, completed: usize, total: usize) -> UploadProgress {
+    UploadProgress {
+        file: 0,
+        stage,
+        completed: completed as u64,
+        total: total as u64,
+    }
+}
+
+/// INFO bit 3: while COMMIT is busy, the error and count fields carry a
+/// phase and the bytes processed within it. The old file's size is unknown.
+struct Commit<'a> {
+    size: usize,
+    last: (u32, u32),
+    report: &'a mut dyn FnMut(UploadProgress),
+}
+
+impl Commit<'_> {
+    fn advance(&mut self, phase: u32, bytes: u32) -> bool {
+        let (stage, total) = match phase {
+            1 => ("verify-stage", self.size),
+            2 => ("backup", 0),
+            3 => ("verify-backup", 0),
+            4 => ("write", self.size),
+            5 => ("verify", self.size),
+            6 => ("restore", 0),
+            7 => ("verify-restore", 0),
+            _ => return false,
+        };
+        // Duplicate polls, stale phases and impossible counts never renew
+        // the idle deadline. Only the final OK reply can establish success.
+        if (phase, bytes) <= self.last
+            || bytes as usize > Debugger::MAX_FILE_BYTES
+            || (total != 0 && bytes as usize > total)
+        {
+            return false;
+        }
+        self.last = (phase, bytes);
+        (self.report)(progress(stage, bytes as usize, total));
+        true
+    }
+}
+
 impl Debugger {
     pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -151,10 +197,14 @@ impl Debugger {
         Ok(block)
     }
 
-    fn file_status(&mut self, session: u16, commit: bool) -> Result<u32> {
-        // Each UI operation has its own deadline; a 10 MiB firmware image is
-        // thousands of transfers. Commit also backs up and rereads both files.
-        let deadline = Instant::now() + Duration::from_secs(if commit { 120 } else { 15 });
+    fn file_status(&mut self, session: u16, mut commit: Option<Commit<'_>>) -> Result<u32> {
+        let start = Instant::now();
+        let mut deadline = start
+            + if commit.is_some() {
+                COMMIT_IDLE
+            } else {
+                Duration::from_secs(15)
+            };
         let mut reply = [0; 12];
         loop {
             let n = self
@@ -169,11 +219,17 @@ impl Debugger {
                         "USB Debug file operation timed out; check readback before resetting",
                     ));
                 }
-                1 => sleep(Duration::from_millis(if commit || session == 0 {
-                    10
-                } else {
-                    1
-                })),
+                1 => {
+                    if self.info.commit_progress
+                        && commit
+                            .as_mut()
+                            .is_some_and(|c| c.advance(word(&reply, 4), word(&reply, 8)))
+                    {
+                        deadline = (Instant::now() + COMMIT_IDLE).min(start + COMMIT_LIMIT);
+                    }
+                    let slow_poll = commit.is_some() || session == 0;
+                    sleep(Duration::from_millis(if slow_poll { 10 } else { 1 }));
+                }
                 2 => return Ok(word(&reply, 8)),
                 3 => {
                     let code = word(&reply, 4) as i32;
@@ -204,15 +260,20 @@ impl Debugger {
                 bytes.len()
             )));
         }
-        self.file_status(session, false)
+        self.file_status(session, None)
     }
 
     fn file_command(&mut self, session: u16, op: u16) -> Result<u32> {
         self.out(FILE_CMD, op, session)?;
-        self.file_status(session, op == COMMIT)
+        self.file_status(session, None)
     }
 
-    fn read_file(&mut self, path: &str, expected: Option<&[u8]>) -> Result<Vec<u8>> {
+    fn read_file(
+        &mut self,
+        path: &str,
+        expected: Option<&[u8]>,
+        mut report: impl FnMut(UploadProgress),
+    ) -> Result<Vec<u8>> {
         if !self.info.file_readback {
             return Err(invalid(UPGRADE));
         }
@@ -252,6 +313,7 @@ impl Debugger {
                         "Readback mismatch in {path} at block offset {offset}"
                     )));
                 }
+                report(progress("readback", offset + n, size as usize));
             }
             check_total(self.file_command(session, CLOSE)?, size as usize)?;
             Ok(output)
@@ -264,13 +326,19 @@ impl Debugger {
 
     /// Read from the mounted Reprise volume, never from a raw disk interface.
     pub fn get_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.read_file(path, None)
+        self.read_file(path, None, drop)
     }
 
     /// Stage, commit, then compare every byte read back from the destination.
     /// Legacy devices allow only an explicitly named bootstrap or scratch file;
     /// they confirm counts, not contents. See `info().file_readback`.
-    pub fn put_file(&mut self, path: &str, bytes: &[u8]) -> Result<u32> {
+    /// A zero progress total during backup or recovery means unknown size.
+    pub fn put_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        mut report: impl FnMut(UploadProgress),
+    ) -> Result<u32> {
         let legacy = !self.info.file_readback;
         let block = self.file_block(path, true)?;
         validate_upload(path, bytes, self.info.firmware_id)?;
@@ -301,9 +369,16 @@ impl Debugger {
                 let total = self.file_data(session, WRITE, chunk)?;
                 offset += chunk.len();
                 check_total(total, offset)?;
+                report(progress("upload", offset, bytes.len()));
             }
             committing = true;
-            check_total(self.file_command(session, COMMIT)?, bytes.len())
+            self.out(FILE_CMD, COMMIT, session)?;
+            let commit = Commit {
+                size: bytes.len(),
+                last: (0, 0),
+                report: &mut report,
+            };
+            check_total(self.file_status(session, Some(commit))?, bytes.len())
         })();
         if let Err(e) = result {
             // Legacy ABORT deletes its destination. Never send it after a
@@ -314,7 +389,7 @@ impl Debugger {
             return Err(e);
         }
         if !legacy {
-            self.read_file(path, Some(bytes))?;
+            self.read_file(path, Some(bytes), report)?;
             if path == DEBUG {
                 check_total(self.file_command(nonce()?, RETIRE)?, 0)?;
             }
@@ -324,10 +399,15 @@ impl Debugger {
 
     /// An install may be followed by a reset, so it must never fall back to
     /// the legacy write-only protocol.
-    pub fn install_file(&mut self, path: &str, bytes: &[u8]) -> Result<u32> {
+    pub fn install_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        report: impl FnMut(UploadProgress),
+    ) -> Result<u32> {
         if !self.info.file_readback {
             return Err(invalid(UPGRADE));
         }
-        self.put_file(path, bytes)
+        self.put_file(path, bytes, report)
     }
 }

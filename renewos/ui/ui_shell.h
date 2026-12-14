@@ -42,7 +42,8 @@ typedef enum {
     UI_SCREEN_PANEL,
     UI_SCREEN_BUTTON_SHORTCUTS,
     UI_SCREEN_MENU_EDITOR,
-    UI_SCREEN_MENU_RESET
+    UI_SCREEN_MENU_RESET,
+    UI_SCREEN_EXPLORE
 } ui_screen_t;
 
 /* Shared with the HAL: these rows dispatch native settings and navigation. */
@@ -65,10 +66,22 @@ typedef enum {
     UI_SETTING_DATE_TIME,
     UI_SETTING_LANGUAGE,
     UI_SETTING_DEVICE,
+    UI_SETTING_SLEEP,
+    UI_SETTING_DISPLAY,
+    UI_SETTING_STYLE,
+    UI_SETTING_AUDIO,
+    UI_SETTING_HEALTH,
     UI_SETTING_EXTENSIONS,
     UI_SETTING_ABOUT,
     UI_SETTING_COUNT
 } ui_setting_row_t;
+
+enum ui_explore_row {
+    UI_EXPLORE_SEARCH, UI_EXPLORE_FOLDERS, UI_EXPLORE_LISTENING,
+    UI_EXPLORE_PLAYLISTS, UI_EXPLORE_TRACK, UI_EXPLORE_HEALTH, UI_EXPLORE_COUNT
+};
+
+enum { UI_PANEL_SMALL = 16, UI_PANEL_LARGE = 32 };
 
 /* Button order and action IDs are part of the saved long-press record. */
 typedef enum {
@@ -139,8 +152,6 @@ typedef struct {
 typedef struct {
     const char *title;
     const char *artist;
-    const char *album;
-    const char *album_artist;
     uint16_t    album_index;
     uint16_t    track_num;    /* 1-based */
     uint32_t    duration_sec;
@@ -211,6 +222,7 @@ typedef struct {
     uint8_t clicker;       /* Off, Speaker, Headphones, Both */
     uint8_t continuous;    /* zero: restrict album playback to its own tracks */
     uint8_t classic_mode;  /* 0=RenewOS, 1=Classic */
+    uint8_t reduce_motion;
     ui_wheel_prefs_t wheel;
     int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
     ui_appearance_t appearance;
@@ -273,6 +285,10 @@ void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib);
  * stay in the active shell. Returns an rv_panel_result. */
 int ui_panel_open(ui_shell_t *sh, rv_panel_fn provider, int root);
 int ui_panel_event(ui_shell_t *sh, int event, int arg);
+void ui_panel_position(ui_shell_t *sh);
+void ui_show_album(ui_shell_t *sh, unsigned album);
+void ui_show_artist(ui_shell_t *sh, unsigned artist);
+const char *ui_browse_label(const ui_shell_t *sh, int row);
 
 /* Missing, malformed and unsupported records restore Original, not partial overrides. */
 void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
@@ -321,6 +337,7 @@ void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb);
 int ui_shell_redraw_selection(const ui_shell_t *sh, ui_fb_t *fb, int old,
                               int old_scroll, int *y, int *height);
 void ui_shell_redraw_deck(const ui_shell_t *sh, ui_fb_t *fb);
+int ui_shell_redraw_art(const ui_shell_t *sh, ui_fb_t *fb, unsigned album);
 
 /* After restoring progress_bg, redraw only the Now Playing controls and notice. */
 void ui_draw_progress(const ui_shell_t *sh, ui_fb_t *fb);

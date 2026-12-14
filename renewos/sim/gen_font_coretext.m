@@ -22,6 +22,8 @@
 
 #define OUT_PATH "ui/ui_font_data.h"
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define OFFSET_BITS 18
+#define GLYPH_BYTES 8
 
 #define CANVAS_W 160  /* Includes the full phrase ligature U+FDFD at 20px. */
 #define CANVAS_H 64
@@ -29,7 +31,6 @@
 #define ORIGIN_Y 20
 
 typedef struct {
-    uint16_t codepoint;
     uint16_t x_adv_16;
     uint8_t  w;
     uint8_t  h;
@@ -316,8 +317,13 @@ static void bake_face(gen_face_t *out, int px_size, double wght_axis,
         }
 
         gen_glyph_t *g = &out->glyphs[i];
-        g->codepoint = cp;
-        g->x_adv_16 = (uint16_t)llround(adv * 16);
+        long long advance = llround(adv * 16);
+        if (advance < 0 || advance >= (1 << (32 - OFFSET_BITS)) ||
+            out->bitmap_len >= (1u << OFFSET_BITS)) {
+            fprintf(stderr, "FATAL: packed metrics overflow for U+%04X at %dpx\n", cp, px_size);
+            exit(1);
+        }
+        g->x_adv_16 = (uint16_t)advance;
 
         if (max_x < min_x || max_y < min_y) {
             if (cp != ' ' && cp != 0x00a0 && cp != 0x061c) missing_glyph(cp);
@@ -336,6 +342,11 @@ static void bake_face(gen_face_t *out, int px_size, double wght_axis,
                 exit(1);
             }
 
+            if (w > UINT8_MAX || h > UINT8_MAX || x_off < INT8_MIN || x_off > INT8_MAX ||
+                y_off < INT8_MIN || y_off > INT8_MAX) {
+                fprintf(stderr, "FATAL: glyph bounds overflow for U+%04X at %dpx\n", cp, px_size);
+                exit(1);
+            }
             g->w = (uint8_t)w;
             g->h = (uint8_t)h;
             g->x_off = (int8_t)x_off;
@@ -383,7 +394,45 @@ static void bake_face(gen_face_t *out, int px_size, double wght_axis,
            out->line_height, out->glyph_count, out->bitmap_len, out->kern_count);
 }
 
-static void emit_header(const gen_face_t *faces, size_t face_count) {
+/* All faces cover the same ranges. Index those once, not each individual
+ * codepoint four times. Derive canonical Latin pairs from that same set. */
+typedef struct {
+    uint16_t key, composed;
+} composition_t;
+
+static int by_key(const void *lhs, const void *rhs) {
+    return ((const composition_t *)lhs)->key - ((const composition_t *)rhs)->key;
+}
+
+static size_t emit_index(FILE *fp) {
+    fprintf(fp, "static const struct { uint16_t first, last, index; } ui_font_ranges[] = {\n");
+    size_t index = 0;
+    composition_t pairs[0x180 - 0xc0];
+    size_t count = 0;
+    for (size_t i = 0; i < COUNT(ranges); ++i) {
+        fprintf(fp, "    { 0x%04Xu, 0x%04Xu, %zuu },\n", ranges[i].first, ranges[i].last, index);
+        index += ranges[i].last - ranges[i].first + 1;
+        for (unsigned cp = ranges[i].first; cp <= ranges[i].last && cp < 0x180; ++cp) {
+            if (cp < 0xc0) continue;
+            unichar ch = cp;
+            NSString *text = [NSString stringWithCharacters:&ch length:1];
+            NSString *nfd = text.decomposedStringWithCanonicalMapping;
+            if (nfd.length != 2) continue;
+            unichar base = [nfd characterAtIndex:0], mark = [nfd characterAtIndex:1];
+            if (base < 128 && mark >= 0x300 && mark <= 0x36f)
+                pairs[count++] = (composition_t){(base << 8) | (mark - 0x300), cp};
+        }
+    }
+    fprintf(fp, "};\n\n");
+    qsort(pairs, count, sizeof(*pairs), by_key);
+    fprintf(fp, "static const struct { uint16_t key, composed; } ui_font_latin[] = {\n");
+    for (size_t i = 0; i < count; ++i)
+        fprintf(fp, "    { 0x%04Xu, 0x%04Xu },\n", pairs[i].key, pairs[i].composed);
+    fprintf(fp, "};\n\n");
+    return COUNT(ranges) * 6 + count * 4;
+}
+
+static size_t emit_header(const gen_face_t *faces, size_t face_count) {
     FILE *fp = fopen(OUT_PATH, "w");
     if (!fp) {
         fprintf(stderr, "FATAL: cannot open %s for writing\n", OUT_PATH);
@@ -396,14 +445,14 @@ static void emit_header(const gen_face_t *faces, size_t face_count) {
     fprintf(fp, "#include <stdint.h>\n\n");
 
     fprintf(fp, "typedef struct {\n");
-    fprintf(fp, "    uint16_t codepoint;\n");
-    fprintf(fp, "    uint16_t x_adv_16;\n");
     fprintf(fp, "    uint8_t  w;\n");
     fprintf(fp, "    uint8_t  h;\n");
     fprintf(fp, "    int8_t   x_off;\n");
     fprintf(fp, "    int8_t   y_off;\n");
-    fprintf(fp, "    uint32_t data_off;\n");
-    fprintf(fp, "} ui_glyph_t;\n\n");
+    fprintf(fp, "    uint32_t metrics; /* advance in sixteenths : bitmap byte offset */\n");
+    fprintf(fp, "} ui_glyph_t;\n");
+    fprintf(fp, "enum { UI_GLYPH_OFFSET_BITS = %u };\n", OFFSET_BITS);
+    fprintf(fp, "_Static_assert(sizeof(ui_glyph_t) == %u, \"glyph layout\");\n\n", GLYPH_BYTES);
 
     fprintf(fp, "typedef struct {\n");
     fprintf(fp, "    uint16_t pair_key;\n");
@@ -416,12 +465,13 @@ static void emit_header(const gen_face_t *faces, size_t face_count) {
     fprintf(fp, "    uint8_t               ascent;\n");
     fprintf(fp, "    uint8_t               descent;\n");
     fprintf(fp, "    uint8_t               line_height;\n");
-    fprintf(fp, "    uint16_t              glyph_count;\n");
     fprintf(fp, "    uint16_t              kern_count;\n");
     fprintf(fp, "    const ui_glyph_t     *glyphs;\n");
     fprintf(fp, "    const uint8_t        *bitmap;\n");
     fprintf(fp, "    const ui_kern_pair_t *kerns;\n");
     fprintf(fp, "} ui_font_face_t;\n\n");
+
+    size_t index_bytes = emit_index(fp);
 
     for (size_t fi = 0; fi < face_count; ++fi) {
         const gen_face_t *f = &faces[fi];
@@ -440,9 +490,10 @@ static void emit_header(const gen_face_t *faces, size_t face_count) {
         fprintf(fp, "static const ui_glyph_t ui_font_%d_glyphs[%zu] = {\n", sz, f->glyph_count);
         for (size_t i = 0; i < f->glyph_count; ++i) {
             const gen_glyph_t *g = &f->glyphs[i];
-            fprintf(fp, "    { 0x%04Xu, %3uu, %2uu, %2uu, %3d, %3d, %5uu }%s\n",
-                    g->codepoint, g->x_adv_16, g->w, g->h, (int)g->x_off, (int)g->y_off,
-                    g->data_off, (i + 1 < f->glyph_count) ? "," : "");
+            uint32_t metrics = ((uint32_t)g->x_adv_16 << OFFSET_BITS) | g->data_off;
+            fprintf(fp, "    { %2uu, %2uu, %3d, %3d, 0x%08Xu }%s\n",
+                    g->w, g->h, (int)g->x_off, (int)g->y_off, metrics,
+                    (i + 1 < f->glyph_count) ? "," : "");
         }
         fprintf(fp, "};\n\n");
 
@@ -467,8 +518,8 @@ static void emit_header(const gen_face_t *faces, size_t face_count) {
     for (size_t fi = 0; fi < face_count; ++fi) {
         const gen_face_t *f = &faces[fi];
         int sz = f->px_size;
-        fprintf(fp, "    { %du, %du, %du, %du, %zuu, %zuu, ui_font_%d_glyphs, ui_font_%d_bitmap, ui_font_%d_kerns }%s\n",
-                sz, f->ascent, f->descent, f->line_height, f->glyph_count, f->kern_count,
+        fprintf(fp, "    { %du, %du, %du, %du, %zuu, ui_font_%d_glyphs, ui_font_%d_bitmap, ui_font_%d_kerns }%s\n",
+                sz, f->ascent, f->descent, f->line_height, f->kern_count,
                 sz, sz, sz, (fi + 1 < face_count) ? "," : "");
     }
     fprintf(fp, "};\n\n");
@@ -477,17 +528,25 @@ static void emit_header(const gen_face_t *faces, size_t face_count) {
         perror(OUT_PATH);
         exit(1);
     }
+    return index_bytes;
 }
 
 int main(void) {
     @autoreleasepool {
         size_t cp_count = 0;
-        for (size_t i = 0; i < COUNT(ranges); ++i)
+        for (size_t i = 0; i < COUNT(ranges); ++i) {
+            if (ranges[i].first > ranges[i].last ||
+                (i && ranges[i].first <= ranges[i - 1].last) ||
+                (!i && (ranges[i].first != 0x20 || ranges[i].last != 0x7e))) {
+                fprintf(stderr, "FATAL: invalid glyph range at %zu\n", i);
+                exit(1);
+            }
             cp_count += ranges[i].last - ranges[i].first + 1;
+        }
         uint16_t codepoints[cp_count];
         size_t n = 0;
         for (size_t i = 0; i < COUNT(ranges); ++i)
-            for (uint16_t cp = ranges[i].first; cp <= ranges[i].last; ++cp)
+            for (unsigned cp = ranges[i].first; cp <= ranges[i].last; ++cp)
                 codepoints[n++] = cp;
 
         struct {
@@ -508,11 +567,11 @@ int main(void) {
             bake_face(&faces[i], specs[i].px_size, specs[i].wght_axis,
                       codepoints, cp_count);
             total_bmp += faces[i].bitmap_len;
-            total_glyphs += faces[i].glyph_count * 12u;
+            total_glyphs += faces[i].glyph_count * GLYPH_BYTES;
             total_kerns += faces[i].kern_count * 4u;
         }
 
-        emit_header(faces, 4);
+        total_glyphs += emit_header(faces, 4);
 
         size_t total_rom = total_bmp + total_glyphs + total_kerns + 4 * 20; /* ARM faces */
         printf("Wrote %s\n", OUT_PATH);

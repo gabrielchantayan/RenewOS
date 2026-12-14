@@ -41,10 +41,19 @@ static const char *line_text(const struct context *ctx, u32 index)
 static const struct bitmap icon = {"settings-info"};
 static const struct pane pane = {.label = RV_TEXT_MANIFEST_NAME, .bitmap = &icon};
 
+enum { USB_CURRENT_ROW = CFW_USB_MODE_CHARGE_ONLY + 1 };
 static const uint16_t usb_mode_choices[] = {
     [CFW_USB_MODE_MASS_STORAGE] = CORE_TEXT(usb_mode, mass_storage),
     [CFW_USB_MODE_CHARGE_ONLY] = CORE_TEXT(usb_mode, charge_only),
+    [USB_CURRENT_ROW] = CORE_TEXT(usb_mode, current),
     CORE_TEXT(usb_mode, help),
+};
+static const uint16_t usb_active_labels[] = {
+    [USB_INACTIVE] = CORE_TEXT(usb_mode, inactive),
+    [USB_STORAGE] = CORE_TEXT(usb_mode, mass_storage),
+    [USB_CHARGE] = CORE_TEXT(usb_mode, charge_only),
+    [USB_DEBUGGING] = CORE_TEXT(usb_mode, debug_only),
+    [USB_DEBUGGING_STORAGE] = CORE_TEXT(usb_mode, debug_storage),
 };
 static const uint16_t usb_mode_help_lines[] = {CORE_TEXT(usb_mode, override)};
 static const struct screen usb_mode_help = {
@@ -57,10 +66,7 @@ static const struct screen usb_mode_help = {
 static u32 usb_mode_initial(const struct context *ctx)
 {
     (void)ctx;
-    uint8_t mode = CFW_USB_MODE_MASS_STORAGE;
-    cfw_store_get(CFW_STORE_USB_MODE, &mode, sizeof mode);
-    return mode == CFW_USB_MODE_CHARGE_ONLY ? CFW_USB_MODE_CHARGE_ONLY
-                                          : CFW_USB_MODE_MASS_STORAGE;
+    return cfw_usb_mode_status().saved;
 }
 
 static u32 usb_mode_count(const struct context *ctx)
@@ -71,8 +77,11 @@ static u32 usb_mode_count(const struct context *ctx)
 
 static const char *usb_mode_row(const struct context *ctx, u32 index, const char **detail)
 {
-    if (index == usb_mode_initial(ctx))
-        *detail = rvx_text(NULL, CORE_TEXT(usb_mode, current));
+    (void)ctx;
+    struct usb_mode_status status = cfw_usb_mode_status();
+    *detail = index == status.saved ? rvx_text(NULL, CORE_TEXT(default))
+              : index == USB_CURRENT_ROW ? rvx_text(NULL, usb_active_labels[status.current])
+                                         : NULL;
     return rvx_text(NULL, usb_mode_choices[index]);
 }
 

@@ -18,6 +18,7 @@
  * switch. */
 
 #include "text.h"
+#include "cfw.h"
 #include "native_ui.h"
 #include "osos.h"
 #include "../../rvx-sdk/rv_sites.h"
@@ -37,13 +38,16 @@ struct rvx_pool {
     u32 offset; /* of its entry in the file */
 };
 
+struct language {
+    char tag[8];
+    u32 names[3]; /* locale, language, English, in preference order */
+};
+
 static struct rvx_pool *core_pool;
-static char locale[8] = "en_US";
+static struct language active = {.tag = "en_US"};
 static u32 apple_language_code;
 /* rv_language_set: the package whose language replaces Apple's. */
 static const Pkg *language_owner;
-/* The pool entries to read, best first: the locale's, its language's, English. */
-static u32 names[3];
 
 static const struct rvx_texts *texts_of(const struct rvx_pool *p)
 {
@@ -61,19 +65,28 @@ static u32 entry_name(const char *tag, u32 letters)
     return hash;
 }
 
-/* The locale `found` and the pool entries it reads. */
-static void set_tag(const char *found)
+/* A NULL tag follows the strings service's selected bank ('deDE', or zero
+ * for the English UI bank). Do not publish the tag while loading its pools. */
+static int language_for(struct language *language, const char *tag)
 {
+    u32 code = apple_language_code;
+    char apple[] = {(char)(code >> 24), (char)(code >> 16), '_',
+                    (char)(code >> 8), (char)code, 0};
+    if (!tag)
+        tag = code ? apple : "en_US";
     u32 n = 0, under = 0;
-    for (; n < sizeof locale - 1 && found[n]; n++) {
-        locale[n] = found[n];
-        if (found[n] == '_' && !under)
+    for (; n < sizeof language->tag && tag[n]; n++) {
+        language->tag[n] = tag[n];
+        if (tag[n] == '_' && !under)
             under = n;
     }
-    locale[n] = 0;
-    names[0] = entry_name(locale, n);
-    names[1] = entry_name(locale, under ? under : n);
-    names[2] = entry_name("en", 2);
+    if (n < 2 || n == sizeof language->tag)
+        return BAD_ARGUMENT;
+    language->tag[n] = 0;
+    language->names[0] = entry_name(tag, n);
+    language->names[1] = under ? entry_name(tag, under) : language->names[0];
+    language->names[2] = entry_name("en", 2);
+    return OK;
 }
 
 /* The saved index is relative to the first preference enum, not a menu
@@ -89,23 +102,9 @@ static u32 saved_language_code(const void *preferences)
     return 0;
 }
 
-/* The strings service selects a four-character code such as 'deDE'; zero
- * leaves the English UI bank in use. */
-static void set_apple_locale(void)
-{
-    u32 code = apple_language_code;
-    if (!code) {
-        set_tag("en_US");
-        return;
-    }
-    char tag[] = {(char)(code >> 24), (char)(code >> 16), '_',
-                  (char)(code >> 8), (char)code, 0};
-    set_tag(tag);
-}
-
 const char *rvx_text_locale(void)
 {
-    return locale;
+    return active.tag;
 }
 
 const char *rvx_text(const Pkg *p, uint16_t id)
@@ -117,19 +116,22 @@ const char *rvx_text(const Pkg *p, uint16_t id)
     return (const char *)texts_of(pool) + texts_of(pool)->offsets[id];
 }
 
-/* The first of the three names among the raw pool entries of `count`
- * catalog entries; 0 without one. */
-static int best(const struct entry *catalog, u32 count, struct entry *out)
+static const struct entry *best(const struct language *language,
+                                const struct entry *catalog, u32 count)
 {
-    u32 found = 0;
-    for (u32 e = 0; e < count; e++)
-        for (u32 i = 0; i < (found ? found - 1 : 3); i++)
-            if (catalog[e].name == names[i] && catalog[e].kind == KIND_TRANSLATIONS &&
-                !catalog[e].codec) {
-                found = i + 1;
-                *out = catalog[e];
+    const struct entry *match = NULL;
+    u32 rank = 3;
+    for (u32 e = 0; e < count && rank; e++) {
+        if (catalog[e].kind != KIND_TRANSLATIONS || catalog[e].codec)
+            continue;
+        for (u32 i = 0; i < rank; i++)
+            if (catalog[e].name == language->names[i]) {
+                rank = i;
+                match = catalog + e;
+                break;
             }
-    return found != 0;
+    }
+    return match;
 }
 
 /* Offsets inside the texts, a NUL last, and no NUL among the bytes the
@@ -153,95 +155,108 @@ static int valid(const struct rvx_texts *t, u32 bytes)
     return 1;
 }
 
-/* Pool entry `e`, counted to `p`: from the package's file, or for NULL from
- * the open reprise.bin. NULL without a readable one or memory, *memory set
- * when the allocation failed. */
-static struct rvx_pool *read_pool(Pkg *p, void *file, const struct entry *e, int *memory)
+/* Read a candidate without changing the chain visible to rv_text. */
+static int read_pool(Pkg *p, void *file, const struct entry *e, struct rvx_pool **out)
 {
-    *memory = 0;
-    if (e->size > MAX_POOL)
-        return NULL;
+    if (!e || e->size > MAX_POOL)
+        return NOT_FOUND;
     struct rvx_pool *pool = osos_import_alloc(sizeof *pool + e->size);
-    if (!pool) {
-        *memory = 1;
-        return NULL;
-    }
+    if (!pool)
+        return NO_MEMORY;
     pool->bytes = e->size;
     pool->offset = e->offset;
     void *texts = pool + 1;
-    int ok;
+    int status = OK;
     if (p) {
         File *f;
-        ok = rvx_open_entry(p, e, &f) == OK;
-        if (ok) {
-            ok = rvx_read_exact(p, f, texts, e->size);
+        status = rvx_open_entry(p, e, &f);
+        if (status == OK) {
+            if (!rvx_read_exact(p, f, texts, e->size))
+                status = NOT_FOUND;
             rvx_file_close(p, f);
         }
     } else {
         u32 got;
-        ok = !osos_file_seek(file, e->offset, 0) &&
-             !osos_file_read(file, texts, e->size, &got) && got == e->size;
+        if (osos_file_seek(file, e->offset, 0) ||
+            osos_file_read(file, texts, e->size, &got) || got != e->size)
+            status = NOT_FOUND;
     }
-    if (!ok || !valid(texts, e->size)) {
+    if (status != OK || !valid(texts, e->size)) {
         osos_import_free(pool);
-        return NULL;
+        return status == NO_MEMORY ? NO_MEMORY : NOT_FOUND;
     }
     rvx_count_alloc(p, sizeof *pool + e->size);
-    return pool;
+    *out = pool;
+    return OK;
+}
+
+static struct rvx_pool *held(struct rvx_pool *head, const struct entry *e)
+{
+    if (e)
+        for (struct rvx_pool *pool = head; pool; pool = pool->older)
+            if (pool->offset == e->offset && pool->bytes == e->size)
+                return pool;
+    return NULL;
+}
+
+static int prepare_package(Pkg *p, const struct language *language, struct rvx_pool **out)
+{
+    u32 start = p->manifest->modules;
+    const struct entry *e = best(language, p->catalog + start, p->entries - start);
+    *out = held(p->pool, e);
+    return *out ? OK : read_pool(p, NULL, e, out);
 }
 
 int rvx_text_load(Pkg *p)
 {
-    struct entry e;
-    int memory = 0;
-    struct rvx_pool *pool = best(p->catalog + p->manifest->modules,
-                                 p->entries - p->manifest->modules, &e)
-                                ? read_pool(p, NULL, &e, &memory)
-                                : NULL;
-    if (!pool) {
-        if (memory)
-            p->failure = RVX_FAIL_NO_MEMORY;
-        return 0;
-    }
-    pool->older = p->pool;
-    p->pool = pool;
-    return 1;
+    int status = prepare_package(p, &active, &p->pool);
+    if (status == NO_MEMORY)
+        p->failure = RVX_FAIL_NO_MEMORY;
+    return status == OK;
 }
 
-/* Puts the pool of the new language for `p`, the runtime for NULL, in front
- * of the ones it holds: the held one when the chain has it, else read. Without
- * one the texts stay as they are. */
-static void refresh(Pkg *p, void *file, const struct entry *e, struct rvx_pool **head)
+/* Keep the core catalog just like the package catalogs. Returning to a held
+ * language, including a rollback after a write failure, needs no disk. */
+static int prepare_core(const struct language *language, struct rvx_pool **out)
 {
-    struct rvx_pool *pool = NULL;
-    int memory;
-    /* A region of the same language reads the same entry: the front stays. */
-    if (*head && (*head)->offset == e->offset && (*head)->bytes == e->size)
-        return;
-    for (struct rvx_pool **link = head; *link; link = &(*link)->older)
-        if ((*link)->offset == e->offset && (*link)->bytes == e->size) {
-            pool = *link;
-            *link = pool->older;
-            break;
-        }
-    if (!pool)
-        pool = read_pool(p, file, e, &memory);
-    if (!pool)
-        return;
-    pool->older = *head;
-    *head = pool;
-}
-
-static void refresh_core(void)
-{
-    struct entry catalog[RVX_CORE_ASSETS_MAX], e;
-    u32 count;
-    void *file = rvx_core_assets(catalog, &count);
+    static struct entry catalog[RVX_CORE_ASSETS_MAX];
+    static u32 count;
+    *out = held(core_pool, best(language, catalog, count));
+    if (*out)
+        return OK;
+    /* A short read of the trailer must not destroy the table needed to
+     * release an existing override after the disk goes away. */
+    struct entry scratch[RVX_CORE_ASSETS_MAX];
+    struct entry *entries = count ? scratch : catalog;
+    u32 n;
+    void *file = rvx_core_assets(entries, &n);
     if (!file)
-        return;
-    if (best(catalog, count, &e))
-        refresh(NULL, file, &e, &core_pool);
+        return NOT_FOUND;
+    if (!count)
+        count = n;
+    int status = read_pool(NULL, file, best(language, entries, n), out);
     osos_file_close(file);
+    return status;
+}
+
+/* Only a newly read candidate can be freed. All published pools may still
+ * have borrowers, even on a failed switch back to a previous language. */
+static void finish_pool(Pkg *p, struct rvx_pool **head, struct rvx_pool *pool, int commit)
+{
+    if (!pool || pool == *head)
+        return;
+    struct rvx_pool **link = head;
+    while (*link && *link != pool)
+        link = &(*link)->older;
+    if (commit) {
+        if (*link)
+            *link = pool->older;
+        pool->older = *head;
+        *head = pool;
+    } else if (!*link) {
+        rvx_count_free(p, sizeof *pool + pool->bytes);
+        osos_import_free(pool);
+    }
 }
 
 /* The vtable method at `offset` of a C++ object. */
@@ -262,7 +277,7 @@ static void add_pool(void *set, const struct rvx_pool *pool)
 /* Every scaled font entry's font, from the list at FontCache_Instance + 8. */
 static void build_glyphs(void)
 {
-    void *list = (void *)((uint32_t *)ADDR_FontCache_Instance)[2];
+    void *list = (void *)(uintptr_t)((uint32_t *)ADDR_FontCache_Instance)[2];
     if (!list)
         return;
     u32 count = RV_FIELD(list, Array_count, u32);
@@ -290,7 +305,7 @@ static void build_glyphs(void)
 /* Whether Apple's first preload pass has built the fonts. */
 static int fonts_built;
 
-static void switch_pools(void);
+static int switch_pools(const Pkg *owner, const char *tag);
 
 /* The Preferences load runs before the strings service exists. Once Apple
  * selects its bank, follow that bank rather than the saved preference.
@@ -300,12 +315,8 @@ static void sync_apple_language(void)
     void *service = NATIVE_CALL(Object_GetInterface)(NATIVE_CALL(UI_GetResourceService)(),
                                                      Service_String);
     apple_language_code = RV_FIELD(service, BankResourceService_selected_code, u32);
-    if (!language_owner) {
-        u32 before = names[0];
-        set_apple_locale();
-        if (names[0] != before)
-            switch_pools();
-    }
+    if (!language_owner)
+        switch_pools(NULL, NULL);
 }
 
 /* UI_PreloadScreenGlyphs_BuildNormal_call: 1 once the pass built every font. */
@@ -322,22 +333,45 @@ static u32 preload_built(u32 preloader, u32 kind, u32 incremental, const void *n
     return done;
 }
 
-/* The pools of the new locale in front, the runtime's copies of row labels
- * relabelled and, after the first pass, the characters built. A package's
- * file is the one it started from: the runtime holds its catalog. */
-static void switch_pools(void)
+/* Stage every holder before publishing any text. A failed read in a later
+ * package must not leave earlier packages or the owner's tag switched. */
+static int switch_pools(const Pkg *owner, const char *tag)
 {
-    refresh_core();
-    struct entry e;
-    for (Pkg *p = rvx_packages; p; p = p->next)
-        if (p->pool && best(p->catalog + p->manifest->modules,
-                            p->entries - p->manifest->modules, &e))
-            refresh(p, NULL, &e, &p->pool);
+    struct language next = {0};
+    int status = language_for(&next, tag);
+    if (status != OK)
+        return status;
+    if (language_owner && language_owner != owner)
+        return CONFLICT;
+    if (core_pool && cfw_string_equal(active.tag, next.tag)) {
+        language_owner = tag ? owner : NULL;
+        return OK;
+    }
+
+    struct rvx_pool *core;
+    status = prepare_core(&next, &core);
+    for (Pkg *p = rvx_packages; p && status == OK; p = p->next)
+        if (p->pool)
+            status = prepare_package(p, &next, &p->pending_pool);
+
+    /* Readers on other tasks see only complete pool chains. No file or
+     * heap calls in the publication critical section. */
+    u32 irq = status == OK ? cfw_rvx_lock() : 0;
+    finish_pool(NULL, &core_pool, core, status == OK);
+    for (Pkg *p = rvx_packages; p; p = p->next) {
+        finish_pool(p, &p->pool, p->pending_pool, status == OK);
+        p->pending_pool = NULL;
+    }
+    if (status != OK)
+        return status;
+    active = next;
+    language_owner = tag ? owner : NULL;
+    cfw_rvx_unlock(irq);
     rvx_menus_relabel();
     rvx_screens_relabel();
-    /* Before the first pass, that pass builds. */
     if (fonts_built)
         build_glyphs();
+    return OK;
 }
 
 /* SetLanguage and ApplyLanguage have selected the bank and stored the
@@ -350,20 +384,7 @@ static u32 language_set(const void *next)
 
 int rvx_text_language(const Pkg *owner, const char *tag)
 {
-    u32 n = 0;
-    while (tag && n < sizeof locale && tag[n])
-        n++;
-    if (tag && (n < 2 || n >= sizeof locale))
-        return BAD_ARGUMENT;
-    if (language_owner && language_owner != owner)
-        return CONFLICT;
-    language_owner = tag ? owner : NULL;
-    if (tag)
-        set_tag(tag);
-    else
-        set_apple_locale();
-    switch_pools();
-    return OK;
+    return switch_pools(owner, tag);
 }
 
 void rvx_text_release(const Pkg *p)
@@ -373,19 +394,19 @@ void rvx_text_release(const Pkg *p)
 }
 
 static const struct rvx_hook text_hooks[] = {
-    {RV_SITE_SettingsModel_SetLanguage_Stored_call, (u32)language_set, 0, RV_HOOK_MODE_FILTER,
-     0},
-    {RV_SITE_SettingsModel_ApplyLanguage_Stored_call, (u32)language_set, 0, RV_HOOK_MODE_FILTER,
-     0},
-    {RV_SITE_UI_PreloadScreenGlyphs_BuildNormal_call, (u32)preload_built, 0, RV_HOOK_MODE_FILTER,
-     0},
+    {RV_SITE_SettingsModel_SetLanguage_Stored_call, (uintptr_t)language_set, 0,
+     RV_HOOK_MODE_FILTER, 0},
+    {RV_SITE_SettingsModel_ApplyLanguage_Stored_call, (uintptr_t)language_set, 0,
+     RV_HOOK_MODE_FILTER, 0},
+    {RV_SITE_UI_PreloadScreenGlyphs_BuildNormal_call, (uintptr_t)preload_built, 0,
+     RV_HOOK_MODE_FILTER, 0},
 };
 
 void rvx_text_boot(const void *preferences)
 {
     apple_language_code = saved_language_code(preferences);
-    set_apple_locale();
-    refresh_core();
+    language_for(&active, NULL);
+    prepare_core(&active, &core_pool);
     for (u32 i = 0; i < sizeof text_hooks / sizeof *text_hooks; i++)
         rvx_bind_core(text_hooks + i);
 }

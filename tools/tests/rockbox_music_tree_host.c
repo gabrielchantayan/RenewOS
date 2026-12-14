@@ -43,21 +43,38 @@ static struct directory_ref current;
 static uint32_t fat_data[0x12c / 4];
 static int fallback, stale;
 static unsigned stat_files, hints;
+static uint32_t now = UINT32_MAX - 1, timed_dirs, directory_us, timed_stats, stat_us;
+static int refuse_pages;
+
+static uint32_t clock_us(void) { return now; }
+#undef ADDR_Clock_GetMicroseconds
+#define ADDR_Clock_GetMicroseconds clock_us
+
+static void *mock_alloc(uint32_t size)
+{
+    return running && refuse_pages ? NULL : malloc(size);
+}
 
 void cfw_reprise_scan(struct shared_scan *scan, int enable)
 {
     assert(enable ? !running : running == scan);
     running = enable ? scan : NULL;
 }
-void rvx_boot_log_u32(const char *prefix, uint32_t value)
+void rvx_boot_log_pair(const char *prefix, uint32_t count, uint32_t elapsed)
 {
-    (void)prefix;
-    (void)value;
+    if (!strcmp(prefix, "TREE: DIR COUNT US")) {
+        timed_dirs = count;
+        directory_us = elapsed;
+    } else if (!strcmp(prefix, "TREE: STAT COUNT US")) {
+        timed_stats = count;
+        stat_us = elapsed;
+    }
 }
 
 static int mock_stat(void *location, void *stat, uint16_t *unused)
 {
     const struct osos_path *path = location;
+    now += 13;
     assert(!path->volume && !unused);
     if (fail_stat && !strcmp(path->text, fail_stat))
         return -35;
@@ -119,6 +136,7 @@ static int mock_directory_next(struct osos_directory_iterator *iterator,
     (void)entry;
     assert(path_objects == 1 && open_handles);
     next_calls++;
+    now += 11;
     const struct listing *dir = &fixture[iterator->state[0]];
     unsigned index = iterator->state[1]++;
     entry_name = dir->names[index];
@@ -165,13 +183,14 @@ static void mock_path_destroy(struct osos_native_path_string *entry)
 }
 
 static const char *config;
-static unsigned config_offset;
+static unsigned config_offset, config_size, config_open;
 static int mock_file_open(const struct osos_path *path, uint32_t mode, void **handle)
 {
     assert(!path->volume && mode == 1 && !strcmp(path->text, "/.rockbox/config.cfg"));
     if (!config)
         return -43;
     config_offset = 0;
+    config_open++;
     *handle = &config_offset;
     return 0;
 }
@@ -179,13 +198,14 @@ static int mock_file_open(const struct osos_path *path, uint32_t mode, void **ha
 static int mock_file_size(void *handle, uint32_t *size)
 {
     assert(handle == &config_offset);
-    *size = strlen(config);
+    *size = config_size ? config_size : strlen(config);
     return 0;
 }
 
 static int mock_file_read(void *handle, void *data, uint32_t bytes, uint32_t *got)
 {
-    assert(handle == &config_offset && config_offset + bytes <= strlen(config));
+    assert(handle == &config_offset &&
+           config_offset + bytes <= (config_size ? config_size : strlen(config)));
     memcpy(data, config + config_offset, bytes);
     config_offset += bytes;
     *got = bytes;
@@ -194,7 +214,8 @@ static int mock_file_read(void *handle, void *data, uint32_t bytes, uint32_t *go
 
 static void mock_file_close(void *handle)
 {
-    assert(handle == &config_offset);
+    assert(handle == &config_offset && config_open == 1);
+    config_open--;
 }
 #define osos_file_open mock_file_open
 #define osos_file_size mock_file_size
@@ -206,7 +227,7 @@ static void mock_file_close(void *handle)
 #define osos_directory_init mock_directory_init
 #define MUSIC_TREE_NEXT mock_directory_next
 #define fat_cursor(dir, hint) ((void)(hint), (struct fat_cursor){(uint8_t *)fat_data, &current})
-#define osos_import_alloc malloc
+#define osos_import_alloc mock_alloc
 #define osos_import_free free
 #define osos_directory_destroy mock_directory_destroy
 #define osos_path_string_init mock_path_init
@@ -234,6 +255,55 @@ static int visit_file(void *context, const struct osos_path *path, unsigned leng
     return expected->count == expected->stop_after;
 }
 
+static int audio_candidate(void *context, const char *name, unsigned length, unsigned extension)
+{
+    assert(context && !strchr(name, '/') && strlen(name) == length);
+    const char *dot = strrchr(name, '.');
+    assert(extension == (dot ? (unsigned)(dot + 1 - name) : length));
+    /* The predicate should never be asked about a directory or marker. */
+    assert(dot || !strcmp(name, "README"));
+    assert(strcasecmp(name + extension, "ignore") && strcasecmp(name + extension, "unignore"));
+    return !strcasecmp(name + extension, "mp3") || !strcasecmp(name + extension, "m4a");
+}
+
+static void invalid_settings(struct expectation *expected)
+{
+    static const char *const malformed[] = {
+        "database scan paths:",
+        " \tDaTaBaSe ScAn PaThS:\t \r\n",
+        "database scan paths",
+        "database scan paths /Music\n",
+        "database scan paths = /Music",
+        "database scan paths: /Music\nDATABASE SCAN PATHS: /",
+        "database scan paths: /Music:relative",
+        "database scan paths: /Music::/Archive",
+        "database scan paths: /Music: ",
+        "database scan paths: /:/../Music",
+        "database scan paths: /Music/./More",
+        "database scan paths: /Music//Bad",
+        "database scan paths: /Music//",
+        "database scan paths: //",
+        "database scan paths: /Bad\\Path",
+        "database scan paths: /.rockbox:/iPod_Control",
+        "database scan paths: /Music:/bad\x01",
+        "database scan paths: /Music:/\xc0\xaf",
+        "database scan paths: /a:/b:/c:/d:/e:/f:/g:/h:/i:/j:/k:/l:/m",
+    };
+    for (unsigned i = 0; i < sizeof malformed / sizeof *malformed; i++) {
+        config = malformed[i];
+        assert(rvx_music_tree_walk(visit_file, NULL, expected, NULL) == RVX_MUSIC_TREE_UNAVAILABLE);
+        assert(!next_calls && !expected->count && !running && !config_open);
+    }
+    static const char embedded[] = "database scan paths: /\0Music\n";
+    config = embedded;
+    config_size = sizeof embedded - 1;
+    assert(rvx_music_tree_walk(visit_file, NULL, expected, NULL) == RVX_MUSIC_TREE_UNAVAILABLE);
+    config_size = CONFIG_LIMIT + 1;
+    assert(rvx_music_tree_walk(visit_file, NULL, expected, NULL) == RVX_MUSIC_TREE_UNAVAILABLE);
+    assert(!next_calls && !expected->count && !running && !config_open);
+    config_size = 0;
+}
+
 static int should_cancel(void *context)
 {
     return next_calls >= ((struct expectation *)context)->cancel_after;
@@ -249,6 +319,10 @@ int main(int argc, char **argv)
     enum rvx_music_tree_result want = RVX_MUSIC_TREE_COMPLETE;
     unsigned found = 3;
     rvx_music_tree_cancel_fn cancel = NULL;
+    rvx_music_tree_filter_fn filter = NULL;
+    char settings[1024];
+    const char *const filtered[] = {visible[0], visible[1], NULL};
+    const char *const nested[] = {visible[0], NULL};
     char long_names[2][244], long_dirs[2][258], deepest[18][41], allowed[266];
     const char *bounded[] = {allowed, NULL};
     static const struct listing custom[] = {
@@ -259,7 +333,62 @@ int main(int argc, char **argv)
         {NULL, {NULL}, 0},
     };
     const char *const configured[] = {"/Archive/Live/original.flac", "/Music/first.mp3", NULL};
-    if (!strcmp(argv[1], "storage-changes")) {
+    if (!strcmp(argv[1], "invalid-settings")) {
+        invalid_settings(&expected);
+        memset(settings, ' ', 360);
+        strcpy(settings + 360, "DATABASE SCAN PATHS: /");
+        unsigned prefix = strlen(settings);
+        memset(settings + prefix, 'x', sizeof settings - prefix - 1);
+        settings[sizeof settings - 1] = 0;
+        config = settings;
+        want = RVX_MUSIC_TREE_UNAVAILABLE;
+        found = 0;
+    } else if (!strcmp(argv[1], "setting-bytes")) {
+        fixture = custom;
+        expected.paths = configured + 1;
+        found = 1;
+        /* Put the key across a block boundary. UTF-8 bytes, not characters,
+         * determine whether the entire setting fits. */
+        memset(settings, ' ', 184);
+        strcpy(settings + 184, "DaTaBaSe ScAn PaThS \t: \t");
+        char *value = settings + strlen(settings);
+        strcpy(value, "/Music:/é");
+        memset(value + strlen(value), 'a', 161 - strlen(value));
+        value[161] = 0;
+        config = settings;
+        assert(rvx_music_tree_walk(visit_file, NULL, &expected, NULL) == RVX_MUSIC_TREE_UNAVAILABLE);
+        assert(!next_calls && !expected.count && !running && !config_open);
+        memset(value + 160, ' ', 250);
+        strcpy(value + 410, "\t\r\nvolume: -12");
+    } else if (!strcmp(argv[1], "configured-markers")) {
+        /* Skip a long unrelated setting and inherit the volume exclusion
+         * even though the configured roots bypass its directory listing. */
+        memset(settings, 'x', 400);
+        strcpy(settings + 400, "\r\nDATABASE SCAN PATHS: /Music/Both :\t/Music/Persist");
+        config = settings;
+        filter = audio_candidate;
+        expected.paths = nested;
+        found = 1;
+    } else if (!strcmp(argv[1], "filtered-markers")) {
+        filter = audio_candidate;
+        expected.paths = filtered;
+        found = 2;
+    } else if (!strcmp(argv[1], "filtered-only")) {
+        bounds[0] = (struct listing){"", {"cover.jpg", "README", "guide.pdf"}, 0};
+        fixture = bounds;
+        filter = audio_candidate;
+        refuse_pages = 1;
+        found = 0;
+    } else if (!strcmp(argv[1], "filtered-cursor") || !strcmp(argv[1], "filtered-fallback")) {
+        bounds[0] = (struct listing){"", {"cover.jpg", "Music"}, 2};
+        bounds[1] = (struct listing){"/Music", {"first.mp3"}, 0};
+        fixture = bounds;
+        filter = audio_candidate;
+        expected.paths = configured + 1;
+        found = 1;
+        fallback = !strcmp(argv[1], "filtered-fallback");
+        fail_stat = "/cover.jpg";
+    } else if (!strcmp(argv[1], "storage-changes")) {
         /* Reuse the same process for successive mounts. Keep the parent
          * listing and the surviving file unchanged while policy changes. */
         bounds[0] = (struct listing){"", {"Music", "Archive"}, 3};
@@ -268,14 +397,14 @@ int main(int argc, char **argv)
         fixture = bounds;
         expected.paths = configured + 1;
         config = "database scan paths: /Music";
-        assert(rvx_music_tree_walk(visit_file, NULL, &expected) == RVX_MUSIC_TREE_COMPLETE);
+        assert(rvx_music_tree_walk(visit_file, NULL, &expected, NULL) == RVX_MUSIC_TREE_COMPLETE);
         assert(expected.count == 1 && !running);
         config = "database scan paths: /Music:/Archive";
         bounds[1].names[1] = "database.ignore";
         const char *const changed[] = {"/Archive/new.mp3", NULL};
         expected.paths = changed;
         expected.count = 0;
-        assert(rvx_music_tree_walk(visit_file, NULL, &expected) == RVX_MUSIC_TREE_COMPLETE);
+        assert(rvx_music_tree_walk(visit_file, NULL, &expected, NULL) == RVX_MUSIC_TREE_COMPLETE);
         assert(expected.count == 1 && !running);
         bounds[1].names[1] = NULL;
         bounds[2].names[0] = NULL;
@@ -334,10 +463,13 @@ int main(int argc, char **argv)
         if (stale)
             want = RVX_MUSIC_TREE_UNAVAILABLE;
     } else if (!strcmp(argv[1], "configured-roots") || !strcmp(argv[1], "volume-root") ||
-               !strcmp(argv[1], "default-volume-root")) {
+               !strcmp(argv[1], "default-volume-root") || !strcmp(argv[1], "absent-key")) {
         fixture = custom;
         if (!strcmp(argv[1], "configured-roots"))
-            config = "# Rockbox settings\r\ndatabase scan paths: /Archive/Live:/Archive:/Music/:/mUSIC:/iPod_Control";
+            config = "\xef\xbb\xbf \tDaTaBaSe ScAn PaThS \t: /Archive/Live : \t/Archive :"
+                     " /Music/ : /mUSIC : /iPod_Control \t\rvolume: -12";
+        else if (!strcmp(argv[1], "absent-key"))
+            config = "# database scan paths: /Archive\nvolume: -12\r\n";
         else if (!strcmp(argv[1], "volume-root"))
             config = "database scan paths: /\n";
         expected.paths = configured;
@@ -345,10 +477,13 @@ int main(int argc, char **argv)
     } else {
         assert(!strcmp(argv[1], "marker-inheritance"));
     }
-    assert(rvx_music_tree_walk(visit_file, cancel, &expected) == want);
-    assert(expected.count == found && !open_handles && !path_objects && !running);
+    assert(rvx_music_tree_walk(visit_file, cancel, &expected, filter) == want);
+    assert(expected.count == found && !open_handles && !path_objects && !running && !config_open);
     assert(stat_files == (unsigned)fallback);
-    if (!strcmp(argv[1], "default-volume-root"))
+    assert(timed_stats == stat_files && stat_us == 13 * stat_files);
+    if (!strcmp(argv[1], "filtered-cursor") || !strcmp(argv[1], "filtered-fallback"))
+        assert(timed_dirs == 2 && directory_us == 11 * next_calls);
+    if (!strcmp(argv[1], "default-volume-root") || !strcmp(argv[1], "filtered-cursor"))
         assert(hints == 1);
     if (cancel)
         assert(next_calls == expected.cancel_after);

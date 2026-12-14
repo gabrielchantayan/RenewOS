@@ -39,15 +39,20 @@ RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch 
 - **Rockbox:** Browse folders with or without iTunes. Scans follow Rockbox paths and `database.ignore` / `database.unignore` markers. Music, Rockbox files and the Apple index stay untouched.
 - **Browse:** Cover Flow, artists, album artists, albums, songs, genres and playlists. Album Artist keeps guest tracks together.
 - **Artwork:** Embedded images first, then album folders. [Artwork caching](docs/memory.md) saves memory. Up to 65,535 tracks, depending on available memory.
-- **Playlists:** M3U, M3U8 and automatic Lossless and Compilations lists.
+- **Playlists:** M3U, M3U8 and automatic lists for compilations, decades, lossless music, long tracks and missing artwork.
 - **Random picks:** Artist, album artist, album, genre, playlist or song. **Random Album** also works within one artist.
 - **Sorting:** Order Cover Flow, albums, an artist’s albums and songs separately. Saved playlists keep their order.
+- **Music → Explore:** Turn the wheel to search by the first letters of a title, artist or album, or browse folders from the scanned library. Hold **Center** in a list to jump to a letter.
+- **Listening:** Favorites and bookmarks work without listening history. Turn history on in **Explore → Listening** for play counts, recent albums and resume positions. This is separate from scrobbling.
+- **Library Health:** Check how many Apple and shared songs were found, whether a scan was incomplete, and how much time went into reading the cache, walking folders and importing tracks.
 
 ### Playback and queue
 
 - **Now Playing:** Album art, lossless badge, elapsed and remaining time. Turn the wheel for volume. Press **Center** first to seek.
 - **Play Mode:** Stop after one album or continue to the next. Shuffle songs or albums. Repeat one or all.
 - **Queue:** Open from Home or hold **Center** in Now Playing. Select a track to jump to it. Hold **Center** to remove any track except the current one.
+- **Song Options:** Hold **Center** on a song, or choose **Explore → Current Song**. Open its album or artist, check file details, mark it as a favorite, or view lyrics and chapters when available.
+- **Saved Playlists:** Save a queue, including repeats and your position. Manage your lists in **Explore → Saved Playlists**. [Transfer playlists](tools/renew_playlists.py) as M3U8 without moving the songs.
 
 Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 
@@ -72,12 +77,14 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 - **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
 - **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
 - **Display and clock:** Brightness, backlight timeout, date, time zone, 24-hour clock and time in the title bar.
+- **Display & Motion:** Reduce animation, set an idle delay for returning to Now Playing, or schedule light and dark modes. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
 
 ### Sound and device
 
 - **Volume:** Keep the native curve or use Perceptual for finer control at low levels.
 - **Volume Limit:** Set a cap, lock it with a combination or use the EU limit. A 0% cap mutes with RenewOS. Without the extension, the minimum is about 10%.
-- **EQ:** Choose a preset or tune five bands live with the Equalizer extension. Adjust gain, frequency, filter type and precut.
+- **EQ:** Choose a preset or tune five bands live with the Equalizer extension. Save different profiles for up to four pairs of headphones.
+- **Audio Processing:** ReplayGain is off by default. Choose Track or Album to use gain tags when available.
 - **Playback settings:** Sound Check, audiobook speed and radio region.
 - **About:** Library and media counts, storage by category, device and accessory details. **CFW Info** shows firmware details.
 
@@ -92,6 +99,10 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 ## Development
 
 [Build the installer](tools/build_renew_installer.py) · [Host tools](host/README.md) · [Extension SDK](rvx-sdk/README.md) · [App and game SDK](eapp-sdk/README.md) · [Firmware notes](docs/README.md)
+
+Use `python3.11 tools/renew_release.py --plan` to select a version. From a clean checkout with the dated changelog, run `python3.11 tools/renew_release.py VERSION.HOTFIX` on macOS to tag and build a local candidate. It does not push the tag or publish a release. Tag CI checks the RenewOS bundle; it does not sign or promote it.
+
+Copy `build/renew-installer-release/classic/candidate.json` to a private `device.json` and add the [device observations](tools/renew_acceptance.py) for that exact build. Use a Rockbox-only library and verify that music, playlists, scan markers, Rockbox files and the Apple index inventory are unchanged. No separate Apple-only or mixed-library test is required. Review the actual screens, playback, cold boot, recovery and timings before running `python3.11 tools/renew_release.py VERSION.HOTFIX --publish --evidence /path/to/device.json`. Keep captures and logs out of public uploads.
 
 ## Credits
 

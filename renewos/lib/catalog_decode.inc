@@ -4,20 +4,11 @@
  * bitmap cache, or filename policy live here. */
 /* ---- Streaming reader over a file slice [base, base + len) ---- */
 
-enum { ART_BUF_SIZE = 2048 };
-
-struct art_stream {
-    rv_extension_handle self;
-    void *file;
-    uint32_t base;
-    uint32_t len;
-    uint32_t pos;       /* relative to base */
-    uint32_t buf_start; /* relative to base */
-    uint32_t buf_len;
-    uint32_t next;      /* physical offset after the last file read */
-    uint8_t unsync, after_ff;
-    uint8_t buf[ART_BUF_SIZE];
-};
+/* Yield between complete units of work. Also bound malformed inputs that
+ * never reach a unit boundary (e.g. endless empty chunks or JPEG padding). */
+enum { SLICE_REFILLS = 6, MAX_REFILLS = 32, PNG_SLICE_BYTES = 8192, JPEG_SLICE_MCUS = 32 };
+enum { IMAGE_BAD, IMAGE_DONE, IMAGE_PARTIAL };
+enum { FORMAT_NONE, FORMAT_LOCATE, FORMAT_JPEG, FORMAT_PNG, FORMAT_BMP };
 
 static void stream_slice(struct art_stream *s, uint32_t base, uint32_t len, int unsync)
 {
@@ -57,6 +48,8 @@ static int stream_read_at(struct art_stream *s, uint32_t at, void *out, uint32_t
             /* A normal image is seekable. For an unsynchronised ID3 image,
              * filter the physical bytes in place, retaining logical buffer
              * offsets even across an FF 00 pair split at a read boundary. */
+            if (s->refills >= MAX_REFILLS || s->io_error)
+                return 0;
             uint32_t pos = s->base + at;
             if (s->unsync) {
                 if (!s->buf_len || at < s->buf_start) {
@@ -70,13 +63,19 @@ static int stream_read_at(struct art_stream *s, uint32_t at, void *out, uint32_t
                 s->buf_start = at;
             }
             uint32_t chunk = s->len - (pos - s->base);
-            if (chunk > ART_BUF_SIZE)
-                chunk = ART_BUF_SIZE;
-            if (!chunk || (s->next != pos && File_SeekLegacyHandle64(s->file, (int64_t)pos, 0)))
+            if (chunk > sizeof s->buf)
+                chunk = sizeof s->buf;
+            s->buf_len = 0;
+            if (!chunk)
                 return 0;
+            s->refills++;
             uint32_t got = 0;
-            if (File_ReadLegacyHandle(s->file, s->buf, chunk, 0, &got) || !got)
+            if (((s->seek || s->next != pos) && File_SeekLegacyHandle64(s->file, (int64_t)pos, 0)) ||
+                File_ReadLegacyHandle(s->file, s->buf, chunk, 0, &got) || !got) {
+                s->io_error = true;
                 return 0;
+            }
+            s->seek = false;
             s->next = pos + got;
             s->buf_len = got;
             if (s->unsync) {
@@ -186,10 +185,9 @@ static void canvas_plot_rect(struct art_canvas *c, const uint8_t *map,
  * ========================================================================= */
 static int decode_bmp(struct art_stream *s, uint16_t *out, int edge)
 {
-    uint8_t hdr[54];
-    s->pos = 0;
-    if (!stream_read(s, hdr, 54) || hdr[0] != 'B' || hdr[1] != 'M')
-        return 0;
+    uint8_t *hdr = s->bmp;
+    if (!s->row && !stream_read_at(s, 0, hdr, 54))
+        return IMAGE_BAD;
     uint32_t pix_off = le32(hdr + 10);
     int32_t w = (int32_t)le32(hdr + 18);
     int32_t h = (int32_t)le32(hdr + 22);
@@ -209,15 +207,17 @@ static int decode_bmp(struct art_stream *s, uint16_t *out, int edge)
     uint32_t row_stride = (((uint32_t)w * bpp + 31u) / 32u) * 4u;
     if (pix_off > s->len || row_stride * (uint32_t)h > s->len - pix_off)
         return 0;
-    struct art_canvas c;
-    canvas_init(&c, out, edge, w, h);
+    int crop = w < h ? w : h;
     uint8_t px[4];
-    for (int dy = 0; dy < edge; dy++) {
-        int sy = c.crop_y + (int)(dy * c.crop_edge / edge);
+    for (unsigned rows = 0; s->row < (unsigned)edge; s->row++, rows++) {
+        if (rows && (rows == 16 || s->refills >= SLICE_REFILLS))
+            return IMAGE_PARTIAL;
+        int dy = top_down ? (int)s->row : edge - 1 - (int)s->row;
+        int sy = (h - crop) / 2 + dy * crop / edge;
         int file_row = top_down ? sy : (h - 1 - sy);
         uint32_t row_off = pix_off + (uint32_t)file_row * row_stride;
         for (int dx = 0; dx < edge; dx++) {
-            int sx = c.crop_x + (int)(dx * c.crop_edge / edge);
+            int sx = (w - crop) / 2 + dx * crop / edge;
             uint32_t off = row_off + (uint32_t)sx * (bpp / 8u);
             if (!stream_read_at(s, off, px, bpp / 8u))
                 return 0;
@@ -240,7 +240,7 @@ static int decode_bmp(struct art_stream *s, uint16_t *out, int edge)
 /* =========================================================================
  * 2. FAST INTEGER JPEG DECODER (Baseline SOF0/SOF1 + Progressive SOF2 DC)
  *    - Supports 1/1, 1/2, 1/4, 1/8 downscaled decoding directly into RGB565!
- *    - ~5 KiB state, zero malloc, fast on ARM926EJ-S.
+ *    - One saved entropy state; stop at MCU boundaries.
  * ========================================================================= */
 
 struct jpg_huff {
@@ -275,6 +275,9 @@ struct jpg_dec {
     int bitcnt;
     int eof;
     int scale_shift; /* 0 = 8x8, 1 = 4x4, 2 = 2x2, 3 = 1x1 (DC only) */
+    int dc_only, sos_al, mx, my, mcu_count;
+    struct art_canvas canvas;
+    uint8_t projection[4097];
 };
 
 static const uint8_t jpg_zigzag[64] = {
@@ -517,24 +520,19 @@ static int jpg_decode_block(struct jpg_dec *j, struct jpg_comp *c, int16_t coef[
     return 1;
 }
 
-static struct jpg_dec jpg_state;
-static uint8_t jpg_projection[4097];
-
-static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
+static int jpeg_header(struct art_stream *s, uint16_t *out, int edge, struct jpg_dec *j)
 {
-    struct jpg_dec *j = &jpg_state;
-    memset(j, 0, sizeof *j);
-    j->s = s;
-    s->pos = 0;
-
     uint8_t b2[2];
-    if (!stream_read(s, b2, 2) || b2[0] != 0xff || b2[1] != 0xd8)
-        return 0;
-
+    if (!j->s) {
+        j->s = s;
+        s->pos = 2; /* SOI was checked by decode_stream. */
+    }
     int sos_ss = 0, sos_se = 63, sos_al = 0;
-    int got_sof = 0, got_sos = 0;
+    int got_sof = j->width != 0, got_sos = 0;
 
     while (!got_sos) {
+        if (s->refills >= SLICE_REFILLS)
+            return IMAGE_PARTIAL;
         int c = stream_get(s);
         if (c < 0)
             return 0;
@@ -663,31 +661,37 @@ static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
     else
         j->scale_shift = 0; /* full 8x8 IDCT */
 
-    int mcu_w = j->max_h * 8;
-    int mcu_h = j->max_v * 8;
-    int mcus_x = (j->width + mcu_w - 1) / mcu_w;
-    int mcus_y = (j->height + mcu_h - 1) / mcu_h;
-
-    struct art_canvas canvas;
-    canvas_init(&canvas, out, edge, j->width, j->height);
+    j->dc_only = dc_only;
+    j->sos_al = sos_al;
+    canvas_init(&j->canvas, out, edge, j->width, j->height);
     /* Ceil(source * edge / crop) maps half-open intervals without overlap.
      * Build it once instead of four software divisions per source sample. */
     int dst = 0, limit = 0;
-    for (int i = 0; i <= canvas.crop_edge; i++) {
+    for (int i = 0; i <= j->canvas.crop_edge; i++) {
         while (limit < i * edge) {
-            limit += canvas.crop_edge;
+            limit += j->canvas.crop_edge;
             dst++;
         }
-        jpg_projection[i] = (uint8_t)dst;
+        j->projection[i] = (uint8_t)dst;
     }
+    return 1;
+}
 
+static int decode_jpeg(struct art_stream *s, struct jpg_dec *j)
+{
+    int mcu_w = j->max_h * 8, mcu_h = j->max_v * 8;
+    int mcus_x = (j->width + mcu_w - 1) / mcu_w;
+    int mcus_y = (j->height + mcu_h - 1) / mcu_h;
     int16_t coef[64];
     uint8_t y_blk[4][64], cb_blk[64], cr_blk[64];
-    int mcu_count = 0;
+    unsigned units = 0;
 
-    for (int my = 0; my < mcus_y; my++) {
-        for (int mx = 0; mx < mcus_x; mx++) {
-            if (j->restart_interval && mcu_count && (mcu_count % j->restart_interval) == 0) {
+    for (; j->my < mcus_y; j->my++, j->mx = 0) {
+        for (; j->mx < mcus_x; j->mx++) {
+            if (units == JPEG_SLICE_MCUS || s->refills >= SLICE_REFILLS)
+                return IMAGE_PARTIAL;
+            units++;
+            if (j->restart_interval && j->mcu_count && !(j->mcu_count % j->restart_interval)) {
                 j->bitcnt = 0;
                 j->bitbuf = 0;
                 for (int i = 0; i < j->ncomp; i++)
@@ -702,12 +706,12 @@ static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
                     s->pos--;
                 }
             }
-            mcu_count++;
+            j->mcu_count++;
 
             /* Decode Y blocks */
             int y_blocks = j->comp[0].hs * j->comp[0].vs;
             for (int b = 0; b < y_blocks; b++) {
-                if (!jpg_decode_block(j, &j->comp[0], coef, dc_only, sos_al))
+                if (!jpg_decode_block(j, &j->comp[0], coef, j->dc_only, j->sos_al))
                     return 0;
                 if (j->scale_shift == 3)
                     y_blk[b][0] = (uint8_t)jpg_clamp8(((coef[0] + 4) >> 3) + 128);
@@ -721,7 +725,7 @@ static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
                     uint8_t *dst = ci == 1 ? cb_blk : cr_blk;
                     int nb = j->comp[ci].hs * j->comp[ci].vs;
                     for (int b = 0; b < nb; b++) {
-                        if (!jpg_decode_block(j, &j->comp[ci], coef, dc_only, sos_al))
+                        if (!jpg_decode_block(j, &j->comp[ci], coef, j->dc_only, j->sos_al))
                             return 0;
                         if (b == 0) {
                             if (j->scale_shift == 3)
@@ -735,8 +739,8 @@ static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
                 }
             }
 
-            int base_x = mx * mcu_w;
-            int base_y = my * mcu_h;
+            int base_x = j->mx * mcu_w;
+            int base_y = j->my * mcu_h;
             int bdim = 8 >> j->scale_shift; /* 1, 2, or 8 */
             int pstep = 1 << j->scale_shift; /* 8, 4, or 1 */
 
@@ -755,7 +759,7 @@ static int decode_jpeg(struct art_stream *s, uint16_t *out, int edge)
                                 int ci = cy * bdim + cx;
                                 rgb = ycbcr_to_rgb565(yv, cb_blk[ci], cr_blk[ci]);
                             }
-                            canvas_plot_rect(&canvas, jpg_projection,
+                            canvas_plot_rect(&j->canvas, j->projection,
                                              base_x + (bh * 8) + px * pstep,
                                              base_y + (bv * 8) + py * pstep,
                                              pstep, pstep, rgb);
@@ -817,6 +821,10 @@ struct png_dec {
     uint8_t prev_row[4096 * 4];
     uint8_t palette[256 * 3];
     int palette_entries;
+    struct art_canvas canvas;
+    int width, height, channels, depth, ctype, stride, bpp;
+    int next_dy, y, x, filter;
+    unsigned blocks;
 };
 
 
@@ -979,7 +987,7 @@ static int png_inflate_byte(struct png_dec *p)
             return b;
         }
         if (p->block_done) {
-            if (p->bfinal)
+            if (p->bfinal || ++p->blocks > 256)
                 return -1;
             if (!png_start_block(p))
                 return -1;
@@ -1030,21 +1038,21 @@ static uint8_t png_paeth(int a, int b, int c)
     return pb <= pc ? (uint8_t)b : (uint8_t)c;
 }
 
-static int decode_png(struct art_stream *s, uint16_t *out, int edge, struct png_dec *p)
+static int png_header(struct art_stream *s, uint16_t *out, int edge, struct png_dec *p)
 {
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    memset(p, 0, sizeof *p);
-    p->s = s;
-    p->block_done = 1;
-    s->pos = 0;
-
-    uint8_t hdr[8];
-    if (!stream_read(s, hdr, 8) || memcmp(hdr, sig, 8))
-        return 0;
-
-    int w = 0, h = 0, depth = 0, ctype = 0, interlace = 0;
+    if (!p->s) {
+        p->s = s;
+        p->block_done = 1;
+        uint8_t hdr[8];
+        if (!stream_read(s, hdr, 8) || memcmp(hdr, sig, 8))
+            return IMAGE_BAD;
+    }
+    int w = p->width, h = p->height, depth = p->depth, ctype = p->ctype;
     int found_idat = 0;
     while (!found_idat) {
+        if (s->refills >= SLICE_REFILLS)
+            return IMAGE_PARTIAL;
         uint8_t ch[8];
         if (!stream_read(s, ch, 8))
             return 0;
@@ -1055,12 +1063,11 @@ static int decode_png(struct art_stream *s, uint16_t *out, int edge, struct png_
             uint8_t ih[13];
             if (clen != 13 || !stream_read(s, ih, 13) || !stream_skip(s, 4))
                 return 0;
-            w = (int)be32(ih);
-            h = (int)be32(ih + 4);
-            depth = ih[8];
-            ctype = ih[9];
-            interlace = ih[12];
-            if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || interlace ||
+            p->width = w = (int)be32(ih);
+            p->height = h = (int)be32(ih + 4);
+            p->depth = depth = ih[8];
+            p->ctype = ctype = ih[9];
+            if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ih[12] ||
                 (depth != 8 && !(depth == 16 && ctype != 3) &&
                  !((ctype == 0 || ctype == 3) && (depth == 1 || depth == 2 || depth == 4))))
                 return 0;
@@ -1090,16 +1097,36 @@ static int decode_png(struct art_stream *s, uint16_t *out, int edge, struct png_
     if (cmf < 0 || flg < 0 || (cmf & 0xf) != 8 || ((cmf * 256 + flg) % 31) != 0)
         return 0;
 
-    struct art_canvas canvas;
-    canvas_init(&canvas, out, edge, w, h);
-    uint8_t *prev = p->prev_row, *row = p->cur_row;
-    int next_dy = 0;
+    canvas_init(&p->canvas, out, edge, w, h);
+    p->channels = channels;
+    p->stride = stride;
+    p->bpp = bpp;
+    return 1;
+}
 
-    for (int y = 0; y < h; y++) {
-        int filt = png_inflate_byte(p);
-        if (filt < 0 || filt > 4)
-            return 0;
-        for (int i = 0; i < stride; i++) {
+static int decode_png(struct png_dec *p)
+{
+    const struct art_canvas canvas = p->canvas;
+    int edge = canvas.edge, channels = p->channels, depth = p->depth, ctype = p->ctype;
+    int bpp = p->bpp;
+    unsigned left = PNG_SLICE_BYTES;
+    p->blocks = 0;
+    for (; p->y < canvas.src_h; p->y++, p->x = 0) {
+        uint8_t *prev = p->y & 1 ? p->cur_row : p->prev_row;
+        uint8_t *row = p->y & 1 ? p->prev_row : p->cur_row;
+        if (!p->x) {
+            if (!left || p->s->refills >= SLICE_REFILLS || p->blocks >= 32)
+                return IMAGE_PARTIAL;
+            p->filter = png_inflate_byte(p);
+            if (p->filter < 0 || p->filter > 4)
+                return IMAGE_BAD;
+        }
+        int filt = p->filter;
+        for (; p->x < p->stride; p->x++) {
+            int i = p->x;
+            if (i && (!left || p->s->refills >= SLICE_REFILLS || p->blocks >= 32))
+                return IMAGE_PARTIAL;
+            left--;
             int raw = png_inflate_byte(p);
             if (raw < 0)
                 return 0;
@@ -1113,11 +1140,11 @@ static int decode_png(struct art_stream *s, uint16_t *out, int edge, struct png_
             else if (filt == 4) v = (uint8_t)(v + png_paeth(a, b, c));
             row[i] = v;
         }
-        while (next_dy < edge) {
-            int want_y = canvas.crop_y + (int)(next_dy * canvas.crop_edge / edge);
-            if (want_y > y)
+        while (p->next_dy < edge) {
+            int want_y = canvas.crop_y + p->next_dy * canvas.crop_edge / edge;
+            if (want_y > p->y)
                 break;
-            if (want_y == y) {
+            if (want_y == p->y) {
                 for (int dx = 0; dx < edge; dx++) {
                     int sx = canvas.crop_x + (int)(dx * canvas.crop_edge / edge);
                     const uint8_t *px = row + sx * channels * depth / 8;
@@ -1138,38 +1165,53 @@ static int decode_png(struct art_stream *s, uint16_t *out, int edge, struct png_
                         int step = depth == 16 ? 2 : 1;
                         rgb = pack_rgb565(px[0], px[step], px[step * 2]);
                     }
-                    out[next_dy * edge + dx] = rgb;
+                    canvas.out[p->next_dy * edge + dx] = rgb;
                 }
             }
-            next_dy++;
+            p->next_dy++;
         }
-        if (next_dy >= edge)
-            return 1;
-        uint8_t *tmp = prev;
-        prev = row;
-        row = tmp;
+        if (p->next_dy >= edge)
+            return IMAGE_DONE;
     }
-    return next_dy > 0;
+    return IMAGE_BAD;
 }
 
-static int decode_stream(struct art_stream *s, uint16_t *out, int edge)
+static int decode_stream(struct art_stream *s, uint16_t *out)
 {
-    uint8_t magic[4];
-    if (!stream_read_at(s, 0, magic, 4))
-        return 0;
-    if (magic[0] == 0xff && magic[1] == 0xd8)
-        return decode_jpeg(s, out, edge);
-    if (magic[0] == 137 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G') {
-        struct png_dec *state = rv_alloc(s->self, sizeof *state);
-        if (!state)
-            return 0;
-        int ok = decode_png(s, out, edge, state);
-        rv_free(s->self, state);
-        return ok;
+    if (!s->format) {
+        uint8_t magic[4];
+        if (!stream_read_at(s, 0, magic, sizeof magic))
+            return IMAGE_BAD;
+        uint32_t bytes;
+        if (magic[0] == 0xff && magic[1] == 0xd8) {
+            s->format = FORMAT_JPEG;
+            bytes = sizeof(struct jpg_dec);
+        } else if (magic[0] == 137 && !memcmp(magic + 1, "PNG", 3)) {
+            s->format = FORMAT_PNG;
+            bytes = sizeof(struct png_dec);
+        } else if (magic[0] == 'B' && magic[1] == 'M') {
+            s->format = FORMAT_BMP;
+            return decode_bmp(s, out, ART_NP_W);
+        } else {
+            return IMAGE_BAD;
+        }
+        /* rv_alloc returns zeroed state, including the initial PNG row. */
+        s->codec = rv_alloc(s->self, bytes);
+        if (!s->codec) {
+            s->io_error = true;
+            return IMAGE_BAD;
+        }
     }
-    if (magic[0] == 'B' && magic[1] == 'M')
-        return decode_bmp(s, out, edge);
-    return 0;
+    if (s->format == FORMAT_BMP)
+        return decode_bmp(s, out, ART_NP_W);
+    if (!s->header_done) {
+        int result = s->format == FORMAT_JPEG ? jpeg_header(s, out, ART_NP_W, s->codec) :
+                                                png_header(s, out, ART_NP_W, s->codec);
+        if (result != IMAGE_DONE)
+            return result;
+        s->header_done = true;
+    }
+    return s->format == FORMAT_JPEG ? decode_jpeg(s, s->codec) : decode_png(s->codec);
 }
 
 /* =========================================================================
@@ -1182,19 +1224,19 @@ static uint32_t synchsafe(const uint8_t p[4])
            (uint32_t)(p[2] & 0x7f) << 7 | (uint32_t)(p[3] & 0x7f);
 }
 
-static int find_embedded_flac(struct art_stream *s, uint32_t *out_off, uint32_t *out_len)
+enum locator_stage {
+    DETECT, FLAC, ID3, WAV, AIFF,
+    MP4_MOOV, MP4_UDTA, MP4_META, MP4_ILST, MP4_COVR, MP4_DATA
+};
+
+static int find_embedded_flac(struct art_stream *s, struct art_locator *a)
 {
-    uint8_t h[10];
-    uint32_t at = 0;
-    if (!stream_read_at(s, 0, h, 10))
-        return 0;
-    if (!memcmp(h, "ID3", 3))
-        at = 10 + synchsafe(h + 6) + (h[3] == 4 && (h[5] & 0x10) ? 10 : 0);
-    if (!stream_read_at(s, at, h, 4) || memcmp(h, "fLaC", 4))
-        return 0;
-    at += 4;
-    int found = 0;
-    for (int i = 0; i < 128; i++) {
+    uint32_t at = a->at;
+    for (; a->count < 128; a->count++) {
+        if (s->refills >= SLICE_REFILLS) {
+            a->at = at;
+            return IMAGE_PARTIAL;
+        }
         uint8_t bh[4];
         if (!stream_read_at(s, at, bh, 4))
             break;
@@ -1213,19 +1255,18 @@ static int find_embedded_flac(struct art_stream *s, uint32_t *out_off, uint32_t 
                 if (mime_len > blen - 8)
                     return 0;
                 cur += 8 + mime_len;
-                if (cur + 4 <= at + blen && stream_read_at(s, cur, p, 4)) {
+                if (at + blen - cur >= 4 && stream_read_at(s, cur, p, 4)) {
                     uint32_t desc_len = be32(p);
                     if (desc_len > at + blen - cur - 4 || at + blen - cur - 4 - desc_len < 20)
                         return 0;
                     cur += 4 + desc_len + 16;
-                    if (cur + 4 <= at + blen && stream_read_at(s, cur, p, 4)) {
+                    if (at + blen - cur >= 4 && stream_read_at(s, cur, p, 4)) {
                         uint32_t data_len = be32(p);
                         cur += 4;
                         if (data_len >= 16 && data_len <= at + blen - cur) {
-                            if (!found || pic_type == 3) {
-                                *out_off = cur;
-                                *out_len = data_len;
-                                found = 1;
+                            if (!a->length || pic_type == 3) {
+                                a->offset = cur;
+                                a->length = data_len;
                                 if (pic_type == 3)
                                     return 1;
                             }
@@ -1238,7 +1279,7 @@ static int find_embedded_flac(struct art_stream *s, uint32_t *out_off, uint32_t 
         if (last)
             break;
     }
-    return found;
+    return a->length ? IMAGE_DONE : IMAGE_BAD;
 }
 
 /* Keep the physical position so the decoder can reopen the image slice.
@@ -1284,8 +1325,7 @@ static int id3_picture(struct art_stream *s, uint32_t end, int unsync, int pic)
     return -1;
 }
 
-static int find_embedded_id3(struct art_stream *s, uint32_t start, uint32_t size,
-                             uint32_t *out_off, uint32_t *out_len, int *out_unsync)
+static int id3_begin(struct art_stream *s, struct art_locator *a, uint32_t start, uint32_t size)
 {
     uint8_t h[10];
     if (size < 10 || !stream_read_at(s, start, h, 10) || memcmp(h, "ID3", 3) ||
@@ -1304,35 +1344,62 @@ static int find_embedded_id3(struct art_stream *s, uint32_t start, uint32_t size
             return 0;
         at += elen;
     }
-    int pic = h[3] == 2;
-    int tag_unsync = (h[5] & 0x80) != 0;
-    int logical = tag_unsync && h[3] < 4;
+    a->stage = ID3;
+    a->version = h[3];
+    a->escaped = (h[5] & 0x80) != 0;
+    a->start = start;
+    a->at = at;
+    a->end = end;
+    a->count = 0;
+    return 1;
+}
+
+static int find_embedded_id3(struct art_stream *s, struct art_locator *a)
+{
+    int pic = a->version == 2;
+    int logical = a->escaped && a->version < 4;
     uint32_t header = pic ? 6 : 10;
-    int found = 0;
-    for (unsigned i = 0; i < 512 && end - at >= header; i++) {
+    uint32_t at = a->at, end = a->end;
+    while (a->count < 512) {
+        /* A v2.3 unsynchronised frame size is logical, not physical.
+         * Preserve a partial skip instead of rescanning the frame. */
+        while (a->skip) {
+            if (s->refills >= SLICE_REFILLS)
+                return IMAGE_PARTIAL;
+            if (id3_byte(s, end, 1) < 0)
+                return a->length ? IMAGE_DONE : IMAGE_BAD;
+            a->skip--;
+            at = s->pos;
+        }
+        if (end - at < header)
+            break;
+        if (s->refills >= SLICE_REFILLS) {
+            a->at = at;
+            return IMAGE_PARTIAL;
+        }
+        a->count++;
         uint8_t fh[10];
         if (!stream_read_at(s, at, fh, header) || !fh[0])
             break;
         uint32_t flen = pic ? (be32(fh + 2) & 0xffffffu) : be32(fh + 4);
-        if (h[3] == 4 && !(flen & 0x80808080u))
+        if (a->version == 4 && !(flen & 0x80808080u))
             flen = synchsafe(fh + 4);
         at += header;
         if (!flen || flen > end - at)
             break;
         int flags = pic ? 0 : fh[9];
-        int unsync = tag_unsync || (h[3] == 4 && (flags & 2));
-        int skip = h[3] == 4 ? !!(flags & 0x40) + 4 * (flags & 1) : !!(flags & 0x20);
-        int unsupported = flags & (h[3] == 4 ? 0x0c : 0xc0); /* compressed/encrypted */
+        int unsync = a->escaped || (a->version == 4 && (flags & 2));
+        int skip = a->version == 4 ? !!(flags & 0x40) + 4 * (flags & 1) : !!(flags & 0x20);
+        int unsupported = flags & (a->version == 4 ? 0x0c : 0xc0); /* compressed/encrypted */
         if (!unsupported && flen > (unsigned)skip + 16 &&
             !memcmp(fh, pic ? "PIC" : "APIC", pic ? 3 : 4)) {
             uint32_t fend = logical ? end : at + flen;
             s->pos = at + skip;
             int type = id3_picture(s, fend, unsync, pic);
-            if (type >= 0 && fend - s->pos >= 16 && (!found || type == 3)) {
-                *out_off = s->pos;
-                *out_len = fend - s->pos;
-                *out_unsync = unsync;
-                found = 1;
+            if (type >= 0 && fend - s->pos >= 16 && (!a->length || type == 3)) {
+                a->offset = s->pos;
+                a->length = fend - s->pos;
+                a->unsync = unsync;
                 if (type == 3)
                     return 1;
             }
@@ -1340,23 +1407,24 @@ static int find_embedded_id3(struct art_stream *s, uint32_t start, uint32_t size
         if (!logical) {
             at += flen;
         } else {
-            if (at - start > 65536 || flen > 65536)
+            if (at - a->start > 65536 || flen > 65536)
                 break;
             s->pos = at;
-            while (flen--)
-                if (id3_byte(s, end, 1) < 0)
-                    return found;
-            at = s->pos;
+            a->skip = flen;
         }
     }
-    return found;
+    return a->length ? IMAGE_DONE : IMAGE_BAD;
 }
 
-static int mp4_find(struct art_stream *s, uint32_t start, uint32_t end, const char tag[4],
-                    uint32_t *body_start, uint32_t *body_end)
+static int mp4_find(struct art_stream *s, struct art_locator *a)
 {
-    uint32_t at = start;
-    for (unsigned i = 0; i < 512 && end - at >= 8; i++) {
+    static const char tags[][5] = {"moov", "udta", "meta", "ilst", "covr", "data"};
+    uint32_t end = a->end;
+    while (a->count < 512 && end - a->at >= 8) {
+        if (s->refills >= SLICE_REFILLS)
+            return IMAGE_PARTIAL;
+        a->count++;
+        uint32_t at = a->at;
         uint8_t bh[16];
         if (!stream_read_at(s, at, bh, 8))
             return 0;
@@ -1372,68 +1440,116 @@ static int mp4_find(struct art_stream *s, uint32_t start, uint32_t end, const ch
         }
         if (sz < hdr || sz > end - at)
             return 0;
-        if (!memcmp(bh + 4, tag, 4)) {
-            *body_start = at + hdr;
-            *body_end = at + sz;
-            return 1;
+        if (!memcmp(bh + 4, tags[a->stage - MP4_MOOV], 4)) {
+            a->at = at + hdr;
+            a->end = at + sz;
+            return IMAGE_DONE;
         }
-        at += sz;
+        a->at += sz;
     }
-    return 0;
+    return IMAGE_BAD;
 }
 
-static int find_embedded_m4a(struct art_stream *s, uint32_t *out_off, uint32_t *out_len)
+static int find_embedded_m4a(struct art_stream *s, struct art_locator *a)
 {
-    uint32_t moov, end, a, b, c, d;
-    if (!mp4_find(s, 0, s->len, "moov", &moov, &end))
-        return 0;
     /* Apple normally writes moov/udta/meta (FullBox). Older QuickTime
      * writers also put meta directly under moov, without version/flags. */
-    for (unsigned direct = 0; direct < 2; direct++) {
-        c = moov;
-        d = end;
-        if (!direct && !mp4_find(s, c, d, "udta", &c, &d))
+    for (;;) {
+        int result = mp4_find(s, a);
+        if (result == IMAGE_PARTIAL)
+            return result;
+        a->count = 0;
+        if (result == IMAGE_BAD || (a->stage == MP4_META && a->end - a->at < 8) ||
+            (a->stage == MP4_DATA && a->end - a->at < 24)) {
+            if (a->stage == MP4_ILST && !a->quicktime) {
+                a->quicktime = true;
+                a->at = a->meta;
+            } else if (a->stage != MP4_MOOV && !a->direct) {
+                a->direct = true;
+                a->stage = MP4_META;
+                a->at = a->moov;
+                a->end = a->moov_end;
+            } else {
+                return IMAGE_BAD;
+            }
             continue;
-        if (!mp4_find(s, c, d, "meta", &a, &b) || b - a < 8 ||
-            (!mp4_find(s, a + 4, b, "ilst", &c, &d) && !mp4_find(s, a, b, "ilst", &c, &d)) ||
-            !mp4_find(s, c, d, "covr", &a, &b) ||
-            !mp4_find(s, a, b, "data", &c, &d) || d - c < 24)
-            continue;
-        *out_off = c + 8;
-        *out_len = d - (c + 8);
-        return 1;
+        }
+        if (a->stage == MP4_MOOV) {
+            a->moov = a->at;
+            a->moov_end = a->end;
+        } else if (a->stage == MP4_META) {
+            a->quicktime = false;
+            a->meta = a->at;
+            a->at += 4;
+        } else if (a->stage == MP4_DATA) {
+            a->offset = a->at + 8;
+            a->length = a->end - a->offset;
+            return IMAGE_DONE;
+        }
+        a->stage++;
     }
-    return 0;
 }
 
-static int find_embedded(struct art_stream *s, uint32_t *out_off, uint32_t *out_len, int *unsync)
+static int find_embedded(struct art_stream *s)
 {
+    struct art_locator *a = &s->locator;
     uint8_t h[12];
-    if (!stream_read_at(s, 0, h, sizeof h))
-        return 0;
-    if (!memcmp(h, "ID3", 3)) {
-        if (find_embedded_id3(s, 0, s->len, out_off, out_len, unsync))
-            return 1;
-        return find_embedded_flac(s, out_off, out_len);
-    }
-    if (!memcmp(h, "fLaC", 4))
-        return find_embedded_flac(s, out_off, out_len);
-    int wav = !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4);
-    if (wav || (!memcmp(h, "FORM", 4) && !memcmp(h + 8, "AIF", 3))) {
-        uint32_t pos = 12;
-        for (unsigned i = 0; i < 128 && stream_read_at(s, pos, h, 8); i++) {
-            uint32_t len = wav ? le32(h + 4) : be32(h + 4);
-            pos += 8;
-            if (len > s->len - pos)
-                break;
-            if (!memcmp(h, "ID3 ", 4) || !memcmp(h, "id3 ", 4))
-                return find_embedded_id3(s, pos, len, out_off, out_len, unsync);
-            pos += len;
-            if (pos == s->len)
-                break;
-            pos += len & 1;
+    if (a->stage == DETECT) {
+        if (!stream_read_at(s, 0, h, sizeof h))
+            return IMAGE_BAD;
+        if (!memcmp(h, "ID3", 3)) {
+            /* Some FLAC writers prefix the stream with a separate tag. */
+            a->start = 0;
+            if (!id3_begin(s, a, 0, s->len))
+                a->stage = ID3;
+        } else if (!memcmp(h, "fLaC", 4)) {
+            a->stage = FLAC;
+            a->at = 4;
+        } else if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) {
+            a->stage = WAV;
+            a->at = 12;
+        } else if (!memcmp(h, "FORM", 4) && !memcmp(h + 8, "AIF", 3)) {
+            a->stage = AIFF;
+            a->at = 12;
+        } else {
+            a->stage = MP4_MOOV;
         }
-        return 0;
     }
-    return find_embedded_m4a(s, out_off, out_len);
+    if (a->stage == WAV || a->stage == AIFF) {
+        while (a->count < 128 && a->at < s->len) {
+            if (s->refills >= SLICE_REFILLS)
+                return IMAGE_PARTIAL;
+            if (!stream_read_at(s, a->at, h, 8))
+                return IMAGE_BAD;
+            a->count++;
+            uint32_t len = a->stage == WAV ? le32(h + 4) : be32(h + 4);
+            a->at += 8;
+            if (len > s->len - a->at)
+                return IMAGE_BAD;
+            if (!memcmp(h, "ID3 ", 4) || !memcmp(h, "id3 ", 4)) {
+                if (!id3_begin(s, a, a->at, len))
+                    return IMAGE_BAD;
+                break;
+            }
+            a->at += len;
+            if (a->at < s->len)
+                a->at += len & 1;
+        }
+        if (a->stage != ID3)
+            return IMAGE_BAD;
+    }
+    if (a->stage == ID3) {
+        int result = a->version ? find_embedded_id3(s, a) : IMAGE_BAD;
+        if (result != IMAGE_BAD || a->start)
+            return result;
+        if (!stream_read_at(s, 0, h, 10))
+            return IMAGE_BAD;
+        a->at = 10 + synchsafe(h + 6) + (h[3] == 4 && (h[5] & 0x10) ? 10 : 0);
+        if (!stream_read_at(s, a->at, h, 4) || memcmp(h, "fLaC", 4))
+            return IMAGE_BAD;
+        a->stage = FLAC;
+        a->at += 4;
+        a->count = 0;
+    }
+    return a->stage == FLAC ? find_embedded_flac(s, a) : find_embedded_m4a(s, a);
 }

@@ -9,6 +9,8 @@
 #define FILE_LIMIT (32u * 1024u * 1024u)
 #define PATH_LIMIT 240u
 #define SESSION_US 30000000u
+#define SLICE_US 4000u
+#define SLICE_BLOCKS 16u
 #define BOOTSTRAP "/Reprise/Extensions/000-usb-debug.rvx"
 #define CANONICAL "/Reprise/Extensions/usb-debug.rvx"
 #define FNV_INIT 2166136261u
@@ -31,6 +33,17 @@ static int error;
 static struct path target, stage, backup;
 static void *handle;
 static int staging;
+
+/* The UI task keeps the input in handle and (for copies or comparisons)
+ * a second open file across turns. Only the progress snapshot crosses tasks. */
+static struct {
+    enum file_phase phase;
+    void *second;
+    uint32_t done, bytes, hash;
+    uint32_t old_size, old_hash;
+    int replacing, touched, failure;
+} job;
+static uint32_t progress_phase, progress_bytes;
 
 /* RVX relocation only guarantees word alignment, not DMA line alignment. */
 static uint8_t storage[FILE_TRANSFER + 31];
@@ -117,6 +130,8 @@ int files_command(uint16_t command, uint16_t nonce)
         return 0;
     }
     op = command;
+    if (op == COMMIT)
+        progress_phase = progress_bytes = 0;
     __asm__ volatile("" ::: "memory");
     state = BUSY;
     return 1;
@@ -127,10 +142,16 @@ uint8_t *files_status(uint16_t nonce)
     static uint32_t reply[3];
     if (nonce != session)
         return NULL;
+    uint32_t irq = rv_irq_save();
     reply[0] = state;
-    __asm__ volatile("" ::: "memory");
-    reply[1] = (uint32_t)error;
-    reply[2] = op == OPEN_READ ? size : total;
+    if (reply[0] == BUSY && op == COMMIT) {
+        reply[1] = progress_phase;
+        reply[2] = progress_bytes;
+    } else {
+        reply[1] = (uint32_t)error;
+        reply[2] = op == OPEN_READ ? size : total;
+    }
+    rv_irq_restore(irq);
     return (uint8_t *)reply;
 }
 
@@ -144,11 +165,13 @@ uint8_t *files_reply(uint16_t nonce, uint32_t bytes)
  * drains every user, including music handles held for the entire boot. */
 RV_ARM static int flush(void)
 {
+    if (!cfw_disk_idle())
+        return EXPIRED;
     uint32_t access[4];
     ((void (*)(void *, unsigned))OSOS_VOLUME_ACCESS_INIT)(access, 0);
     void *fs = ((void *(*)(void *, int))OSOS_VOLUME_ACCESS_GET)(access, 1);
     int status = BAD_TRANSFER;
-    if (fs) {
+    if (fs && cfw_disk_idle()) {
         void **vtable = *(void ***)fs;
         status = ((int (*)(void *))vtable[OSOS_VOLUME_FLUSH_SLOT / 4])(fs);
     }
@@ -159,7 +182,7 @@ RV_ARM static int flush(void)
 static int close_file(void **f, int rc)
 {
     if (*f) {
-        int result = File_CloseLegacyHandle(*f);
+        int result = cfw_disk_idle() ? File_CloseLegacyHandle(*f) : EXPIRED;
         *f = NULL;
         if (!rc)
             return result;
@@ -167,25 +190,42 @@ static int close_file(void **f, int rc)
     return rc;
 }
 
+static int close_pair(int rc)
+{
+    rc = close_file(&job.second, rc);
+    return close_file(&handle, rc);
+}
+
 static int open_read(struct path *p, void **out, uint32_t *bytes)
 {
+    if (!cfw_disk_idle())
+        return EXPIRED;
     void *f;
     int rc = File_OpenLegacyPath(p, 0x64617461, 1, &f);
     if (rc)
         return rc;
-    rc = File_GetLegacyHandleSize(f, bytes);
+    rc = cfw_disk_idle() ? File_GetLegacyHandleSize(f, bytes) : EXPIRED;
     if (rc || *bytes > FILE_LIMIT)
         return close_file(&f, rc ? rc : BAD_SIZE);
     *out = f;
     return 0;
 }
 
+static int remove_path(struct path *p)
+{
+    return cfw_disk_idle() ? File_DeleteLegacyPath(p) : EXPIRED;
+}
+
 static int create(struct path *p, void **out)
 {
     /* Mode 2 creates, but does not truncate. */
-    int rc = File_DeleteLegacyPath(p);
+    int rc = remove_path(p);
     if (rc && rc != MISSING)
         return rc;
+    if (p == &target)
+        job.touched = 1;
+    if (!cfw_disk_idle())
+        return EXPIRED;
     void *f;
     rc = File_OpenLegacyPath(p, 0x64617461, 2, &f);
     if (!rc)
@@ -195,6 +235,8 @@ static int create(struct path *p, void **out)
 
 static int read_exact(void *f, uint8_t *buf, uint32_t bytes)
 {
+    if (!cfw_disk_idle())
+        return EXPIRED;
     uint32_t got = 0;
     int rc = File_ReadLegacyHandle(f, buf, bytes, 0, &got);
     return rc ? rc : got == bytes ? 0 : BAD_SIZE;
@@ -202,131 +244,159 @@ static int read_exact(void *f, uint8_t *buf, uint32_t bytes)
 
 static int write_exact(void *f, uint32_t bytes)
 {
+    if (!cfw_disk_idle())
+        return EXPIRED;
     uint32_t wrote = 0;
     int rc = File_WriteLegacyHandle(f, files_buffer(), bytes, 1, &wrote);
     return rc ? rc : wrote == bytes ? 0 : BAD_SIZE;
 }
 
-/* Stream locally, never through the USB task. For a copy, fingerprint the
- * input and reopen the flushed destination before trusting it. */
-static int stream(void *from, void *to, uint32_t bytes, uint32_t *hash)
+/* Yield between blocks even on a very fast volume. A single native call
+ * (notably a flush or disk spin-up) cannot itself be preempted here. */
+static int stream_slice(void)
 {
     uint8_t *buf = files_buffer();
-    uint32_t h = FNV_INIT;
-    while (bytes) {
-        uint32_t n = bytes < FILE_TRANSFER ? bytes : FILE_TRANSFER;
-        int rc = read_exact(from, buf, n);
+    uint32_t start = Clock_GetMicroseconds();
+    uint32_t block = op == RETIRE ? FILE_TRANSFER / 2 : FILE_TRANSFER;
+    for (unsigned i = 0; i < SLICE_BLOCKS && job.done < job.bytes; ++i) {
+        uint32_t n = job.bytes - job.done;
+        if (n > block)
+            n = block;
+        int rc = read_exact(handle, buf, n);
         if (rc)
             return rc;
-        for (uint32_t i = 0; i < n; i++)
-            h = (h ^ buf[i]) * 16777619u;
-        if (to && (rc = write_exact(to, n)))
+        if (op == RETIRE) {
+            rc = read_exact(job.second, buf + block, n);
+            if (!rc && memcmp(buf, buf + block, n))
+                rc = DIFFERENT_BOOTSTRAP;
+        } else {
+            uint32_t h = job.hash;
+            for (uint32_t j = 0; j < n; ++j)
+                h = (h ^ buf[j]) * 16777619u;
+            job.hash = h;
+            if (job.second)
+                rc = write_exact(job.second, n);
+        }
+        if (rc)
             return rc;
-        bytes -= n;
+        job.done += n;
+        if (Clock_GetMicroseconds() - start >= SLICE_US)
+            break;
     }
-    *hash = h;
     return 0;
 }
 
-static int verify(struct path *p, uint32_t bytes, uint32_t hash)
+/* No reliable OSOS rename. Open and size-check the source before touching
+ * the destination. Preserve the last verified .rvbak across power loss;
+ * replacing the live file itself is NOT atomic. */
+static int start_pass(enum file_phase phase)
 {
-    void *f = NULL;
-    uint32_t n, actual;
-    int rc = open_read(p, &f, &n);
-    if (!rc && bytes != n)
-        rc = BAD_SIZE;
-    if (!rc)
-        rc = stream(f, NULL, n, &actual);
-    if (!rc && actual != hash)
-        rc = BAD_HASH;
-    return close_file(&f, rc);
-}
-
-static int copy_verified(void *from, struct path *dest, uint32_t bytes,
-                         const uint32_t *expected)
-{
-    uint32_t hash;
-    void *to = NULL;
-    int rc = create(dest, &to);
-    if (!rc)
-        rc = stream(from, to, bytes, &hash);
-    rc = close_file(&to, rc);
-    rc = close_file(&from, rc);
-    if (!rc && expected && hash != *expected)
-        rc = BAD_HASH;
-    if (!rc)
-        rc = flush();
-    return rc ? rc : verify(dest, bytes, hash);
-}
-
-/* No reliable OSOS rename. Keep the destination intact until both incoming
- * bytes and a rollback copy are on disk. The last .rvbak remains available
- * across power loss; replacing the live file itself is NOT atomic. */
-static int commit(void)
-{
-    if (total != size)
+    struct path *from = &target, *to = NULL;
+    uint32_t bytes;
+    switch (phase) {
+    case VERIFY_STAGE: from = &stage; break;
+    case COPY_BACKUP: to = &backup; break;
+    case VERIFY_BACKUP: from = &backup; break;
+    case INSTALL: from = &stage; to = &target; break;
+    case RESTORE: from = &backup; to = &target; break;
+    case VERIFY_INSTALL:
+    case VERIFY_RESTORE: break;
+    default: return BAD_TRANSFER;
+    }
+    int rc = open_read(from, &handle, &bytes);
+    if (phase == COPY_BACKUP && rc == MISSING)
+        return start_pass(INSTALL);
+    if (rc)
+        return rc;
+    if (phase == COPY_BACKUP) {
+        job.replacing = 1;
+        job.old_size = bytes;
+    }
+    int original = phase == COPY_BACKUP || phase == VERIFY_BACKUP || phase >= RESTORE;
+    if (bytes != (original ? job.old_size : size))
         return BAD_SIZE;
-    int rc = close_file(&handle, 0);
-    if (!rc)
-        rc = flush();
-    if (!rc)
-        rc = verify(&stage, size, expected_hash);
+    job.phase = phase;
+    job.done = 0;
+    job.bytes = bytes;
+    job.hash = FNV_INIT;
+    return to ? create(to, &job.second) : 0;
+}
+
+/* One metadata transition or one streaming slice. A successful transition
+ * leaves the next source open unless final readback completed. */
+static int advance_commit(void)
+{
+    if (job.phase == QUEUED) {
+        if (total != size)
+            return BAD_SIZE;
+        int rc = close_file(&handle, 0);
+        if (!rc)
+            rc = flush();
+        return rc ? rc : start_pass(VERIFY_STAGE);
+    }
+    if (job.done < job.bytes)
+        return stream_slice();
+
+    int copied = job.second != NULL;
+    int rc = close_pair(0);
     if (rc)
         return rc;
-    void *from = NULL;
-    uint32_t n;
-    rc = open_read(&target, &from, &n);
-    int replacing = rc != MISSING;
-    if (replacing) {
-        if (rc)
-            return rc;
-        rc = copy_verified(from, &backup, n, NULL);
-        if (rc)
-            return rc;
-    }
-    rc = open_read(&stage, &from, &n);
-    if (rc)
+    if (job.phase == COPY_BACKUP)
+        job.old_hash = job.hash;
+    int original = job.phase == VERIFY_BACKUP || job.phase >= RESTORE;
+    if (job.phase != COPY_BACKUP && job.hash != (original ? job.old_hash : expected_hash))
+        return BAD_HASH;
+    if (copied && (rc = flush()))
         return rc;
-    if (n != size)
-        return close_file(&from, BAD_SIZE);
-    rc = copy_verified(from, &target, n, &expected_hash);
-    if (rc) {
-        if (replacing) {
-            if (open_read(&backup, &from, &n) || copy_verified(from, &target, n, NULL))
-                return RESTORE_FAILED;
-        } else {
-            File_DeleteLegacyPath(&target);
-        }
+    if (job.phase == VERIFY_INSTALL || job.phase == VERIFY_RESTORE) {
+        job.touched = 0;
+        return 0;
     }
-    return rc;
+    return start_pass(job.phase + 1);
+}
+
+/* Cancellation before replacement only drops the stage. Once the live
+ * path has changed, finish rollback even if Debugging was switched off.
+ * Check both restore passes against the *original* fingerprint. */
+static int commit_slice(int allowed)
+{
+    int rc = allowed || job.phase >= RESTORE ? advance_commit() : EXPIRED;
+    if (!rc || !job.touched)
+        return rc;
+    if (job.phase >= RESTORE)
+        return RESTORE_FAILED;
+    close_pair(rc);
+    if (!job.replacing) {
+        int removed = remove_path(&target);
+        if ((removed && removed != MISSING) || flush())
+            return RESTORE_FAILED;
+        job.touched = 0;
+        return rc;
+    }
+    job.failure = rc;
+    return start_pass(RESTORE) ? RESTORE_FAILED : 0;
 }
 
 static int retire_bootstrap(void)
 {
-    struct path boot = {0, BOOTSTRAP}, installed = {0, CANONICAL};
-    uint8_t *buf = files_buffer();
-    void *a = NULL, *b = NULL;
-    uint32_t n, left;
-    int rc = open_read(&boot, &a, &left);
-    if (rc == MISSING)
-        return 0;
-    if (!rc)
-        rc = open_read(&installed, &b, &n);
-    if (!rc && (!n || n != left))
-        rc = DIFFERENT_BOOTSTRAP;
-    while (!rc && left) {
-        n = left < FILE_TRANSFER / 2 ? left : FILE_TRANSFER / 2;
-        rc = read_exact(a, buf, n);
-        if (!rc)
-            rc = read_exact(b, buf + n, n);
-        if (!rc && memcmp(buf, buf + n, n))
+    if (!handle) {
+        total = 0;
+        memcpy(target.text, BOOTSTRAP, sizeof BOOTSTRAP);
+        memcpy(backup.text, CANONICAL, sizeof CANONICAL);
+        int rc = open_read(&target, &handle, &job.bytes);
+        if (rc)
+            return rc == MISSING ? 0 : rc;
+        uint32_t n;
+        rc = open_read(&backup, &job.second, &n);
+        if (!rc && (!n || n != job.bytes))
             rc = DIFFERENT_BOOTSTRAP;
-        left -= n;
+        return rc;
     }
-    rc = close_file(&a, rc);
-    rc = close_file(&b, rc);
+    if (job.done < job.bytes)
+        return stream_slice();
+    int rc = close_pair(0);
     if (!rc)
-        rc = File_DeleteLegacyPath(&boot);
+        rc = remove_path(&target);
     return rc ? rc : flush();
 }
 
@@ -364,30 +434,27 @@ static int finish(int rc)
     /* Normal handoff stops us before unbinding the refusal. After an
      * unexpected unmount neither a stale handle nor its paths are usable;
      * a later upload recreates the staging file. */
-    if (!cfw_disk_idle()) {
-        handle = NULL;
-        staging = 0;
-        active = 0;
-        return EXPIRED;
-    }
-    rc = close_file(&handle, rc);
+    rc = close_pair(rc);
     if (staging) {
-        int result = File_DeleteLegacyPath(&stage);
+        int result = remove_path(&stage);
         if (!rc)
             rc = result;
         staging = 0;
     }
+    if (!cfw_disk_idle())
+        rc = job.touched ? RESTORE_FAILED : EXPIRED;
+    memset(&job, 0, sizeof job);
     active = 0;
     return rc;
 }
 
-void files_apply(int allowed)
+int files_apply(int allowed)
 {
     if (state != BUSY)
-        return;
+        return 0;
     __asm__ volatile("" ::: "memory");
-    int rc = BAD_TRANSFER;
-    if (allowed && cfw_disk_idle()) {
+    int rc = EXPIRED;
+    if (cfw_disk_idle() && (allowed || op == COMMIT)) {
         switch (op) {
         case OPEN_READ:
         case OPEN_WRITE:
@@ -401,11 +468,21 @@ void files_apply(int allowed)
                 total += chunk;
             break;
         case COMMIT:
-            rc = commit();
+            rc = commit_slice(allowed);
+            if (!rc && handle) {
+                uint32_t irq = rv_irq_save();
+                progress_phase = job.phase;
+                progress_bytes = job.done;
+                rv_irq_restore(irq);
+                return 1;
+            }
+            if (!rc)
+                rc = job.failure;
             break;
         case RETIRE:
-            total = 0;
             rc = retire_bootstrap();
+            if (!rc && handle)
+                return 1;
             break;
         case CLOSE:
             rc = total == size ? 0 : BAD_SIZE;
@@ -418,14 +495,15 @@ void files_apply(int allowed)
     if (rc || op == COMMIT || op == ABORT || op == CLOSE || op == RETIRE)
         rc = finish(rc);
     publish(rc);
+    return 0;
 }
 
-void files_stop(void)
+int files_stop(void)
 {
-    if (active) {
-        state = BUSY;
-        publish(finish(EXPIRED));
-    }
+    if (!active)
+        return 0;
+    state = BUSY;
+    return files_apply(0);
 }
 
 void files_expire(void)

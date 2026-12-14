@@ -13,5 +13,11 @@ enum {
     KEY_MENUS = 8,
     KEY_ARMENIAN_BASE = 9,
     KEY_VOLUME = 10,
-    KEY_SORTING = 12
+    KEY_SORTING = 12,
+    KEY_REDUCE_MOTION = 13,
+    KEY_RETURN_DELAY = 14,
+    KEY_SCHEDULE = 15,
+    KEY_HISTORY = 16,
+    KEY_AUDIO = 17,
+    KEY_STYLE = 18
 };

@@ -67,46 +67,86 @@ static const char armenian_name[] = "Հայերեն";
 
 void renew_language_close(void)
 {
-    if (owns_locale) {
-        rv_language_set(g_self, NULL);
+    if (owns_locale && rv_language_set(g_self, NULL) == RV_OK) {
         owns_locale = 0;
+        ui_locale_set(rv_text_locale());
     }
 }
 
 void renew_language_open(void)
 {
     uint32_t base = rv_setting_get_int(g_self, KEY_ARMENIAN_BASE);
-    if (base && base == Preferences_GetLanguage())
+    if (base && base == Preferences_GetLanguage()) {
         owns_locale = rv_language_set(g_self, "hy_AM") == RV_OK;
-    else if (base)
-        rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0);
+    } else {
+        renew_language_close();
+        if (base && rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0) == RV_OK)
+            rv_setting_flush();
+    }
     ui_locale_set(rv_text_locale());
 }
 
+/* Keep even a deferred sleep flush from persisting a rejected choice. The
+ * previous integer fits the record already allocated for the new one. */
+static int save_base(uint32_t next)
+{
+    uint32_t before = rv_setting_get_int(g_self, KEY_ARMENIAN_BASE);
+    if (before == next)
+        return 1;
+    if (rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, next) != RV_OK)
+        return 0;
+    if (rv_setting_commit(g_self) == RV_OK)
+        return 1;
+    rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, before);
+    rv_setting_flush();
+    return 0;
+}
+
+/* SetLanguage stores the native preference before its language hook runs.
+ * Acquire the target pools first, then hand them back to that same bank.
+ * Rows supplied by Languages remain entirely under its own hook. */
 static int select_language(int index)
 {
     if (!cfw_disk_idle())
         return RV_PANEL_UNAVAILABLE;
-    if (index == armenian_row) {
-        if (!owns_locale && rv_language_set(g_self, "hy_AM") != RV_OK)
-            return RV_PANEL_UNAVAILABLE;
-        if (rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, Preferences_GetLanguage()) != RV_OK) {
-            if (!owns_locale) rv_language_set(g_self, NULL);
-            return RV_PANEL_UNAVAILABLE;
+    int armenian = index == armenian_row;
+    int stock = !armenian && index < STOCK_LANGUAGES;
+    char tag[] = "en_US";
+    if (stock) {
+        const uint8_t *row = Settings_LanguageTable + index * SettingsLanguage_bytes;
+        uint32_t code = RV_FIELD(row, SettingsLanguage_code, uint32_t);
+        if (code) {
+            tag[0] = (char)(code >> 24);
+            tag[1] = (char)(code >> 16);
+            tag[3] = (char)(code >> 8);
+            tag[4] = (char)code;
         }
-        owns_locale = 1;
-    } else {
-        if (owns_locale && rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0) != RV_OK)
+    }
+    int switched = 0;
+    if (armenian || stock || owns_locale) {
+        int result = rv_language_set(g_self, armenian ? "hy_AM" : stock ? tag : NULL);
+        /* An active Languages override releases its own tag on a stock row. */
+        if (result != RV_OK && !(stock && result == RV_CONFLICT))
             return RV_PANEL_UNAVAILABLE;
-        renew_language_close();
+        switched = result == RV_OK;
+    }
+    if (!save_base(armenian ? Preferences_GetLanguage() : 0)) {
+        if (switched)
+            rv_language_set(g_self, owns_locale ? "hy_AM" : NULL);
+        return RV_PANEL_UNAVAILABLE;
+    }
+    owns_locale = armenian;
+    if (!armenian) {
         osos_veneer_SettingsModel_SetLanguage(model, index);
+        if (stock && switched)
+            rv_language_set(g_self, NULL);
         /* rv_setting_flush only saves RVX settings. Use the same Preferences
          * file as MediaDatabase_FlushPersistentState, not the UI service. */
         void *browser = RV_FIELD(App, App_browser, void *);
         Preferences_FlushIfDirty(RV_FIELD(browser, MediaBrowser_preferences, void *));
+        rv_setting_flush();
     }
     ui_locale_set(rv_text_locale());
-    rv_setting_flush();
     return RV_PANEL_CLOSE;
 }
 

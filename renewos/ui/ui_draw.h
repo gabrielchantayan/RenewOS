@@ -44,9 +44,14 @@ void ui_fill_rrect(ui_fb_t *fb, int x, int y, int w, int h, int r, uint16_t colo
 void ui_blit_rrect_rgb565(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
                           const uint16_t *src, int src_w, int src_h);
 
-/* Blur the cover under a palette-colored scrim. art_weight is in 32nds. */
+/* Same source mapping, limited to framebuffer columns [left, right). */
+void ui_blit_rrect_rgb565_clip(ui_fb_t *fb, int dst_x, int dst_y, int dst_w, int dst_h, int r,
+                               const uint16_t *src, int src_w, int src_h, int left, int right);
+
+/* Blur the cover under a palette-colored scrim. art_weight is in 32nds.
+ * If covered, the caller must paint the Now Playing cover immediately after. */
 void ui_draw_blurred_backdrop(ui_fb_t *fb, const uint16_t *src, int src_w, int src_h,
-                              uint16_t background, unsigned art_weight);
+                              uint16_t background, unsigned art_weight, int covered);
 
 /* Mirror a flat rounded cover already drawn in the framebuffer. */
 void ui_blit_cover_reflection_flat(ui_fb_t *fb, int dst_x, int dst_y,
