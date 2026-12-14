@@ -5,15 +5,17 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [3.0] - 2026-12-14
+
 ### Added
 
-- **Settings → Appearance** now includes 18 landscapes and nine originals. Press Play to customize a theme or preview its settings. Choose or create a theme in the installer.
-
+- **Settings → Appearance** now includes 18 landscapes and nine originals. Press Play to customize a theme or preview its settings. Choose or create a theme with your own artwork in the installer.
 - In **Settings → Audiobooks**, choose author groups or all books, show completion, switch between chapter and book progress, show chapter details and hide missing covers. Hold Center in Now Playing to jump to a chapter or file.
+- The RenewOS Installer now has a Snow Leopard interface, direct setup, localized spoken cues when an iPod enters DFU mode and 23 languages. The iPod adds Vietnamese alongside the RenewOS-only Armenian option.
 
 ### Changed
 
-- RenewOS now includes the interface, audio controls, codecs and USB Debug. Use the installer to upgrade; copying individual extensions no longer updates these features.
+- RenewOS now includes the interface, audio controls, codecs, library and USB Debug. Use the installer to upgrade: the firmware, bootloader and system image must change together. Copying individual extensions no longer updates these features, and remove the old RenewOS or Appearance extension.
 - New installations use `/RenewOS/`. Hold Previous at startup to skip optional extensions, or Previous and Next together for minimal recovery.
 
 ## [2.0] - 2026-12-14
@@ -98,7 +100,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v2.0...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v3.0...HEAD
+[3.0]: https://github.com/gabrielchantayan/RenewOS/compare/v2.0...v3.0
 [2.0]: https://github.com/gabrielchantayan/RenewOS/compare/v1.4...v2.0
 [1.4]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...v1.4
 [1.3]: https://github.com/gabrielchantayan/RenewOS/compare/v1.2...v1.3
