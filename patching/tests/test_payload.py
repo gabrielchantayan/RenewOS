@@ -86,6 +86,11 @@ class PayloadTests(unittest.TestCase):
                                 str(root / "renewos/lib"),
                             ]
                         )
+                    # On ELF, ASan registers even unused global hook tables,
+                    # retaining callbacks that require the rest of the firmware.
+                    # Eliminate unreachable tables before sanitizer instrumentation.
+                    if sys.platform == "linux" and name in ("rvx_boot", "rvx_text"):
+                        flags.extend(["-O1", "-flto"])
                     # Drop unrelated native services not linked on the host.
                     if name in (
                         "player",
