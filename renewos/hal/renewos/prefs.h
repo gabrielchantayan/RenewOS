@@ -20,5 +20,7 @@ enum {
     KEY_HISTORY = 16,
     KEY_AUDIO = 17,
     KEY_STYLE = 18,
-    KEY_SPOKEN_RATE = 19
+    KEY_SPOKEN_RATE = 19,
+    KEY_BOOKS = 20,
+    KEY_THEMES = 21
 };

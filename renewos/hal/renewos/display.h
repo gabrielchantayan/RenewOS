@@ -94,13 +94,6 @@ static inline enum display_change display_advance(struct display_motion *m, ui_s
 static inline int display_selection(struct display_motion *m, const ui_shell_t *sh,
                                     ui_fb_t *fb, int *y, int *height)
 {
-    int scroll = ui_shell_scroll(sh), row = ui_shell_selected(sh);
-    /* After a coalesced reversal the newly exposed row might not be the
-     * highlight. The one-row memmove path only repaints the highlights. */
-    int visible = ui_shell_screen(sh) == UI_SCREEN_ALBUMS ? 4 : 7;
-    if ((scroll > m->scroll && row != scroll + visible - 1) ||
-        (scroll < m->scroll && row != scroll))
-        return 0;
     if (!ui_shell_redraw_selection(sh, fb, m->row, m->scroll, y, height))
         return 0;
     display_painted(m, sh);
@@ -112,10 +105,11 @@ static inline int display_selection(struct display_motion *m, const ui_shell_t *
 static inline void display_prime(const ui_shell_t *sh, struct art_worker *worker)
 {
     const ui_library_t *lib = sh->lib;
+    unsigned visible = ui_visible_rows(sh, UI_SCREEN_ALBUMS);
     for (unsigned i = 0; i < lib->album_count && i < 6; i++) {
         unsigned flow = lib->flow_order ? lib->flow_order[i] : i;
         art_worker_prefetch(worker, flow, i < 2 ? ART_KIND_NP : ART_KIND_THUMB);
-        if (i < 4)
+        if (i < visible)
             art_worker_prefetch(worker, lib->album_order ? lib->album_order[i] : i, ART_KIND_THUMB);
     }
     unsigned track = sh->playback.track_index;
@@ -168,12 +162,16 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
                                ui_album_t *albums, bool enqueue)
 {
     const ui_library_t *lib = sh->lib;
-    if (!worker || !albums || (!lib->album_count && ui_shell_screen(sh) != UI_SCREEN_NOW_PLAYING))
-        return;
+    if (!worker || !albums) return;
+    ui_screen_t screen = ui_shell_screen(sh);
+    int preview = screen == UI_SCREEN_APPEARANCE && sh->themes.preview && !ui_theme_preview_menu(sh);
+    if (preview) screen = UI_SCREEN_NOW_PLAYING;
+    if (!lib->album_count && screen != UI_SCREEN_NOW_PLAYING) return;
     int selected = ui_shell_selected(sh);
-    switch (ui_shell_screen(sh)) {
+    switch (screen) {
     case UI_SCREEN_NOW_PLAYING: {
-        unsigned track = sh->playback.track_index;
+        unsigned track = preview && sh->playback.track_index < 0 && lib->track_count ?
+                         0 : sh->playback.track_index;
         if (track < lib->track_count) {
             unsigned id = lib->tracks[track].album_index;
             if (id < lib->album_count)
@@ -187,10 +185,11 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
     }
     case UI_SCREEN_ALBUMS: {
         int first = ui_shell_scroll(sh);
+        int end = first + ui_visible_rows(sh, UI_SCREEN_ALBUMS);
         int id = ui_visible_album(sh, selected);
         if (id >= 0)
             display_album(worker, albums, id, false, enqueue);
-        for (int row = first; row < first + 4; ++row) {
+        for (int row = first; row < end; ++row) {
             if (row == selected) continue;
             id = ui_visible_album(sh, row);
             if (id >= 0)
@@ -198,7 +197,7 @@ static inline void display_art(const ui_shell_t *sh, struct art_worker *worker,
         }
         if (enqueue) {
             int dir = display_direction(worker, UI_SCREEN_ALBUMS, selected);
-            int edge = dir > 0 ? first + 3 : first;
+            int edge = dir > 0 ? end - 1 : first;
             for (int d = 1; d <= 4; ++d) {
                 id = ui_visible_album(sh, edge + dir * d);
                 if (id >= 0)

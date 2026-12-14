@@ -14,24 +14,30 @@
 #define BOOK RDB_TRACK_FLAG_AUDIOBOOK
 #define SHOW RDB_TRACK_FLAG_PODCAST
 static const struct rdb_track_input tracks[] = {
-    {.flags = BOOK, .artist = "Ada", .album = "Volume", .path = "/Audiobooks/Ada/Volume/Part 10.mp3"},
+    {.flags = BOOK, .artist = "Ada", .album = "Volume", .path = "/Audiobooks/Ada/Volume/Part 10.mp3",
+     .duration_ms = 240000},
     {.flags = SHOW, .artist = "Ada", .album = "Volume", .path = "/Podcasts/Volume/Part 2.m4a"},
-    {.flags = BOOK, .artist = "Bo", .album = "Volume", .path = "/Audiobooks/Bo/Volume.m4b"},
-    {.flags = BOOK, .artist = "Ada", .album = "Volume", .path = "/Audiobooks/Ada/Volume/part 02.mp3"},
+    {.flags = BOOK, .artist = "Bo", .album = "Volume", .path = "/Audiobooks/Bo/Volume.m4b",
+     .duration_ms = 80000},
+    {.flags = BOOK, .artist = "Ada", .album = "Volume", .path = "/Audiobooks/Ada/Volume/part 02.mp3",
+     .duration_ms = 60000},
     {.flags = SHOW, .artist = "Bo", .album = "Volume", .path = "/Podcasts/Volume/1.mp3",
      .title = "Latest", .published = 20260302},
     {.flags = BOOK, .artist = "Ada", .album = "Other", .path = "/Audiobooks/Ada/Other/1.mp3",
      .track_number = 2},
     {.flags = SHOW, .artist = "Ada", .album = "Volume", .path = "/Podcasts/Volume/Part 10.m4a"},
     {.flags = BOOK, .artist = "Ada", .album = "Other", .path = "/Audiobooks/Ada/Other/2.mp3",
-     .track_number = 1},
+     .track_number = 1, .duration_ms = 60000},
     {.flags = SHOW, .artist = "Ada", .album = "Volume", .path = "/Podcasts/Volume/9.mp3",
      .title = "Earlier", .published = 20260228},
     {.flags = SHOW, .artist = "Ada", .album = "Another", .path = "/Podcasts/Another/full.mp3"},
+    {.flags = BOOK, .artist = "Ada", .album = "Zen", .path = "/Audiobooks/Ada/Zen.mp3",
+     .duration_ms = 72000000},
 };
 enum { COUNT = sizeof tracks / sizeof *tracks, MUSIC = 17 };
 static struct rdb db;
-static int mounted, blocks, reject, shown;
+static int mounted, blocks, reject, shown, fail_alloc;
+static ui_shell_t shell = {.settings.books.completion = 1};
 static struct rv_panel panel;
 static struct spoken_progress progress[COUNT];
 static unsigned queue[COUNT], queued, current;
@@ -43,6 +49,7 @@ static void release(void *ctx, void *p) { (void)ctx; free(p); }
 void *rv_alloc(rv_extension_handle self, uint32_t bytes)
 {
     (void)self;
+    if (fail_alloc) return NULL;
     ++blocks;
     return malloc(bytes);
 }
@@ -115,7 +122,7 @@ int File_SeekLegacyHandle64(void *file, int64_t pos, int origin)
 }
 int File_CloseLegacyHandle(void *file) { assert(file == &cursor); return 0; }
 /* No calls to the running player's seek or sleep timer during pre-play browsing. */
-const ui_shell_t *music_shell(void) { abort(); }
+const ui_shell_t *music_shell(void) { return &shell; }
 uint32_t player_elapsed_ms(void) { abort(); }
 int player_seek_to(unsigned id, uint32_t ms) { (void)id; (void)ms; abort(); }
 uint32_t SleepTimerChoices[12];
@@ -127,7 +134,8 @@ static void expect(rv_panel_fn fn, int index, const char *title, const char *val
     struct rv_panel row = panel;
     assert(index < panel.count && fn(&row, RV_PANEL_ROW, index) == RV_PANEL_OK);
     assert(!strcmp(row.label, title));
-    if (value) assert(!strcmp(row.value, value));
+    if (value) assert(row.value && !strcmp(row.value, value));
+    else assert(!row.value);
 }
 
 static void books(void)
@@ -138,9 +146,10 @@ static void books(void)
     expect(panel_books, 0, "Ada", NULL);
     expect(panel_books, 1, "Bo", NULL);
     assert(spoken_jump_delta(&panel, 1) == 1 && !spoken_jump_delta(&panel, -1));
-    assert(panel_books(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK && panel.count == 2);
-    expect(panel_books, 0, "Other", NULL);
-    expect(panel_books, 1, "Volume", NULL);
+    assert(panel_books(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK && panel.count == 3);
+    expect(panel_books, 0, "Other", "0%");
+    expect(panel_books, 1, "Volume", "50%");
+    expect(panel_books, 2, "Zen", "0%");
     assert(panel_books(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_OK && panel.count == 2);
     expect(panel_books, 0, "part 02.mp3", "Played");
     expect(panel_books, 1, "Part 10.mp3", "1:30");
@@ -148,7 +157,7 @@ static void books(void)
     assert(panel_books(&panel, RV_PANEL_BACK, 0) == RV_PANEL_OK && panel.selected == 1);
     reject = 1;
     assert(panel_books(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_UNAVAILABLE && !shown);
-    expect(panel_books, 1, "Volume", NULL);
+    expect(panel_books, 1, "Volume", "50%");
     reject = 0;
     assert(panel_books(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_CLOSE && shown == 1 && !blocks);
     assert(queued == 2 && queue[0] == 3 && queue[1] == 0 && current == 1 && seek == UINT32_MAX);
@@ -157,6 +166,12 @@ static void books(void)
     assert(panel_books(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK);
     assert(panel_books(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_CLOSE && !blocks);
     assert(queued == 2 && queue[0] == 7 && queue[1] == 5 && current == 1);
+    shell.settings.books.completion = 0;
+    assert(panel_books(&panel, RV_PANEL_OPEN, 0) == RV_PANEL_OK);
+    assert(panel_books(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK);
+    expect(panel_books, 1, "Volume", NULL);
+    assert(panel_books(&panel, RV_PANEL_DISPOSE, 0) == RV_PANEL_OK && !blocks);
+    shell.settings.books.completion = 1;
 }
 
 static void embedded(void)
@@ -177,6 +192,63 @@ static void embedded(void)
     assert(queued == 1 && queue[0] == 2 && seek == 1000);
 }
 
+static void all_books(void)
+{
+    shell.settings.books.flat = 1;
+    progress[0] = (struct spoken_progress){3, 90, 0};
+    progress[3] = (struct spoken_progress){2, 0, 1};
+    progress[2] = (struct spoken_progress){4, 20, 0};
+    progress[7] = (struct spoken_progress){5, 0, 1};
+    progress[10] = (struct spoken_progress){6, 54000, 0};
+    assert(panel_books(&panel, RV_PANEL_OPEN, 0) == RV_PANEL_OK && panel.count == 4);
+    expect(panel_books, 0, "Other", "In Progress");
+    expect(panel_books, 1, "Volume (Ada)", "50%");
+    expect(panel_books, 2, "Volume (Bo)", "25%");
+    expect(panel_books, 3, "Zen", "75%");
+    panel.selected = 1;
+    assert(spoken_jump_delta(&panel, 1) == 2);
+    panel.selected = 3;
+    assert(spoken_jump_delta(&panel, -1) == -2);
+    assert(panel_books(&panel, RV_PANEL_SELECT, 2) == RV_PANEL_OK && panel.count == 3);
+    expect(panel_books, 2, "Two", "0:01");
+    assert(panel_books(&panel, RV_PANEL_BACK, 0) == RV_PANEL_OK && panel.selected == 2);
+    assert(panel_books(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_OK && panel.selected == 1);
+    expect(panel_books, 1, "Part 10.mp3", "1:30");
+    assert(panel_books(&panel, RV_PANEL_BACK, 0) == RV_PANEL_OK && panel.selected == 1);
+    progress[5] = (struct spoken_progress){7, 0, 1};
+    expect(panel_books, 0, "Other", "100%");
+    assert(panel_books(&panel, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE && !blocks);
+
+    shell.settings.books.completion = 0;
+    assert(panel_books(&panel, RV_PANEL_OPEN, 0) == RV_PANEL_OK);
+    expect(panel_books, 1, "Volume (Ada)", NULL);
+    expect(panel_books, 2, "Volume (Bo)", NULL);
+    assert(panel_books(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_CLOSE && !blocks);
+    assert(queued == 2 && queue[0] == 3 && queue[1] == 0 && current == 1 && seek == UINT32_MAX);
+    shell.settings.books.completion = 1;
+}
+
+static unsigned global_id(unsigned track)
+{
+    for (unsigned i = MUSIC; i < MUSIC + COUNT; ++i)
+        if (raw(i) == track) return i;
+    abort();
+}
+
+static void lookup_book(void)
+{
+    unsigned count, selected, id = global_id(0);
+    assert(!book_files(MUSIC - 1, &count, &selected));
+    assert(!book_files(MUSIC + COUNT, &count, &selected));
+    assert(!book_files(global_id(1), &count, &selected));
+    fail_alloc = 1;
+    assert(!book_files(id, &count, &selected));
+    fail_alloc = 0;
+    uint16_t *ids = book_files(id, &count, &selected);
+    assert(ids && count == 2 && selected == 1 && ids[1] == id && raw(ids[0]) == 3);
+    rv_free(g_self, ids);
+}
+
 static void podcasts(void)
 {
     progress[4] = (struct spoken_progress){1, 0, 1};
@@ -184,6 +256,7 @@ static void podcasts(void)
     assert(panel_podcasts(&panel, RV_PANEL_OPEN, 0) == RV_PANEL_OK && panel.count == 2);
     expect(panel_podcasts, 1, "Volume", NULL);
     assert(panel_podcasts(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_OK && panel.count == 4);
+    lookup_book(); /* Now Playing must not disturb an open show or inherit its reverse sort. */
     expect(panel_podcasts, 0, "Latest", "2026-03-02  Played");
     expect(panel_podcasts, 1, "Earlier", "2026-02-28  1:14");
     expect(panel_podcasts, 2, "Part 10.m4a", "Unplayed");
@@ -196,10 +269,9 @@ static void podcasts(void)
     assert(panel_podcasts(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_OK);
     assert(panel_podcasts(&panel, RV_PANEL_SELECT, 3) == RV_PANEL_CLOSE && !blocks);
     assert(queued == 4 && current == 3 && queue[2] == 6 && queue[3] == 1);
-    for (unsigned i = MUSIC; i < MUSIC + COUNT; ++i) {
-        if (raw(i) != 6) continue;
-        assert(spoken_play_from(i) && !blocks && queued == 4 && current == 2 && queue[2] == 6);
-    }
+    assert(spoken_play_from(global_id(6)) && !blocks && queued == 4 && current == 2 && queue[2] == 6);
+    assert(spoken_play_from(global_id(3)) && !blocks && queued == 2 && current == 0);
+    assert(queue[0] == 3 && queue[1] == 0);
 }
 
 int main(void)
@@ -217,6 +289,7 @@ int main(void)
     mounted = 1;
     books();
     embedded();
+    all_books();
     podcasts();
     assert(panel_books(&panel, RV_PANEL_OPEN, 0) == RV_PANEL_OK);
     assert(panel_books(&panel, RV_PANEL_DISPOSE, 0) == RV_PANEL_OK && !blocks);

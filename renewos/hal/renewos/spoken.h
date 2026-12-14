@@ -2,6 +2,7 @@
 #pragma once
 
 #include "rv_panel.h"
+#include "ui_shell.h"
 
 int panel_books(struct rv_panel *, int event, int arg);
 int panel_podcasts(struct rv_panel *, int event, int arg);
@@ -9,8 +10,16 @@ int spoken_jump_delta(const struct rv_panel *panel, int dir);
 /* Bookmarks/listening history own the subsequent seek and navigation. */
 int spoken_play_from(unsigned id);
 
-/* The active panel owns one chapter list. Read by global track ID; a
+/* Caller owns the playback-ordered list, independent of the open shelf. */
+uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected);
+void book_update(ui_playback_t *playback, int allow_read);
+void book_close(void);
+int panel_book_chapters(struct rv_panel *, int event, int arg);
+
+/* Either Now Playing or the active panel owns the chapter list. Read by global track ID; a
  * negative count means allocation failed. Pass NULL for just the seek time. */
 int read_chapters(int id);
 uint32_t chapter_row(struct rv_panel *p, unsigned index);
+unsigned chapter_number(uint32_t elapsed_ms);
+const char *chapter_title(unsigned index);
 void release_chapters(void);

@@ -358,6 +358,13 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
         "original", "ocean", "paper", "dusk", "blossom", "grove", "glacier", "ember", "lagoon"
     };
     _Static_assert(sizeof names / sizeof *names == UI_PRESET_COUNT, "missing gallery preset");
+    static uint16_t thumbs[UI_THEME_IMAGES * UI_THEME_THUMB], scenery[UI_THEME_PIXELS];
+    FILE *art = fopen("hal/renewos/build/scenery.bin", "rb");
+    if (!art || fread(thumbs, sizeof thumbs, 1, art) != 1) {
+        fprintf(stderr, "Run the RenewOS RVX build before rendering the gallery.\n");
+        return 1;
+    }
+    sh->themes.thumbs = thumbs;
     static const struct {
         ui_screen_t screen;
         int row;
@@ -366,17 +373,26 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
         {UI_SCREEN_HOME, 0, "home"},
         {UI_SCREEN_MUSIC, 1, "music"},
         {UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, "settings"},
-        {UI_SCREEN_APPEARANCE, UI_APPEARANCE_PRESET, "appearance"},
+        {UI_SCREEN_APPEARANCE, 0, "appearance"},
         {UI_SCREEN_NOW_PLAYING, 0, "now-playing"},
         {UI_SCREEN_COVER_FLOW, 1, "cover-flow"}
     };
     sh->playback.track_index = 6; /* Pink + White, Blonde */
     sh->playback.elapsed_sec = 74;
     sh->status.is_playing = 1;
-    for (int preset = 0; preset < UI_PRESET_COUNT; ++preset) {
-        if (preset) {
-            ui_shell_goto(sh, UI_SCREEN_APPEARANCE, -1);
-            ui_shell_handle_key(sh, UI_KEY_SELECT);
+    for (int preset = 0; preset < UI_THEME_COUNT; ++preset) {
+        ui_shell_goto(sh, UI_SCREEN_APPEARANCE, -1);
+        ui_shell_adjust(sh, (int)ui_theme_index(preset) - ui_shell_selected(sh));
+        ui_shell_handle_key(sh, UI_KEY_SELECT);
+        assert(sh->themes.active == preset);
+        char landscape[32];
+        const char *name;
+        if (preset < UI_PRESET_COUNT) name = names[preset];
+        else {
+            if (fread(scenery, sizeof scenery, 1, art) != 1) return 1;
+            sh->themes.scenery = scenery;
+            snprintf(landscape, sizeof landscape, "landscape-%02d", preset - UI_PRESET_COUNT + 1);
+            name = landscape;
         }
         for (unsigned i = 0; i < sizeof views / sizeof *views; ++i) {
             ui_shell_goto(sh, views[i].screen, -1);
@@ -384,10 +400,27 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
             if (views[i].screen == UI_SCREEN_COVER_FLOW) ui_shell_tick(sh, UINT32_MAX);
             ui_shell_render(sh, fb);
             char path[512];
-            int n = snprintf(path, sizeof path, "%s/%s-%s.png", dir, names[preset], views[i].name);
+            int n = snprintf(path, sizeof path, "%s/%s-%s.png", dir, name, views[i].name);
             if (n < 0 || (size_t)n >= sizeof path || !save_fb_png(path, fb)) return 1;
         }
     }
+    fclose(art);
+    ui_shell_goto(sh, UI_SCREEN_APPEARANCE, -1);
+    ui_shell_adjust(sh, 4 - ui_shell_selected(sh));
+    ui_shell_handle_key(sh, UI_KEY_PREVIOUS);
+    for (int i = 0; i < 3; i++) {
+        sh->themes.layout = i;
+        ui_shell_render(sh, fb);
+        char path[512];
+        snprintf(path, sizeof path, "%s/picker-%d.png", dir, i);
+        assert(save_fb_png(path, fb));
+    }
+    ui_shell_handle_key(sh, UI_KEY_PLAY);
+    ui_shell_adjust(sh, UI_THEME_DAY);
+    ui_shell_render(sh, fb);
+    char path[512];
+    snprintf(path, sizeof path, "%s/customize.png", dir);
+    assert(save_fb_png(path, fb));
     return 0;
 }
 
@@ -395,6 +428,12 @@ static uint8_t selected_speed;
 
 static int speed_panel(struct rv_panel *p, int event, int arg) {
     return ui_speed_panel(p, event, arg, &selected_speed);
+}
+
+static ui_book_prefs_t book_prefs;
+
+static int book_panel(struct rv_panel *p, int event, int arg) {
+    return ui_book_panel(p, event, arg, &book_prefs);
 }
 
 int main(int argc, char **argv) {
@@ -463,14 +502,14 @@ int main(int argc, char **argv) {
     } looks[] = {
         {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, 0, "settings_appearance"},
         {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_LANGUAGE, 0, "settings_language"},
-        {UI_PRESET_ORIGINAL, UI_SCREEN_APPEARANCE, UI_APPEARANCE_PRESET, 0, "appearance_original"},
-        {UI_PRESET_OCEAN, UI_SCREEN_APPEARANCE, UI_APPEARANCE_ACCENT, 0, "appearance_ocean"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_APPEARANCE, 0, 0, "appearance_original"},
+        {UI_PRESET_OCEAN, UI_SCREEN_APPEARANCE, UI_THEME_NIGHT, 0, "appearance_ocean"},
         {UI_PRESET_OCEAN, UI_SCREEN_NOW_PLAYING, 0, 0, "ocean_blur"},
-        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_APPEARANCE_MODE, 0, "appearance_paper"},
+        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_THEME_MODE, 0, "appearance_paper"},
         {UI_PRESET_PAPER, UI_SCREEN_NOW_PLAYING, 0, 0, "paper_solid"},
         {UI_PRESET_PAPER, UI_SCREEN_ALBUMS, 6, 0, "paper_albums"},
         {UI_PRESET_PAPER, UI_SCREEN_COVER_FLOW, 3, 0, "paper_cover_flow"},
-        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_APPEARANCE_CONTRAST, 1, "high_contrast"},
+        {UI_PRESET_PAPER, UI_SCREEN_APPEARANCE, UI_THEME_CONTRAST, 1, "high_contrast"},
         {UI_PRESET_OCEAN, UI_SCREEN_SONGS, 3, 1, "high_contrast_songs"},
         {UI_PRESET_DUSK, UI_SCREEN_HOME, 2, 0, "dusk_home"},
         {UI_PRESET_BLOSSOM, UI_SCREEN_MUSIC, 1, 0, "blossom_music"},
@@ -626,10 +665,37 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/playback_speed.png", out_dir);
     assert(save_fb_png(path, &fb));
     assert(ui_panel_event(&sh, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE);
+
+    ui_track_t book = {.title = "The Glass Coast", .artist = "Nora Vale", .duration_sec = 10800};
+    ui_album_t volume = {.title = book.title, .track_count = 1, .art_w = ART_SIZE, .art_h = ART_SIZE};
+    spoken.tracks = &book;
+    spoken.albums = &volume;
+    spoken.album_count = 0;
+    spoken.total_albums = 1;
+    sh.playback.elapsed_sec = 4967;
+    sh.playback.book = (ui_book_status_t){
+        .active = 1, .number = 6, .count = 14, .title = "Across the Narrows",
+        .elapsed_sec = 287, .duration_sec = 756
+    };
+    ui_shell_render(&sh, &fb);
+    snprintf(path, sizeof path, "%s/audiobook_no_cover.png", out_dir);
+    assert(save_fb_png(path, &fb));
+    volume.art_pixels = g_art_emerald;
+    ui_shell_render(&sh, &fb);
+    snprintf(path, sizeof path, "%s/audiobook_cover.png", out_dir);
+    assert(save_fb_png(path, &fb));
+
+    book_prefs = sh.settings.books;
+    assert(ui_panel_open(&sh, book_panel, 0) == RV_PANEL_OK);
+    ui_shell_adjust(&sh, 2); /* Progress Bar */
+    ui_shell_render(&sh, &fb);
+    snprintf(path, sizeof path, "%s/audiobook_settings.png", out_dir);
+    assert(save_fb_png(path, &fb));
+    assert(ui_panel_event(&sh, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE);
     sh.lib = &lib;
 
     /* Also verify untagged Now Playing uses #000000 backdrop + #1C1C1C placeholder */
-    sh.playback.track_index = 14;
+    sh.playback = (ui_playback_t){.track_index = 14, .elapsed_sec = 142};
     ui_shell_render(&sh, &fb);
     assert(pixels[235 * UI_FB_W + 5] == UI_COL_BLACK);
     assert(pixels[60 * UI_FB_W + 30] == UI_COL_PLACEHOLDER);
@@ -668,12 +734,14 @@ int main(int argc, char **argv) {
         int n = i - STANDARD_SCENES;
         ui_shell_init(&sh, &lib);
         ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-        for (int j = 0; j < looks[n].preset; ++j) ui_shell_handle_key(&sh, UI_KEY_SELECT);
-        if (looks[n].high_contrast) {
-            ui_shell_adjust(&sh, UI_APPEARANCE_CONTRAST);
-            ui_shell_handle_key(&sh, UI_KEY_SELECT);
-        }
+        ui_shell_adjust(&sh, looks[n].preset);
+        ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        if (looks[n].preset == UI_PRESET_PAPER) ui_shell_handle_key(&sh, UI_KEY_PREVIOUS);
+        if (looks[n].preset == UI_PRESET_OCEAN) sh.themes.options[UI_PRESET_OCEAN].blur = 1;
+        sh.settings.appearance.high_contrast = looks[n].high_contrast;
         ui_shell_goto(&sh, looks[n].screen, -1);
+        if (looks[n].screen == UI_SCREEN_APPEARANCE && looks[n].row)
+            ui_shell_handle_key(&sh, UI_KEY_PLAY);
         ui_shell_adjust(&sh, looks[n].row);
         if (looks[n].screen == UI_SCREEN_COVER_FLOW) {
             ui_shell_tick(&sh, UINT32_MAX);
@@ -704,9 +772,9 @@ int main(int argc, char **argv) {
     assert(fb_hash(&fb) == hashes[0]);
 
     ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-    ui_shell_adjust(&sh, UI_APPEARANCE_MODE);
-    ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    ui_shell_adjust(&sh, UI_APPEARANCE_CONTRAST - UI_APPEARANCE_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_PREVIOUS);
+    ui_shell_handle_key(&sh, UI_KEY_PLAY);
+    ui_shell_adjust(&sh, UI_THEME_CONTRAST);
     for (int contrast = 0; contrast <= 1; ++contrast) {
         if (contrast) ui_shell_handle_key(&sh, UI_KEY_SELECT);
         ui_shell_render(&sh, &fb);
@@ -715,6 +783,6 @@ int main(int argc, char **argv) {
         assert(save_fb_png(path, &fb));
     }
 
-    printf("sim_main: ALL assertions passed; %d 320x240 PNGs written to %s\n", SCENES + 5, out_dir);
+    printf("sim_main: ALL assertions passed; %d 320x240 PNGs written to %s\n", SCENES + 8, out_dir);
     return 0;
 }

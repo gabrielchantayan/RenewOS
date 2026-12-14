@@ -34,6 +34,7 @@
 #include "catalog_status.h"
 #include "music_tools.h"
 #include "style.h"
+#include "theme_storage.h"
 #include "ui_font.h"
 #include "volume.h"
 #include "display.h"
@@ -177,11 +178,13 @@ static void release_resources(void)
     g_open = 0;
     if (g_shell.panel_fn)
         ui_panel_event(&g_shell, RV_PANEL_DISPOSE, 0);
+    book_close();
     if (was_open && g_db_mounted) {
         audio_close();
         listening_close();
     }
     if (was_open) style_close();
+    theme_close(&g_shell);
     destination = STAY;
     renew_language_close();
     if (g_idle_suspended && NowPlayingModel_Instance &&
@@ -314,7 +317,7 @@ static void load_library_db(void)
                       (stats.partial & ~RV_SHARED_PARTIAL_CACHE)) ? "Partial library" : NULL;
 }
 
-static enum display_change sync_live_status(uint32_t now, ui_overlay_t overlay)
+static enum display_change sync_live_status(uint32_t now, ui_overlay_t overlay, int allow_read)
 {
     ui_playback_t next = g_shell.playback;
     ui_status_t status = g_shell.status;
@@ -347,8 +350,21 @@ static enum display_change sync_live_status(uint32_t now, ui_overlay_t overlay)
             status.minute = min;
         }
     }
+    unsigned old_mode = g_shell.settings.appearance.light;
     g_shell.settings.appearance.light = scheduled_light(status.hour);
-    return display_player(&g_shell, next, status);
+    enum display_change change = display_player(&g_shell, next, status);
+    if (old_mode != g_shell.settings.appearance.light && change < DISPLAY_FRAME) change = DISPLAY_FRAME;
+    if (ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING) {
+        /* Publish the track ID first: native chapter lookup verifies the live item. */
+        book_update(&g_shell.playback, allow_read && cfw_disk_idle());
+        const ui_book_status_t *book = &g_shell.playback.book;
+        if (change < DISPLAY_FRAME && book->number != next.book.number)
+            change = DISPLAY_FRAME;
+        else if (change == DISPLAY_NONE && (book->elapsed_sec != next.book.elapsed_sec ||
+                                            book->duration_sec != next.book.duration_sec))
+            change = DISPLAY_PROGRESS;
+    }
+    return change;
 }
 
 static void flush_boot_ring(void)
@@ -503,7 +519,7 @@ static void wheel_changed(uint32_t now)
 
 static void refresh_player(uint32_t now, ui_overlay_t overlay, int wheel)
 {
-    enum display_change change = sync_live_status(now, overlay);
+    enum display_change change = sync_live_status(now, overlay, !wheel);
     if (change == DISPLAY_TRACK)
         update_art();
     int expired = g_shell.notice && now - g_notice_at >= 2500000u;
@@ -664,6 +680,7 @@ static void on_tick(void *arg)
          active == UI_SCREEN_GENRE_TRACKS || active == UI_SCREEN_PLAYLISTS ||
          active == UI_SCREEN_PLAYLIST_TRACKS || active == UI_SCREEN_COVER_FLOW)) {
         ui_shell_shortcut(&g_shell, UI_SHORTCUT_NOW_PLAYING);
+        sync_live_status(now, UI_OVERLAY_NONE, 1);
         update_art();
         redraw();
     }
@@ -859,23 +876,44 @@ int panel_speed(struct rv_panel *p, int event, int arg)
     return result;
 }
 
+static int panel_book_settings(struct rv_panel *p, int event, int arg)
+{
+    ui_book_prefs_t prefs = g_shell.settings.books;
+    int result = ui_book_panel(p, event, arg, &prefs);
+    if (event == RV_PANEL_SELECT && result == RV_PANEL_OK) {
+        if (rv_setting_write(g_self, KEY_BOOKS, RV_SETTING_TYPE_BLOB, &prefs, sizeof prefs) != RV_OK)
+            return RV_PANEL_UNAVAILABLE;
+        g_shell.settings.books = prefs;
+    }
+    return result;
+}
+
 static void load_settings(void)
 {
     ui_settings_t *s = &g_shell.settings;
     /* Reads truncate to capacity. Request one extra byte to reject longer records. */
-    uint8_t appearance[sizeof(s->appearance) + 1];
-    unsigned bytes = rv_setting_read(g_self, KEY_APPEARANCE, appearance, sizeof appearance);
-    ui_shell_load_appearance(&g_shell, appearance, bytes);
-    g_manual_light = s->appearance.light;
+    unsigned bytes;
+    int installed = theme_open(&g_shell);
+    g_manual_light = g_shell.themes.options[g_shell.themes.active].menu_light;
     g_return_delay = rv_setting_get_int(g_self, KEY_RETURN_DELAY);
     if (g_return_delay >= RV_COUNT(return_seconds)) g_return_delay = 0;
     g_schedule = rv_setting_get_int(g_self, KEY_SCHEDULE);
     if (g_schedule >= RV_COUNT(schedules)) g_schedule = 0;
+    if (installed) {
+        if (g_schedule && rv_setting_set_int(g_self, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
+        style_reset();
+        if (theme_save(&g_shell)) rv_setting_flush();
+    }
+    g_shell.themes.automatic = g_schedule != 0;
+    theme_prepare(&g_shell);
     s->reduce_motion = rv_setting_get_int(g_self, KEY_REDUCE_MOTION) == 1;
     uint8_t rate[2];
     s->spoken_quarters = rv_setting_read(g_self, KEY_SPOKEN_RATE, rate, sizeof rate) == 1 &&
                          ui_rate_label(rate[0]) ? rate[0] : 4;
     spoken_rate(s->spoken_quarters);
+    uint8_t books[sizeof(s->books) + 1];
+    bytes = rv_setting_read(g_self, KEY_BOOKS, books, sizeof books);
+    ui_shell_load_books(&g_shell, books, bytes);
     uint8_t shortcuts[sizeof(s->shortcuts) + 1];
     bytes = rv_setting_read(g_self, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
     ui_shell_load_shortcuts(&g_shell, shortcuts, bytes);
@@ -981,13 +1019,13 @@ static void on_open(const struct rv_context *ctx)
                          Clock_GetMicroseconds(), g_lib.track_count);
 
     ui_shell_init(&g_shell, &g_lib);
+    style_open();
     load_settings();
     sync_sorting();
     if (g_db_mounted) {
         listening_open();
         audio_open();
     }
-    style_open();
     /* Music and transport take precedence. A missing art worker uses the
      * ordinary themed placeholders, never a failed or empty catalog. */
     if (g_lib.total_albums) {
@@ -1012,7 +1050,7 @@ static void on_open(const struct rv_context *ctx)
     g_shell.random_state = now;
     g_last_input = now;
     g_status_at = now - 1000000u;
-    sync_live_status(now, UI_OVERLAY_NONE);
+    sync_live_status(now, UI_OVERLAY_NONE, 1);
     renew_boot_ring_push(&g_boot_ring, BOOT_STAGE_UI,
                          Clock_GetMicroseconds(), g_art_worker ? 1u : 0u);
 
@@ -1103,8 +1141,13 @@ static void on_draw(const struct rv_context *ctx, int width, int height)
 static void screen_changed(void)
 {
     jump_cancel(&g_jump);
+    if (!theme_prepare(&g_shell)) notice("Theme artwork unavailable");
     if (ui_shell_screen(&g_shell) == UI_SCREEN_NOW_PLAYING)
-        sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE);
+        sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 1);
+    else if (g_shell.panel_fn != panel_book_chapters) {
+        book_close();
+        g_shell.playback.book = (ui_book_status_t){0};
+    }
     update_art();
     redraw();
 }
@@ -1180,7 +1223,7 @@ static void panel_key(int event)
         clock_format();
         uint32_t now = Clock_GetMicroseconds();
         g_status_at = now - 1000000u;
-        sync_live_status(now, UI_OVERLAY_NONE);
+        sync_live_status(now, UI_OVERLAY_NONE, 1);
     }
     if (result == RV_PANEL_CLOSE) {
         rv_setting_flush();
@@ -1273,6 +1316,7 @@ static int panel_display(struct rv_panel *p, int event, int arg)
         else if (arg == 1) g_return_delay = next;
         else {
             g_schedule = next;
+            g_shell.themes.automatic = next != 0;
             g_shell.settings.appearance.light = scheduled_light(g_shell.status.hour);
         }
     }
@@ -1309,7 +1353,8 @@ static void select_row(void)
         static const rv_panel_fn screens[UI_SETTING_COUNT] = {
             [UI_SETTING_SLEEP] = panel_sleep, [UI_SETTING_DISPLAY] = panel_display,
             [UI_SETTING_STYLE] = panel_style, [UI_SETTING_AUDIO] = panel_audio,
-            [UI_SETTING_HEALTH] = panel_health, [UI_SETTING_AUDIOBOOKS] = panel_speed
+            [UI_SETTING_HEALTH] = panel_health, [UI_SETTING_SPEED] = panel_speed,
+            [UI_SETTING_AUDIOBOOKS] = panel_book_settings
         };
         if (screens[row]) {
             if (row == UI_SETTING_AUDIO && !g_db_mounted) notice(music_state());
@@ -1340,7 +1385,7 @@ static void select_row(void)
         if (ok) {
             ui_shell_handle_key(&g_shell, UI_KEY_MENU);
             ui_shell_handle_key(&g_shell, UI_KEY_MENU);
-            sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE);
+            sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 1);
             update_art();
         }
         notice(ok ? (context ? "Queued" : "Added to playlist") : "Cannot add selection");
@@ -1427,19 +1472,6 @@ static void select_row(void)
         if (memcmp(&previous, menus, sizeof previous) &&
             rv_setting_write(g_self, KEY_MENUS, RV_SETTING_TYPE_BLOB, menus, sizeof *menus) != RV_OK)
             notice("Could not save menu");
-    } else if (screen == UI_SCREEN_APPEARANCE) {
-        ui_appearance_t saved = g_shell.settings.appearance;
-        if (row == UI_APPEARANCE_PRESET || row == UI_APPEARANCE_ACCENT) style_reset_palette();
-        if (row == UI_APPEARANCE_RESET) style_reset();
-        if (row == UI_APPEARANCE_MODE || row == UI_APPEARANCE_RESET) {
-            if (g_schedule && rv_setting_set_int(g_self, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
-        }
-        if (row == UI_APPEARANCE_MODE || row == UI_APPEARANCE_PRESET || row == UI_APPEARANCE_RESET)
-            g_manual_light = saved.light;
-        saved.light = g_manual_light;
-        if (rv_setting_write(g_self, KEY_APPEARANCE, RV_SETTING_TYPE_BLOB, &saved, sizeof saved) != RV_OK)
-            notice("Could not save appearance");
-        g_shell.settings.appearance.light = scheduled_light(g_shell.status.hour);
     } else if (screen == UI_SCREEN_CLICK_WHEEL) {
         const ui_wheel_prefs_t *w = &g_shell.settings.wheel;
         if (rv_setting_write(g_self, KEY_WHEEL, RV_SETTING_TYPE_BLOB, w, sizeof *w) != RV_OK)
@@ -1484,6 +1516,15 @@ static void hold_button(ui_screen_t screen, unsigned button)
         enter_panel(panel_song, g_shell.playback.track_index);
         return;
     }
+    if (action == UI_SHORTCUT_CONTEXT && screen == UI_SCREEN_NOW_PLAYING &&
+        g_shell.settings.books.hold_chapters && g_shell.playback.book.active) {
+        sync_live_status(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 1);
+        if (g_shell.playback.book.active)
+            enter_panel(panel_book_chapters, g_shell.playback.track_index);
+        else
+            screen_changed();
+        return;
+    }
     if (!ui_shell_shortcut(&g_shell, action))
         return;
     leave_settings(screen);
@@ -1491,6 +1532,40 @@ static void hold_button(ui_screen_t screen, unsigned button)
         view_queue(1);
     else if (ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
         sync_scrobbling(0);
+    screen_changed();
+}
+
+/* Picker controls must never start playback, skip a track or enter seek. */
+static void theme_button(unsigned button)
+{
+    ui_key_t key;
+    switch (button) {
+    case RV_BUTTON_MENU: key = UI_KEY_MENU; break;
+    case RV_BUTTON_CENTER: key = UI_KEY_SELECT; break;
+    case RV_BUTTON_PLAY: key = UI_KEY_PLAY; break;
+    case RV_BUTTON_PREVIOUS: key = UI_KEY_PREVIOUS; break;
+    case RV_BUTTON_NEXT: key = UI_KEY_NEXT; break;
+    default: return;
+    }
+    ui_themes_t *t = &g_shell.themes;
+    int apply = key == UI_KEY_SELECT && !t->custom;
+    int edit = !t->preview && (key == UI_KEY_SELECT || key == UI_KEY_PREVIOUS || key == UI_KEY_NEXT);
+    ui_shell_handle_key(&g_shell, key);
+    if (edit) {
+        if (apply || t->candidate == t->active) {
+            if (apply || (key == UI_KEY_SELECT && t->row == UI_THEME_RESET)) style_reset();
+            else if (key == UI_KEY_SELECT && (t->row == UI_THEME_DAY || t->row == UI_THEME_NIGHT))
+                style_reset_palette();
+            if (apply || key != UI_KEY_SELECT || t->row == UI_THEME_MODE || t->row == UI_THEME_RESET ||
+                (t->row == UI_THEME_BACKDROP && ui_theme_get(t, t->active)->image >= 0)) {
+                if (g_schedule && rv_setting_set_int(g_self, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
+                t->automatic = g_schedule != 0;
+                g_manual_light = t->options[t->active].menu_light;
+            }
+        }
+        if (!theme_save(&g_shell)) notice("Could not save appearance");
+    }
+    if (ui_shell_screen(&g_shell) != UI_SCREEN_APPEARANCE) leave_settings(UI_SCREEN_APPEARANCE);
     screen_changed();
 }
 
@@ -1577,6 +1652,10 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
         if (input->kind == RV_INPUT_LONG_PRESS) {
             if (g_jump.dir) return 1;
             hold_button(screen, input->button);
+            return 1;
+        }
+        if (screen == UI_SCREEN_APPEARANCE) {
+            theme_button(input->button);
             return 1;
         }
         switch (input->button) {
@@ -1699,6 +1778,7 @@ static void settings_changed(uint16_t key)
     }
     style_close();
     style_open();
+    theme_close(&g_shell);
     g_shell.settings.shuffle = 0;
     g_shell.settings.repeat = 2;
     g_shell.settings.wheel = UI_WHEEL_DEFAULTS;

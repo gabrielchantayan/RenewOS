@@ -119,6 +119,17 @@ def _stage(repo, destination, pin, members=(), overlays=(), extra_patches=()):
 
 
 def stage(repo, destination):
+    if repo == "installer":
+        from theme_catalog import stage_themes
+
+        source = _stage(
+            repo,
+            destination,
+            SOURCES[repo],
+            extra_patches=("patches/installer/themes.patch",),
+        )
+        stage_themes(source)
+        return source
     return _stage(repo, destination, SOURCES[repo])
 
 

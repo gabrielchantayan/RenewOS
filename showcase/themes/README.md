@@ -2,7 +2,9 @@
 
 [RenewOS](../../README.md) · [Screenshots](../renewos/README.md)
 
-Choose **Settings → Appearance → Preset**. For grayscale, use **Original** with the **Neutral** accent.
+Choose **Settings → Appearance**. Scroll to browse, press Previous for Light or Next for Dark, and press Center to apply. Press Play to customize the highlighted theme. Center cycles a setting, Play previews it, and Menu returns. Choose Carousel, Grid, or List under Picker.
+
+Landscapes use scenery with separate player and menu modes. Originals share a mode and offer Solid or Blur. Both support Poster and Split, named light and dark accents, compact rows and Fill or Tint highlights. The installer can create a custom theme from a preset and an optional image. Keep the current theme when upgrading to preserve your choices.
 
 [Original](#original) · [Ocean](#ocean) · [Paper](#paper) · [Dusk](#dusk) · [Blossom](#blossom) · [Grove](#grove) · [Glacier](#glacier) · [Ember](#ember) · [Lagoon](#lagoon)
 

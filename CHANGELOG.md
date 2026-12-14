@@ -5,6 +5,12 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Appearance** now includes 18 landscapes and nine originals. Press Play to customize a theme or preview its settings. Choose or create a theme in the installer.
+
+- In **Settings → Audiobooks**, choose author groups or all books, show completion, switch between chapter and book progress, show chapter details and hide missing covers. Hold Center in Now Playing to jump to a chapter or file.
+
 ## [2.0] - 2026-12-14
 
 ### Added

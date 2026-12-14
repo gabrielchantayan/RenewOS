@@ -50,7 +50,10 @@ RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch 
 
 On first boot or upgrade, RenewOS creates missing `/Music`, `/Audiobooks`, `/Podcasts`, `/Playlists` and `/Recordings` folders at the root. Existing folders and files stay in place. Rockbox scan paths and ignore markers still apply.
 
-- **Audiobooks:** Try `/Audiobooks/Author/Book/01.mp3` or an unprotected M4B. Browse by author and book, then choose a file or embedded chapter. Press **Play** on a book to continue.
+- **Audiobooks:** Try `/Audiobooks/Author/Book/01.mp3` or an unprotected M4B. Choose a file or embedded chapter, or press **Play** on a book to continue.
+- **Settings → Audiobooks:** Browse by **Author** or choose **All Books** for one alphabetical list. **Show Completion** displays progress beside each book. If file lengths are missing, a partially played book shows **In Progress** instead of a percentage.
+- **Now Playing:** **Progress Bar** switches the bar and both times between **Chapter** and **Book**. **Chapter Info** shows the current number and title when available. Files count as chapters in a multi-file book without chapter markers. A single file without markers keeps its usual progress bar. **Missing Cover** hides or shows the placeholder, not actual covers.
+- **Chapter navigation:** Hold **Center** in Now Playing, scroll to a chapter and press **Center** or **Play** to jump. **Menu** returns without seeking. If a book has both files and embedded chapters, **Book Files** switches to the file list. Set **Hold Center** to **Queue** to restore the queue shortcut. Custom Button Shortcuts take priority.
 - **Podcasts:** Put episodes in `/Podcasts/Show/`. Open a show to see episodes newest first when dates are available. Both libraries remember progress without listening history.
 - **Playback Speed:** Press **Center** twice in Now Playing, or open **Settings → Playback Speed**. Choose 0.5× to 2× in 0.25× steps. The choice applies to books and podcasts, not songs.
 
@@ -58,7 +61,7 @@ On first boot or upgrade, RenewOS creates missing `/Music`, `/Audiobooks`, `/Pod
 
 - **Now Playing:** Album art, lossless badge, elapsed and remaining time. Turn the wheel for volume. Press **Center** first to seek.
 - **Play Mode:** Stop after one album or continue to the next. Shuffle songs or albums. Repeat one or all.
-- **Queue:** Open from Home or hold **Center** in Now Playing. Select a track to jump to it. Hold **Center** to remove any track except the current one.
+- **Queue:** Open from Home or hold **Center** in Now Playing (except when assigned to audiobook chapters). Select a track to jump to it. Hold **Center** to remove any track except the current one.
 - **Song Options:** Hold **Center** on a song, or choose **Explore → Current Song**. Open its album or artist, check file details, mark it as a favorite, or view lyrics and chapters when available.
 - **Saved Playlists:** Save a queue, including repeats and your position. Manage your lists in **Explore → Saved Playlists**. [Transfer playlists](tools/renew_playlists.py) as M3U8 without moving the songs.
 
@@ -79,7 +82,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
   <img src="showcase/simulator/ember-settings.png" width="32%" alt="Ember settings in the simulator">
 </p>
 
-- **Appearance:** [Nine themes](showcase/themes/README.md), eleven accents, light or dark mode and high contrast. Use a solid background or blurred album art in Now Playing.
+- **Appearance:** Browse [18 landscapes and nine originals](showcase/themes/README.md). Center applies a theme. Press Play to customize, Center to change a setting, Play to preview, and Menu to go back. Landscapes can use different light and dark modes for menus and Now Playing. You can also create a theme with your own artwork in the installer.
 - **Menus:** Customize or reset Home and Music separately. Settings stays on Home. Music keeps at least one item.
 - **Language:** Set both interfaces together. Armenian (Հայերեն) changes only RenewOS.
 - **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.

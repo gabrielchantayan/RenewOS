@@ -32,12 +32,23 @@ static const char *group_name(unsigned group)
     return rdb_str(shelf.db, shelf.db->albums[album].name_off);
 }
 
+static unsigned group_base(void)
+{
+    return shelf.authors ? shelf.authors[shelf.author] : 0;
+}
+
 static void list_groups(struct rv_panel *p)
 {
+    unsigned base = group_base();
     shelf.page = GROUPS;
-    p->count = shelf.podcast ? shelf.group_count :
-               (unsigned)shelf.authors[shelf.author + 1] - shelf.authors[shelf.author];
-    p->selected = shelf.group - (shelf.podcast ? 0 : shelf.authors[shelf.author]);
+    p->count = (shelf.authors ? shelf.authors[shelf.author + 1] : shelf.group_count) - base;
+    p->selected = shelf.group - base;
+}
+
+static void album_files(uint16_t *ids, const struct rdb_album *album, unsigned base)
+{
+    unsigned first = base + album->first_track_idx;
+    for (unsigned i = 0; i < album->track_count; ++i) ids[i] = first + i;
 }
 
 static int open_shelf(struct rv_panel *p, int podcast)
@@ -49,38 +60,38 @@ static int open_shelf(struct rv_panel *p, int podcast)
     if (db && db->track_count) {
         unsigned base = music_count(), used = 0, author = RDB_INVALID_ID;
         unsigned flag = podcast ? RDB_ALBUM_FLAG_PODCAST : RDB_ALBUM_FLAG_AUDIOBOOK;
+        int grouped = !podcast && !music_shell()->settings.books.flat;
         unsigned words = db->track_count + db->album_count + 1;
-        if (!podcast) words += db->album_artist_count + 1;
+        if (grouped) words += db->album_artist_count + 1;
         shelf.files = rv_alloc(g_self, words * sizeof *shelf.files);
         if (!shelf.files) return RV_PANEL_UNAVAILABLE;
         shelf.groups = shelf.files + db->track_count;
-        shelf.authors = shelf.groups + db->album_count + 1;
+        if (grouped) shelf.authors = shelf.groups + db->album_count + 1;
         for (unsigned i = 0; i < db->album_count; ++i) {
-            const struct rdb_album *a = &db->albums[podcast ? i : db->album_artist_albums[i]];
+            const struct rdb_album *a = &db->albums[grouped ? db->album_artist_albums[i] : i];
             if (!(a->flags & flag)) continue;
             unsigned start = used;
-            for (unsigned j = a->first_track_idx; j < a->first_track_idx + a->track_count; ++j)
-                shelf.files[used++] = base + j;
+            album_files(shelf.files + start, a, base);
+            used += a->track_count;
             /* Episode credits can change from guest to guest within a show. */
             if (podcast && shelf.group_count &&
                 !rdb_strcasecmp_utf8(group_name(shelf.group_count - 1), rdb_str(db, a->name_off)))
                 continue;
-            if (!podcast && author != a->album_artist_id) {
+            if (grouped && author != a->album_artist_id) {
                 author = a->album_artist_id;
                 shelf.authors[shelf.author_count++] = shelf.group_count;
             }
             shelf.groups[shelf.group_count++] = start;
         }
         shelf.groups[shelf.group_count] = used;
-        if (!podcast) shelf.authors[shelf.author_count] = shelf.group_count;
+        if (grouped) shelf.authors[shelf.author_count] = shelf.group_count;
     }
     if (!shelf.group_count) {
-        if (shelf.files) rv_free(g_self, shelf.files);
-        shelf.files = NULL;
+        close_shelf();
         p->flags = RV_PANEL_READONLY | RV_PANEL_TEXT;
         p->count = 3;
-    } else if (podcast) list_groups(p);
-    else p->count = shelf.author_count;
+    } else if (shelf.authors) p->count = shelf.author_count;
+    else list_groups(p);
     return RV_PANEL_OK;
 }
 
@@ -121,21 +132,50 @@ static int natural(const char *a, const char *b)
 
 static int before(unsigned a, unsigned b, const void *ctx)
 {
-    (void)ctx;
+    int podcast = *(const int *)ctx;
     const struct rdb_track *x = music_track(a), *y = music_track(b);
-    if (shelf.podcast) {
+    if (podcast) {
         unsigned dx = rdb_published(x), dy = rdb_published(y);
         if (dx != dy) return dx > dy;
     }
     unsigned dx = x->disc_number ? x->disc_number : 1;
     unsigned dy = y->disc_number ? y->disc_number : 1;
-    if (dx != dy) return shelf.podcast ? dx > dy : dx < dy;
+    if (dx != dy) return podcast ? dx > dy : dx < dy;
     if (x->track_number != y->track_number) {
         if (!x->track_number || !y->track_number) return x->track_number != 0;
-        return shelf.podcast ? x->track_number > y->track_number : x->track_number < y->track_number;
+        return podcast ? x->track_number > y->track_number : x->track_number < y->track_number;
     }
     int d = natural(filename(a), filename(b));
-    return d ? (shelf.podcast ? d > 0 : d < 0) : a < b;
+    return d ? (podcast ? d > 0 : d < 0) : a < b;
+}
+
+static unsigned sort_from(uint16_t *ids, unsigned n, unsigned id, int podcast)
+{
+    browse_sort_ids(ids, n, before, &podcast);
+    for (unsigned i = 0; i < n; ++i)
+        if (ids[i] == id) return i;
+    return n;
+}
+
+uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected)
+{
+    const struct rdb *db = spoken_db();
+    unsigned base = music_count();
+    if (!db || id - base >= db->track_count) return NULL;
+    const struct rdb_track *t = music_track(id);
+    if (!(t->flags & RDB_TRACK_FLAG_AUDIOBOOK)) return NULL;
+    const struct rdb_album *a = &db->albums[t->album_id];
+    uint16_t *ids = rv_alloc(g_self, a->track_count * sizeof *ids);
+    if (!ids) return NULL;
+    album_files(ids, a, base);
+    unsigned at = sort_from(ids, a->track_count, id, 0);
+    if (at == a->track_count) {
+        rv_free(g_self, ids);
+        return NULL;
+    }
+    *count = a->track_count;
+    *selected = at;
+    return ids;
 }
 
 static int play(uint16_t *ids, unsigned count, unsigned selected, uint32_t ms)
@@ -169,7 +209,7 @@ static int enter_group(struct rv_panel *p, unsigned index, int start)
     shelf.group = index;
     unsigned at = shelf.groups[index], n = shelf.groups[index + 1] - at;
     uint16_t *ids = shelf.files + at;
-    browse_sort_ids(ids, n, before, NULL);
+    browse_sort_ids(ids, n, before, &shelf.podcast);
     unsigned selected = resume_index(ids, n);
     if (start) return play(ids, n, selected, UINT32_MAX);
     if (!shelf.podcast && n == 1) {
@@ -193,21 +233,23 @@ int spoken_play_from(unsigned id)
 {
     const struct rdb_track *t = music_track(id);
     if (!t || !(t->flags & RDB_TRACK_FLAG_SPOKEN)) return 0;
+    if (t->flags & RDB_TRACK_FLAG_AUDIOBOOK) {
+        unsigned count, selected;
+        uint16_t *ids = book_files(id, &count, &selected);
+        if (!ids) return 0;
+        int started = player_start_spoken(ids, count, selected);
+        rv_free(g_self, ids);
+        return started;
+    }
     struct rv_panel p;
-    int podcast = (t->flags & RDB_TRACK_FLAG_PODCAST) != 0;
-    if (open_shelf(&p, podcast) != RV_PANEL_OK) return 0;
+    if (open_shelf(&p, 1) != RV_PANEL_OK) return 0;
     int started = 0;
     for (unsigned i = 0; i < shelf.group_count; ++i) {
+        if (rdb_strcasecmp_utf8(group_name(i), rdb_str(shelf.db, t->album_off))) continue;
         unsigned at = shelf.groups[i], n = shelf.groups[i + 1] - at;
-        if (podcast ? rdb_strcasecmp_utf8(group_name(i), rdb_str(shelf.db, t->album_off)) :
-                      music_track(shelf.files[at])->album_id != t->album_id) continue;
         uint16_t *ids = shelf.files + at;
-        browse_sort_ids(ids, n, before, NULL);
-        for (unsigned j = 0; j < n; ++j)
-            if (ids[j] == id) {
-                started = player_start_spoken(ids, n, j);
-                break;
-            }
+        unsigned selected = sort_from(ids, n, id, 1);
+        if (selected < n) started = player_start_spoken(ids, n, selected);
         break;
     }
     close_shelf();
@@ -233,17 +275,58 @@ static void file_row(struct rv_panel *p, unsigned id)
     }
 }
 
-static const char *author_name(unsigned row)
+static const char *group_author(unsigned group)
 {
-    const struct rdb_track *t = music_track(shelf.files[shelf.groups[shelf.authors[row]]]);
+    const struct rdb_track *t = music_track(shelf.files[shelf.groups[group]]);
     const char *name = rdb_str(shelf.db, shelf.db->album_artists[t->album_artist_id].name_off);
     return !strcmp(name, "Unknown Artist") ? ui_tr("Unknown Author") : name;
 }
 
+/* Weight the saved position of each file by its actual length. A missing
+ * duration makes the ratio unknowable, but not the two endpoints. */
+static const char *completion(unsigned group)
+{
+    static char percent[5];
+    uint64_t elapsed = 0, total = 0;
+    int started = 0, finished = 1, missing = 0;
+    for (unsigned i = shelf.groups[group]; i < shelf.groups[group + 1]; ++i) {
+        unsigned id = shelf.files[i];
+        struct spoken_progress pos = progress_get(id);
+        unsigned length = music_track(id)->duration_ms;
+        if (!length) missing = 1;
+        if (pos.played || pos.seconds) started = 1;
+        if (!pos.played) finished = 0;
+        if (missing && started && !finished) return ui_tr("In Progress");
+        uint64_t ms = (uint64_t)pos.seconds * 1000;
+        elapsed += pos.played || ms > length ? length : ms;
+        total += length;
+    }
+    if (!started) return "0%";
+    if (finished) return "100%";
+    rv_format(percent, sizeof percent, "%u%%", (unsigned)(elapsed * 100 / total));
+    return percent;
+}
+
+static void group_row(struct rv_panel *p, unsigned group)
+{
+    const char *title = group_name(group);
+    p->label = title;
+    if (shelf.podcast) return;
+    /* In title order namesakes are adjacent, but still separate albums. */
+    if (!shelf.authors &&
+        ((group && !rdb_strcasecmp_utf8(title, group_name(group - 1))) ||
+         (group + 1 < shelf.group_count && !rdb_strcasecmp_utf8(title, group_name(group + 1))))) {
+        static char label[256];
+        rv_format(label, sizeof label, "%s (%s)", title, group_author(group));
+        p->label = label;
+    }
+    if (music_shell()->settings.books.completion) p->value = completion(group);
+}
+
 static unsigned initial(unsigned row)
 {
-    if (shelf.page == AUTHORS) return browse_initial(author_name(row));
-    return browse_initial(group_name(row + (shelf.podcast ? 0 : shelf.authors[shelf.author])));
+    if (shelf.page == AUTHORS) return browse_initial(group_author(shelf.authors[row]));
+    return browse_initial(group_name(row + group_base()));
 }
 
 int spoken_jump_delta(const struct rv_panel *p, int dir)
@@ -274,7 +357,7 @@ static int panel(struct rv_panel *p, int event, int arg, int podcast)
         if (shelf.page == FILES || shelf.page == CHAPTERS) {
             if (shelf.page == CHAPTERS) release_chapters();
             list_groups(p);
-        } else if (shelf.page == GROUPS && !podcast) {
+        } else if (shelf.page == GROUPS && shelf.authors) {
             shelf.page = AUTHORS;
             p->count = shelf.author_count;
             p->selected = shelf.author;
@@ -294,15 +377,15 @@ static int panel(struct rv_panel *p, int event, int arg, int podcast)
     } else if (shelf.page == AUTHORS) {
         unsigned group = shelf.authors[arg];
         if (event == RV_PANEL_ROW) {
-            p->label = author_name(arg);
+            p->label = group_author(group);
         } else {
             shelf.author = arg;
             shelf.group = group;
             list_groups(p);
         }
     } else if (shelf.page == GROUPS) {
-        unsigned index = arg + (podcast ? 0 : shelf.authors[shelf.author]);
-        if (event == RV_PANEL_ROW) p->label = group_name(index);
+        unsigned index = arg + group_base();
+        if (event == RV_PANEL_ROW) group_row(p, index);
         else return enter_group(p, index, event == RV_PANEL_PLAY);
     } else {
         unsigned at = shelf.groups[shelf.group];

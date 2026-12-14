@@ -11,7 +11,7 @@
 #include "../../../payload/usb_mode.h"
 #endif
 
-/* Only the open panel owns a chapter list. Keep times in milliseconds;
+/* The UI task owns one chapter list. Keep times in milliseconds;
  * whole seconds at the right are only for display. */
 struct chapter {
     uint32_t ms;
@@ -377,16 +377,31 @@ int read_chapters(int id)
     return chapters.count;
 }
 
+/* Upper bound: an exact start belongs to the new chapter. */
+unsigned chapter_number(uint32_t elapsed_ms)
+{
+    unsigned lo = 0, hi = chapters.count;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (chapters.rows[mid].ms <= elapsed_ms) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+const char *chapter_title(unsigned index)
+{
+    return chapters.rows[index].title[0] ? chapters.rows[index].title : NULL;
+}
+
 static int open_chapters(struct rv_panel *p, int id)
 {
     if (read_chapters(id == music_shell()->playback.track_index ? id : -1) < 0)
         return RV_PANEL_UNAVAILABLE;
     p->flags = chapters.count ? 0 : RV_PANEL_READONLY;
     p->count = chapters.count ? chapters.count : 1;
-    p->selected = 0;
-    uint32_t elapsed = player_elapsed_ms();
-    for (unsigned i = 1; i < chapters.count && chapters.rows[i].ms <= elapsed; ++i)
-        p->selected = i;
+    unsigned number = chapter_number(player_elapsed_ms());
+    p->selected = number ? number - 1 : 0;
     return RV_PANEL_OK;
 }
 

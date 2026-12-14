@@ -74,7 +74,8 @@ $(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h ui/ui_shell.h | $
 $(TAG_TESTS): hal/renewos/tag_reader.c hal/renewos/tag_reader.h
 $(BROWSE_TESTS): hal/renewos/browse.c lib/renew_db.c lib/art_worker.c generated/path_pairs.inc
 $(OUT)/host/test_words: tests/test_words.c hal/renewos/words.c ui/ui_font.c $(FONT_INPUTS)
-$(OUT)/host/test_chapters: tests/test_chapters.c hal/renewos/chapters.c hal/renewos/spoken.h
+$(OUT)/host/test_chapters: tests/test_chapters.c hal/renewos/chapters.c hal/renewos/spoken.h \
+	hal/renewos/book.c hal/renewos/progress.h
 $(OUT)/host/test_spoken: tests/test_spoken.c hal/renewos/spoken.c hal/renewos/spoken.h \
 	hal/renewos/progress.h hal/renewos/chapters.c hal/renewos/tag_reader.c hal/renewos/tag_reader.h \
 	../rvx-sdk/rv_libc.c
@@ -97,7 +98,11 @@ $(OUT)/host/ui_locale.inc: ui/gen_locale.py ui/native_strings.toml ../rvx-sdk/tr
 
 SHELL_TARGETS := $(OUT)/host/test_integration $(OUT)/host/test_jump $(OUT)/host/sim_main
 $(SHELL_TARGETS) $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h ui/ui_locale.h
-$(SHELL_TARGETS): ui/ui_wheel.c ui/ui_locale.c $(OUT)/host/ui_locale.inc
+$(OUT)/host/theme_data.inc: ../tools/theme_catalog.py ../showcase/themes/studio/catalog.js | $(OUT)/host
+	$(PYTHON) $< --header $@
+
+$(SHELL_TARGETS): ui/ui_wheel.c ui/ui_locale.c $(OUT)/host/ui_locale.inc ui/ui_theme.c ui/ui_theme.h \
+	ui/ui_picker.c ui/ui_picker.h $(OUT)/host/theme_data.inc
 $(SHELL_TARGETS): HOST_CFLAGS += -I$(OUT)/host
 
 $(OUT)/host/test_ui_wheel: tests/test_ui_wheel.c ui/ui_wheel.c ui/ui_wheel.h | $(OUT)/host

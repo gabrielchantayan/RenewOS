@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "ui_draw.h"
 #include "ui_wheel.h"
+#include "ui_theme.h"
 #include "rv_panel.h"
 #include "ui_figma_spec.h"
 
@@ -13,7 +14,9 @@ typedef enum {
     UI_KEY_DOWN,
     UI_KEY_SELECT,
     UI_KEY_MENU,
-    UI_KEY_PLAY
+    UI_KEY_PLAY,
+    UI_KEY_PREVIOUS,
+    UI_KEY_NEXT
 } ui_key_t;
 
 typedef enum {
@@ -62,6 +65,7 @@ typedef enum {
     UI_SETTING_MAIN_MENU,
     UI_SETTING_MUSIC_MENU,
     UI_SETTING_BRIGHTNESS,
+    UI_SETTING_SPEED,
     UI_SETTING_AUDIOBOOKS,
     UI_SETTING_DATE_TIME,
     UI_SETTING_LANGUAGE,
@@ -108,15 +112,10 @@ typedef struct {
 
 enum ui_spoken_menu { UI_SPOKEN_NONE, UI_BOOKS, UI_PODCASTS };
 
-typedef enum {
-    UI_APPEARANCE_PRESET,
-    UI_APPEARANCE_MODE,
-    UI_APPEARANCE_ACCENT,
-    UI_APPEARANCE_NOW_PLAYING,
-    UI_APPEARANCE_CONTRAST,
-    UI_APPEARANCE_RESET,
-    UI_APPEARANCE_COUNT
-} ui_appearance_row_t;
+enum {
+    UI_THEME_LAYOUT, UI_THEME_BACKDROP, UI_THEME_MODE, UI_THEME_DAY, UI_THEME_NIGHT,
+    UI_THEME_HIGHLIGHT, UI_THEME_COMPACT, UI_THEME_PICKER, UI_THEME_CONTRAST, UI_THEME_RESET
+};
 
 /* IDs are stored in Appearance preferences. Append new choices. */
 enum {
@@ -219,6 +218,11 @@ typedef struct {
 #define UI_EQ_COUNT (UI_EQ_CUSTOM + 1)
 #define UI_BACKLIGHT_COUNT 8
 
+/* Stored as a byte record, independent of enum widths. */
+typedef struct {
+    uint8_t version, flat, completion, chapter_progress, chapter_info, hide_placeholder, hold_chapters;
+} ui_book_prefs_t;
+
 typedef struct {
     uint8_t shuffle;       /* 0=Off, 1=Songs, 2=Albums */
     uint8_t repeat;        /* 0=Off, 1=One, 2=All */
@@ -230,6 +234,7 @@ typedef struct {
     uint8_t classic_mode;  /* 0=RenewOS, 1=Classic */
     uint8_t reduce_motion;
     uint8_t spoken_quarters;
+    ui_book_prefs_t books;
     ui_wheel_prefs_t wheel;
     int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
     ui_appearance_t appearance;
@@ -245,11 +250,20 @@ typedef enum {
     UI_OVERLAY_SEEK
 } ui_overlay_t;
 
+/* Display only. The player clock, resume positions and seeks stay file-relative. */
+typedef struct {
+    uint8_t active;
+    unsigned number, count; /* one-based; zero before the first chapter */
+    const char *title;
+    uint32_t elapsed_sec, duration_sec; /* zero duration uses the track clock */
+} ui_book_status_t;
+
 typedef struct {
     int32_t  track_index; /* -1 if none */
     uint32_t elapsed_sec;
     ui_overlay_t overlay;
     uint8_t  volume_pct;
+    ui_book_status_t book;
 } ui_playback_t;
 
 #define UI_NAV_MAX_DEPTH 8
@@ -267,6 +281,7 @@ typedef struct {
     const ui_library_t *lib;
     ui_status_t         status;
     ui_settings_t       settings;
+    ui_themes_t         themes;
     ui_wheel_state_t    gesture;
     rv_panel_fn         panel_fn;
     struct rv_panel     panel;
@@ -288,6 +303,15 @@ typedef struct {
 
 /* Initialize shell with library and sensible defaults. */
 void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib);
+int ui_visible_rows(const ui_shell_t *sh, ui_screen_t screen);
+const ui_theme_options_t *ui_current_options(const ui_shell_t *sh);
+void ui_theme_defaults(ui_shell_t *sh);
+int ui_theme_restore(ui_shell_t *sh, const ui_theme_record_t *record);
+void ui_theme_store(const ui_shell_t *sh, ui_theme_record_t *record);
+int ui_theme_install(ui_shell_t *sh, const ui_theme_install_t *file, ui_theme_t *custom);
+void ui_theme_edit(ui_shell_t *sh, ui_key_t key);
+int ui_theme_move(ui_shell_t *sh, int delta, int wrap);
+int ui_theme_preview_menu(const ui_shell_t *sh);
 
 /* Only model callbacks cross into native Settings. Presentation and navigation
  * stay in the active shell. Returns an rv_panel_result. */
@@ -301,6 +325,8 @@ ui_index_t ui_browse_index(const ui_shell_t *sh);
 enum ui_spoken_menu ui_home_spoken(const ui_shell_t *sh);
 const char *ui_rate_label(unsigned quarters);
 int ui_speed_panel(struct rv_panel *p, int event, int arg, uint8_t *quarters);
+void ui_shell_load_books(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);
+int ui_book_panel(struct rv_panel *p, int event, int arg, ui_book_prefs_t *prefs);
 
 /* Missing, malformed and unsupported records restore Original, not partial overrides. */
 void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned bytes);

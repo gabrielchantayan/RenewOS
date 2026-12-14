@@ -16,3 +16,8 @@ trigger = "always"
 name = "cjk"
 trigger = "manual"
 preload = "never"
+
+[[asset]]
+name = "scenery"
+file = "build/scenery.bin"
+compress = false

@@ -1,0 +1,1763 @@
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -20,6 +20,7 @@
+ import { startInstallation, startUninstall } from "./lib/installation";
+ import type { PackageInfo } from "./lib/package";
+ import { appendSessionLog } from "./lib/sessionLog";
++import type { ThemeChoice } from "./lib/themes";
+ import { getUpdateState, subscribeToUpdates, updateIsBusy } from "./lib/updates";
+ import "./App.css";
+ 
+@@ -64,6 +65,7 @@
+     }
+   });
+   const [firmware, setFirmware] = React.useState<FirmwareInfo | null>(initial?.firmware ?? null);
++  const [theme, setTheme] = React.useState<ThemeChoice>();
+   const [localPackage, setLocalPackage] = React.useState<PackageInfo | null>(
+     initial?.localPackage ?? null,
+   );
+@@ -78,7 +80,7 @@
+   const begin = (recoveryDigest?: string) => {
+     if (!packageDigest) return;
+     if (mode === "uninstall") startUninstall(packageDigest, keepFiles);
+-    else if (firmware) startInstallation(firmware, packageDigest, recoveryDigest);
++    else if (firmware) startInstallation(firmware, packageDigest, recoveryDigest, theme);
+     else return;
+     setScreen("installation");
+   };
+@@ -124,6 +126,7 @@
+                   appendSessionLog("New setup started.");
+                   setMode("install");
+                   setFirmware(null);
++                  setTheme(undefined);
+                   setLocalPackage(null);
+                   setPackageDigest("");
+                   setScreen(disclaimerAcknowledged ? "firmware" : "disclaimer");
+@@ -156,6 +159,8 @@
+             ) : screen === "firmware" ? (
+               <FirmwareScreen
+                 file={firmware}
++                theme={theme}
++                onSelectTheme={setTheme}
+                 localPackage={localPackage}
+                 onSelectPackage={setLocalPackage}
+                 onSelect={(file) => {
+--- a/src/components/FirmwareScreen.tsx
++++ b/src/components/FirmwareScreen.tsx
+@@ -5,7 +5,9 @@
+ import { cachedFirmware, chooseFirmware, type FirmwareInfo } from "../lib/firmware";
+ import { chooseLocalPackage, type PackageInfo, preparePackage } from "../lib/package";
+ import { appendSessionLog } from "../lib/sessionLog";
++import type { ThemeChoice } from "../lib/themes";
+ import { LocalPackagePicker } from "./LocalPackagePicker";
++import { ThemePicker } from "./ThemePicker";
+ import { Button } from "./ui/Button";
+ import { CheckStatusIndicator } from "./ui/CheckList";
+ import { InstallerScreen } from "./ui/InstallerScreen";
+@@ -14,6 +16,8 @@
+ 
+ interface IFirmwareScreenProps {
+   file: FirmwareInfo | null;
++  theme?: ThemeChoice;
++  onSelectTheme: (choice?: ThemeChoice) => void;
+   onSelect: (file: FirmwareInfo | null) => void;
+   localPackage: PackageInfo | null;
+   onSelectPackage: (value: PackageInfo | null) => void;
+@@ -23,6 +27,8 @@
+ 
+ const FirmwareScreen: React.FC<IFirmwareScreenProps> = ({
+   file,
++  theme,
++  onSelectTheme,
+   onSelect,
+   localPackage,
+   onSelectPackage,
+@@ -199,6 +205,11 @@
+             )}
+           </AnimatePresence>
+         </div>
++        <ThemePicker
++          choice={theme}
++          onChange={onSelectTheme}
++          disabled={!!loading || choosingFirmware}
++        />
+         <LocalPackagePicker
+           localPackage={localPackage}
+           loading={loading}
+--- a/src/components/ThemePicker.tsx
++++ b/src/components/ThemePicker.tsx
+@@ -0,0 +1,568 @@
++import React from "react";
++import {
++  colorName,
++  cropArtwork,
++  darkAccents,
++  landscapes,
++  lightAccents,
++  originals,
++  presetChoice,
++  type ThemeChoice,
++  themeError,
++  withArtwork,
++} from "../lib/themes";
++import { ThemePreview } from "./ThemePreview";
++import { Button } from "./ui/Button";
++
++interface ThemePickerProps {
++  choice?: ThemeChoice;
++  onChange: (choice?: ThemeChoice) => void;
++  disabled: boolean;
++}
++
++const field = "flex min-h-12 items-center justify-between gap-3 text-[13px] font-medium";
++const input = "w-3/5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-normal";
++const textButton =
++  "cursor-pointer rounded py-1 text-xs text-body underline-offset-4 hover:underline";
++
++function Pair({
++  label,
++  values,
++  second,
++  onChange,
++}: {
++  label: string;
++  values: [string, string];
++  second: boolean;
++  onChange: (second: boolean) => void;
++}) {
++  return (
++    <div className={field}>
++      {label !== "Preview" && <span>{label}</span>}
++      <fieldset aria-label={label} className="flex rounded-xl border border-line bg-panel p-1">
++        {values.map((value, i) => (
++          <button
++            key={value}
++            type="button"
++            aria-pressed={second === (i === 1)}
++            onClick={() => onChange(i === 1)}
++            className="min-w-16 cursor-pointer rounded-lg px-3 py-1.5 text-body hover:text-ink aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-sm"
++          >
++            {value}
++          </button>
++        ))}
++      </fieldset>
++    </div>
++  );
++}
++
++function Picture({ choice, small }: { choice: ThemeChoice; small?: boolean }) {
++  const image = choice.artwork?.preview ?? choice.preset.image;
++  const { menuLight, dark, light, night, day } = choice.options;
++  const bg = menuLight ? light : dark;
++  const accent = menuLight ? day : night;
++  return (
++    <span
++      className={`block bg-cover bg-center ring-1 ring-black/5 ring-inset ${small ? "h-10 w-14 shrink-0 rounded-lg" : "aspect-[1.65] rounded-xl group-aria-pressed:outline-2 group-aria-pressed:outline-offset-2"}`}
++      style={{
++        backgroundImage: image
++          ? `url("${image}")`
++          : `repeating-radial-gradient(ellipse at 115% 140%, transparent 0 9%, ${accent}26 9.5% 17%), linear-gradient(135deg, ${bg}, color-mix(in srgb, ${bg}, ${accent} 55%))`,
++      }}
++    />
++  );
++}
++
++function summary({ playerLight, menuLight }: ThemeChoice["options"]) {
++  return `${playerLight ? "Light" : "Dark"} player · ${menuLight ? "Light" : "Dark"} menus`;
++}
++
++export function ThemePicker({ choice, onChange, disabled }: ThemePickerProps) {
++  const [open, setOpen] = React.useState(false);
++  return (
++    <div className="installer-well mx-auto mt-5 flex max-w-125 flex-wrap items-center gap-3 rounded-lg p-4 text-left">
++      {choice && <Picture choice={choice} small />}
++      <div className="min-w-0 flex-1 text-xs text-muted" role="status">
++        <p className="truncate text-[13px] font-medium text-ink">
++          {choice ? choice.options.name || choice.preset.name : "Theme"}
++        </p>
++        <p className="mt-1">{choice ? summary(choice.options) : "Keep current theme"}</p>
++        {choice && (
++          <button
++            type="button"
++            className={textButton}
++            disabled={disabled}
++            onClick={() => onChange()}
++          >
++            Keep current theme
++          </button>
++        )}
++      </div>
++      <Button.Root size="compact" disabled={disabled} onClick={() => setOpen(true)}>
++        <Button.Label>{choice ? "Change theme…" : "Choose theme…"}</Button.Label>
++      </Button.Root>
++      {open && <ThemeStudio selected={choice} onUse={onChange} onClose={() => setOpen(false)} />}
++    </div>
++  );
++}
++
++const galleries = [
++  { title: "Landscapes", items: landscapes.map(presetChoice) },
++  { title: "RenewOS originals", items: originals.map(presetChoice) },
++];
++
++function Gallery({
++  choice,
++  selected,
++  onSelect,
++}: {
++  choice: ThemeChoice;
++  selected?: ThemeChoice;
++  onSelect: (item: ThemeChoice) => void;
++}) {
++  function card(item: ThemeChoice) {
++    const custom = !!item.options.name;
++    const active = choice.preset === item.preset && custom === !!choice.options.name;
++    const options = active ? choice.options : item.options;
++    return (
++      <button
++        key={item.preset.id}
++        type="button"
++        aria-pressed={active}
++        className="group relative min-w-0 cursor-pointer rounded-xl text-left motion-safe:transition-transform motion-safe:hover:-translate-y-0.5"
++        onClick={() => onSelect(item)}
++      >
++        <Picture choice={active ? choice : item} />
++        {active && (
++          <span className="absolute top-2 right-2 grid size-5 place-items-center rounded-full bg-white shadow-sm">
++            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
++              <path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" strokeWidth="3" />
++            </svg>
++          </span>
++        )}
++        <span className="mt-2 flex items-center justify-between gap-1 text-[13px] font-medium">
++          <span className="truncate">{options.name || item.preset.name}</span>
++          <span className="flex shrink-0 -space-x-0.5" aria-hidden="true">
++            {(["dark", "night", "day"] as const).map((key) => (
++              <span
++                key={key}
++                className="size-3 rounded-full border border-white"
++                style={{ background: options[key] }}
++              />
++            ))}
++          </span>
++        </span>
++      </button>
++    );
++  }
++  return (
++    <>
++      {galleries.map(({ title, items }) => (
++        <section key={title} className="mb-7 last:mb-0">
++          <h3 className="mb-4 font-semibold tracking-tight">{title}</h3>
++          <div className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-3">{items.map(card)}</div>
++        </section>
++      ))}
++      {selected?.options.name && (
++        <section>
++          <h3 className="mb-4 font-semibold tracking-tight">Your theme</h3>
++          <div className="grid grid-cols-2 lg:grid-cols-3">{card(selected)}</div>
++        </section>
++      )}
++    </>
++  );
++}
++
++function ColorField({
++  label,
++  value,
++  onChange,
++}: {
++  label: string;
++  value: string;
++  onChange: (color: string) => void;
++}) {
++  return (
++    <label className={field}>
++      {label}
++      <span className="relative flex cursor-pointer items-center gap-2 rounded-md p-1 focus-within:ring-2">
++        {colorName(value)}
++        <span className="size-7 rounded-lg border border-black/10" style={{ background: value }} />
++        <input
++          type="color"
++          aria-label={label}
++          className="absolute inset-0 size-full cursor-pointer opacity-0"
++          value={value}
++          onChange={(event) => onChange(event.target.value)}
++        />
++      </span>
++    </label>
++  );
++}
++
++function ThemeStudio({
++  selected,
++  onUse,
++  onClose,
++}: {
++  selected?: ThemeChoice;
++  onUse: (result: ThemeChoice) => void;
++  onClose: () => void;
++}) {
++  const dialog = React.useRef<HTMLDialogElement>(null);
++  const [choice, setChoice] = React.useState(selected ?? galleries[0].items[0]);
++  const [beforeEdit, setBeforeEdit] = React.useState<ThemeChoice>();
++  const [picked, setPicked] = React.useState<{ day?: string; night?: string }>({});
++  const [menus, setMenus] = React.useState(false);
++  const [uploading, setUploading] = React.useState(false);
++  const [imageError, setImageError] = React.useState("");
++  React.useLayoutEffect(() => {
++    dialog.current?.showModal();
++  }, []);
++
++  const creating = !!beforeEdit;
++  const { preset, artwork, options } = choice;
++  const scenery = !!(artwork || preset.image);
++  const light = menus ? options.menuLight : options.playerLight;
++  const mode = light ? "Light" : "Dark";
++  const accent = light ? options.day : options.night;
++  const key = light ? "day" : "night";
++  const original = beforeEdit?.preset === preset ? beforeEdit.options[key] : preset[key];
++  const custom = picked[key];
++  const quick = light ? lightAccents : darkAccents;
++  const error = creating && themeError(options);
++  const name = options.name.trim();
++  const change = (patch: Partial<typeof options>) => {
++    setChoice((current) => ({ ...current, options: { ...current.options, ...patch } }));
++  };
++  const setAccent = (color: string) => {
++    const label = colorName(color);
++    change(light ? { day: color, dayName: label } : { night: color, nightName: label });
++  };
++  const chooseImage = async (file: File) => {
++    setUploading(true);
++    setImageError("");
++    try {
++      const image = await cropArtwork(file);
++      setChoice((current) => withArtwork(current, image));
++      setMenus(false);
++    } catch {
++      setImageError("Could not open this image. Try a JPEG, PNG or WebP.");
++    } finally {
++      setUploading(false);
++    }
++  };
++  const cancel = () => {
++    if (beforeEdit) {
++      setChoice(beforeEdit);
++      setBeforeEdit(undefined);
++      setPicked({});
++      setImageError("");
++    } else {
++      dialog.current?.close();
++    }
++  };
++
++  return (
++    <dialog
++      ref={dialog}
++      className="m-auto h-[min(800px,94dvh)] max-h-none w-[min(1080px,95vw)] max-w-none overflow-hidden rounded-3xl bg-surface text-left text-ink shadow-2xl backdrop:bg-black/35 backdrop:backdrop-blur-sm"
++      aria-labelledby="theme-title"
++      onClose={onClose}
++    >
++      <div className="grid h-full grid-cols-[41%_1fr] max-sm:block max-sm:overflow-y-auto">
++        <div
++          className="grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] justify-items-center overflow-hidden border-r border-line bg-panel py-5 max-sm:h-135"
++          style={{
++            backgroundImage: "radial-gradient(#0001 0.8px, transparent 1px)",
++            backgroundSize: "16px 16px",
++          }}
++        >
++          <Pair
++            label="Preview"
++            values={["Now Playing", "Menus"]}
++            second={menus}
++            onChange={setMenus}
++          />
++          <ThemePreview choice={choice} menus={menus} />
++          <div className="flex min-h-24 w-[85%] max-w-70 flex-col justify-center">
++            {scenery ? (
++              <>
++                <Pair
++                  label="Player mode"
++                  values={["Light", "Dark"]}
++                  second={!options.playerLight}
++                  onChange={(dark) => {
++                    change({ playerLight: !dark });
++                    setMenus(false);
++                  }}
++                />
++                <Pair
++                  label="Menu mode"
++                  values={["Light", "Dark"]}
++                  second={!options.menuLight}
++                  onChange={(dark) => {
++                    change({ menuLight: !dark });
++                    setMenus(true);
++                  }}
++                />
++              </>
++            ) : (
++              <Pair
++                label="Mode"
++                values={["Light", "Dark"]}
++                second={!light}
++                onChange={(dark) => change({ playerLight: !dark, menuLight: !dark })}
++              />
++            )}
++          </div>
++        </div>
++        <div className="flex min-h-0 min-w-0 flex-col">
++          <header className="flex min-h-20 items-center justify-between gap-3 border-b border-line px-6 lg:px-8">
++            <h2 id="theme-title" className="text-xl font-semibold tracking-tight lg:text-2xl">
++              {creating
++                ? beforeEdit.options.name
++                  ? "Edit theme"
++                  : "Create theme"
++                : "Choose your theme"}
++            </h2>
++            {!creating && (
++              <Button.Root size="compact" onClick={() => setBeforeEdit(choice)}>
++                <Button.Label>{options.name ? "Edit theme" : "+ Create theme"}</Button.Label>
++              </Button.Root>
++            )}
++          </header>
++          <div
++            key={creating ? "editor" : "gallery"}
++            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 lg:px-8"
++          >
++            {!creating ? (
++              <Gallery
++                choice={choice}
++                selected={selected}
++                onSelect={(item) => {
++                  setChoice(item);
++                  setMenus(false);
++                }}
++              />
++            ) : (
++              <>
++                <label className={field}>
++                  Name
++                  <input
++                    className={input}
++                    value={options.name}
++                    placeholder="My theme"
++                    maxLength={31}
++                    onChange={(event) => change({ name: event.target.value })}
++                  />
++                </label>
++                <label className={field}>
++                  Start with
++                  <select
++                    className={input}
++                    value={preset.id}
++                    disabled={uploading}
++                    onChange={(event) => {
++                      const id = Number(event.target.value);
++                      const base = (id < 9 ? originals : landscapes).find((item) => item.id === id);
++                      if (!base) return;
++                      const next = presetChoice(base);
++                      next.options.name = options.name;
++                      setPicked({});
++                      setChoice(next);
++                      setImageError("");
++                      setMenus(false);
++                    }}
++                  >
++                    {galleries.map(({ title, items }) => (
++                      <optgroup label={title} key={title}>
++                        {items.map((item) => (
++                          <option key={item.preset.id} value={item.preset.id}>
++                            {item.preset.name}
++                          </option>
++                        ))}
++                      </optgroup>
++                    ))}
++                  </select>
++                </label>
++                <div className={field}>
++                  Artwork
++                  <div className="flex items-center gap-3">
++                    {artwork && (
++                      <button
++                        className={textButton}
++                        disabled={uploading}
++                        type="button"
++                        onClick={() => {
++                          setChoice(withArtwork(choice));
++                          setImageError("");
++                          setMenus(false);
++                        }}
++                      >
++                        Remove
++                      </button>
++                    )}
++                    <label className="relative rounded-lg border border-line px-3 py-2 hover:bg-panel focus-within:ring-2">
++                      {uploading ? "Preparing…" : artwork ? "Replace image…" : "Choose image…"}
++                      <input
++                        type="file"
++                        accept="image/png,image/jpeg,image/webp"
++                        className="absolute inset-0 w-full cursor-pointer opacity-0"
++                        disabled={uploading}
++                        onChange={(event) => {
++                          const file = event.target.files?.[0];
++                          event.target.value = "";
++                          if (file) void chooseImage(file);
++                        }}
++                      />
++                    </label>
++                  </div>
++                </div>
++                <p className="text-xs text-muted">JPEG, PNG or WebP · Centered crop, 320 × 240</p>
++                {imageError && (
++                  <p role="alert" className="mt-2 text-xs text-error">
++                    {imageError}
++                  </p>
++                )}
++                <h3 className="mt-5 border-t border-line pt-4 font-semibold">Colors</h3>
++                <p className="my-1 text-xs leading-5 text-muted">
++                  Switch modes in the preview to edit each palette. Both are included.
++                </p>
++                <ColorField
++                  label={`${mode} background`}
++                  value={light ? options.light : options.dark}
++                  onChange={(color) => change(light ? { light: color } : { dark: color })}
++                />
++                <ColorField
++                  label={`${mode} accent`}
++                  value={accent}
++                  onChange={(color) => {
++                    setPicked((current) => ({ ...current, [key]: color }));
++                    setAccent(color);
++                  }}
++                />
++                <div className={field}>
++                  Theme accent
++                  <button
++                    type="button"
++                    className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 hover:bg-panel"
++                    aria-label={`Theme accent ${colorName(original)}`}
++                    aria-pressed={accent === original}
++                    onClick={() => setAccent(original)}
++                  >
++                    <span
++                      className="size-4 rounded-full border border-black/10"
++                      style={{ background: original }}
++                    />
++                    {colorName(original)}
++                    {accent === original && <span aria-hidden="true">✓</span>}
++                  </button>
++                </div>
++                <div className={field}>
++                  Quick colors
++                  <div className="flex flex-wrap justify-end gap-2.5">
++                    {Object.entries({ ...quick, ...(custom && { [custom]: colorName(custom) }) })
++                      .filter(([color]) => color !== original)
++                      .map(([color, label]) => (
++                        <button
++                          key={color}
++                          type="button"
++                          className="size-6 cursor-pointer rounded-full border border-black/10 aria-pressed:outline-2 aria-pressed:outline-offset-2"
++                          style={{ background: color }}
++                          title={label}
++                          aria-label={`Accent ${label}`}
++                          aria-pressed={color === accent}
++                          onClick={() => setAccent(color)}
++                        />
++                      ))}
++                  </div>
++                </div>
++                <h3 className="mt-4 mb-2 border-t border-line pt-4 font-semibold">
++                  Player & menus
++                </h3>
++                <Pair
++                  label="Layout"
++                  values={["Poster", "Split"]}
++                  second={!options.poster}
++                  onChange={(split) => {
++                    change({ poster: !split });
++                    setMenus(false);
++                  }}
++                />
++                {scenery ? (
++                  <p className={field}>
++                    Backdrop <span className="text-muted">Scenery</span>
++                  </p>
++                ) : (
++                  <Pair
++                    label="Backdrop"
++                    values={["Solid", "Blur"]}
++                    second={options.blur}
++                    onChange={(blur) => {
++                      change({ blur });
++                      setMenus(false);
++                    }}
++                  />
++                )}
++                <Pair
++                  label="Highlight"
++                  values={["Fill", "Tint"]}
++                  second={!options.fill}
++                  onChange={(tint) => {
++                    change({ fill: !tint });
++                    setMenus(true);
++                  }}
++                />
++                <label className={field}>
++                  Compact rows
++                  <input
++                    type="checkbox"
++                    className="size-5 cursor-pointer"
++                    checked={options.compact}
++                    onChange={(event) => {
++                      change({ compact: event.target.checked });
++                      setMenus(true);
++                    }}
++                  />
++                </label>
++              </>
++            )}
++          </div>
++          <footer className="border-t border-line px-6 py-5 lg:px-8">
++            {error && (
++              <p role="alert" className="mb-3 text-xs text-error">
++                {error}
++              </p>
++            )}
++            <div className="flex items-center justify-end gap-3">
++              <div className="mr-auto min-w-0 text-xs text-muted" role="status">
++                <p className="truncate text-sm font-semibold text-ink">
++                  {creating ? name || "Name your theme" : name || preset.name}
++                </p>
++                <p>
++                  {options.poster ? "Poster" : "Split"} ·{" "}
++                  {scenery ? "Scenery" : options.blur ? "Blur" : "Solid"}
++                </p>
++              </div>
++              <Button.Root size="compact" disabled={uploading} onClick={cancel}>
++                <Button.Label>Cancel</Button.Label>
++              </Button.Root>
++              <Button.Root
++                size="compact"
++                className="border-ink bg-ink text-surface hover:bg-body"
++                disabled={uploading || !!error || (creating && !name)}
++                onClick={() => {
++                  onUse({ ...choice, options: { ...options, name } });
++                  dialog.current?.close();
++                }}
++              >
++                <Button.Label>{creating ? "Save & use theme" : "Use this theme"}</Button.Label>
++              </Button.Root>
++            </div>
++          </footer>
++        </div>
++      </div>
++    </dialog>
++  );
++}
+--- a/src/components/ThemePreview.tsx
++++ b/src/components/ThemePreview.tsx
+@@ -0,0 +1,136 @@
++import ipodClassic from "../assets/iPodClassic.png";
++import type { ThemeChoice } from "../lib/themes";
++
++const album = "/themes/solar-flare.webp";
++const rows = [
++  [
++    "Music",
++    "M9 18V6l12-3v12M9 9l12-3M9 18a3.5 2.5 0 1 1-7 0 3.5 2.5 0 1 1 7 0M21 15a3.5 2.5 0 1 1-7 0 3.5 2.5 0 1 1 7 0",
++  ],
++  ["Audiobooks", "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
++  [
++    "Podcasts",
++    "M10 15q2-2 4 0l-1 6h-2ZM8 14a6 6 0 1 1 8 0m-11 3a10 10 0 1 1 14 0M11 10a1 1 0 1 1 2 0 1 1 0 1 1-2 0",
++  ],
++  ["Playlists", "M3 5h17M3 10h9M3 15h6M16 18V9l5-1M16 18a3 2 0 1 1-6 0 3 2 0 1 1 6 0"],
++  ["Now Playing", "M3 15v-3a9 9 0 0 1 18 0v3M3 13h4v7H5q-2 0-2-2Zm18 0h-4v7h2q2 0 2-2Z"],
++  ["Cover Flow", "M3 7h13v14H3ZM6 4h13v14M9 1h13v14"],
++  [
++    "Shuffle Songs",
++    "M3 6h3c6 0 6 12 12 12h3M3 18h3q2 0 4-3m4-6q2-3 4-3h3M18 3l3 3-3 3m0 6 3 3-3 3",
++  ],
++  ["Queue", "M3 4h18M3 10h18M3 16h12M3 21h12m3-4 4 2-4 2Z"],
++];
++
++export function ThemePreview({ choice, menus }: { choice: ThemeChoice; menus: boolean }) {
++  const { preset, artwork, options } = choice;
++  const light = menus ? options.menuLight : options.playerLight;
++  const bg = light ? options.light : options.dark;
++  const accent = light ? options.day : options.night;
++  const ink = light ? "#121315" : "#fff";
++  const scenery = artwork?.preview ?? preset.image;
++  const { fill, compact, poster, blur } = options;
++  const rowHeight = compact ? 26 : 29;
++  const size = poster ? 46 : 119;
++  const y = poster ? 140 : 50;
++  const veil = poster ? 0.04 : 0.63;
++  return (
++    <div
++      className="flex min-h-0 w-full items-center justify-center overflow-hidden py-3"
++      aria-hidden="true"
++    >
++      <div className="relative aspect-square h-full shrink-0 drop-shadow-xl sm:max-h-[52vw]">
++        <img className="absolute inset-0 size-full" src={ipodClassic} alt="" draggable={false} />
++        <svg
++          className="absolute top-[6.25%] left-[26.56%] w-[46.875%] rounded-xs tabular-nums"
++          viewBox="0 0 320 240"
++          fill={ink}
++          aria-hidden="true"
++        >
++          <rect width="320" height="240" fill={bg} />
++          {!menus && (scenery || blur) && (
++            <>
++              <linearGradient id="player-veil" x2="0" y2="1">
++                <stop stopColor={bg} stopOpacity="0.45" />
++                <stop offset="0.25" stopColor={bg} stopOpacity={veil} />
++                <stop offset="0.46" stopColor={bg} stopOpacity={veil} />
++                <stop offset="0.79" stopColor={bg} stopOpacity="0.82" />
++                <stop offset="1" stopColor={bg} stopOpacity="0.95" />
++              </linearGradient>
++              <image
++                href={scenery ?? album}
++                x={blur ? -40 : 0}
++                y={blur ? -30 : 0}
++                width={blur ? 400 : 320}
++                height={blur ? 300 : 240}
++                style={blur ? { filter: "blur(15px)" } : undefined}
++              />
++              <rect width="320" height="240" fill="url(#player-veil)" />
++            </>
++          )}
++          <path d="M17 9v13l11-6.5Z" />
++          <text x="160" y="20" fontSize="14" fontWeight="600" textAnchor="middle">
++            9:41
++          </text>
++          <rect x="278" y="10" width="22" height="11" rx="3" stroke={ink} fill="none" />
++          <rect x="280" y="12" width="14" height="7" rx="1" />
++          <rect x="302" y="13" width="2" height="5" rx="1" />
++          {menus ? (
++            <g transform="translate(12 30)" fontSize={compact ? 15 : 16} fontWeight="530">
++              <rect width="296" height={rowHeight} rx="8" fill={accent} opacity={fill ? 1 : 0.19} />
++              {rows.map(([title, path], index) => {
++                if (!compact && index === 7) return null;
++                const selected = index === 0 && fill;
++                return (
++                  <g key={title} transform={`translate(11 ${rowHeight * (index + 0.5)})`}>
++                    <path
++                      d={path}
++                      transform="translate(0 -8) scale(.67)"
++                      fill="none"
++                      stroke={selected ? bg : accent}
++                      strokeWidth="1.85"
++                      strokeLinecap="round"
++                      strokeLinejoin="round"
++                    />
++                    <text x="26" y="5" fill={selected ? bg : ink}>
++                      {title}
++                    </text>
++                  </g>
++                );
++              })}
++            </g>
++          ) : (
++            <g transform="translate(16 0)">
++              <clipPath id="album-corners">
++                <rect y={y} width={size} height={size} rx={poster ? 6 : 9} />
++              </clipPath>
++              <image
++                href={album}
++                y={y}
++                width={size}
++                height={size}
++                clipPath="url(#album-corners)"
++                preserveAspectRatio="xMidYMid slice"
++              />
++              <text x={size + 12} y={poster ? 159 : 106} fontSize="20" fontWeight="650">
++                Slow Motion
++              </text>
++              <text x={size + 12} y={poster ? 180 : 128} fontSize="15" fill={accent}>
++                Velvet Coast
++              </text>
++              <rect y="198" width="288" height="4" rx="2" opacity="0.28" />
++              <rect y="198" width="110" height="4" rx="2" fill={accent} />
++              <circle cx="110" cy="200" r="5" fill={accent} />
++              <text y="224" fontSize="12">
++                1:42
++              </text>
++              <text x="288" y="224" fontSize="12" textAnchor="end">
++                −2:46
++              </text>
++            </g>
++          )}
++        </svg>
++      </div>
++    </div>
++  );
++}
+--- a/src/lib/installation.ts
++++ b/src/lib/installation.ts
+@@ -2,6 +2,7 @@
+ import { errorDetail } from "./errors.ts";
+ import type { FirmwareInfo } from "./firmware.ts";
+ import { appendSessionLog, getSessionLog } from "./sessionLog.ts";
++import { installTheme, type ThemeChoice } from "./themes.ts";
+ 
+ export interface InstallEvent {
+   stage: string;
+@@ -224,6 +225,7 @@
+   firmware: FirmwareInfo,
+   packageDigest: string,
+   recoveryDigest?: string,
++  theme?: ThemeChoice,
+ ) {
+   if (state.running) return;
+   appendSessionLog(
+@@ -235,6 +237,7 @@
+     firmwareSha256: firmware.sha256,
+     packageDigest,
+     recoveryDigest,
++    ...(theme && !recoveryDigest && { theme: installTheme(theme) }),
+   });
+ }
+ 
+--- a/src/lib/themes.ts
++++ b/src/lib/themes.ts
+@@ -0,0 +1,192 @@
++import catalog from "./themeCatalog.json" with { type: "json" };
++
++export const landscapes = catalog.filter((preset) => preset.image);
++export const originals = catalog.filter((preset) => !preset.image);
++
++type Preset = (typeof catalog)[number];
++
++export interface ThemeChoice {
++  preset: Preset;
++  artwork?: { preview: string; pixels: number[] };
++  options: Omit<Preset, "id" | "image"> & {
++    playerLight: boolean;
++    menuLight: boolean;
++    poster: boolean;
++    blur: boolean;
++    fill: boolean;
++    compact: boolean;
++  };
++}
++
++export function presetChoice(preset: Preset): ThemeChoice {
++  const { id, image, ...palette } = preset;
++  return {
++    preset,
++    options: {
++      ...palette,
++      name: "",
++      playerLight: false,
++      menuLight: false,
++      poster: !!image,
++      blur: false,
++      fill: !!image,
++      compact: false,
++    },
++  };
++}
++
++export function withArtwork(choice: ThemeChoice, artwork?: ThemeChoice["artwork"]): ThemeChoice {
++  const { preset, options } = choice;
++  return {
++    preset,
++    artwork,
++    options: {
++      ...options,
++      blur: false,
++      playerLight: artwork || preset.image ? options.playerLight : options.menuLight,
++    },
++  };
++}
++
++// Only the fixed-size crop goes to the installer, never the source, path or preview URL.
++export function installTheme({ preset, options, artwork }: ThemeChoice) {
++  return { base: preset.id, ...options, ...(artwork && { pixels: artwork.pixels }) };
++}
++
++export const darkAccents = {
++  "#ffffff": "White",
++  "#ffc17a": "Apricot",
++  "#ff978d": "Coral",
++  "#f39fc7": "Rose",
++  "#d0aeff": "Lilac",
++  "#90d9ff": "Sky",
++  "#81f5ca": "Mint",
++  "#d3ed79": "Lime",
++};
++export const lightAccents = {
++  "#101010": "Ink",
++  "#763408": "Copper",
++  "#982f17": "Brick",
++  "#8c184a": "Berry",
++  "#532389": "Violet",
++  "#0b447d": "Ocean",
++  "#094c40": "Pine",
++  "#355416": "Moss",
++};
++
++const colorNames: Record<string, string> = { ...darkAccents, ...lightAccents };
++for (const preset of catalog) {
++  colorNames[preset.night] = preset.nightName;
++  colorNames[preset.day] = preset.dayName;
++}
++const hues = [
++  "Red",
++  "Orange",
++  "Yellow",
++  "Lime",
++  "Green",
++  "Mint",
++  "Cyan",
++  "Azure",
++  "Blue",
++  "Violet",
++  "Magenta",
++  "Rose",
++];
++
++export function colorName(color: string) {
++  if (colorNames[color]) return colorNames[color];
++  const rgb = Number.parseInt(color.slice(1), 16);
++  const r = rgb >> 16;
++  const g = (rgb >> 8) & 255;
++  const b = rgb & 255;
++  const max = Math.max(r, g, b);
++  const min = Math.min(r, g, b);
++  const range = max - min;
++  if (range < 15) {
++    if (max < 40) return "Black";
++    if (max < 100) return "Charcoal";
++    if (max > 235) return "White";
++    return max > 175 ? "Silver" : "Gray";
++  }
++  const hue = max === r ? (g - b) / range : max === g ? 2 + (b - r) / range : 4 + (r - g) / range;
++  const shade = max + min < 180 ? "Deep " : max + min > 355 ? "Pale " : "";
++  return shade + hues[(Math.round(hue * 2) + 12) % 12];
++}
++
++function rgb565(color: string) {
++  const rgb = Number.parseInt(color.slice(1), 16);
++  return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
++}
++
++// Match the player's RGB565 blends, including the tinted selection and secondary text.
++function readable(background: string, accent: string, light: boolean) {
++  const bg = rgb565(background);
++  const fg = rgb565(accent);
++  function luminance(alpha: number) {
++    function channel(shift: number, mask: number) {
++      const a = (bg >> shift) & mask;
++      const b = (fg >> shift) & mask;
++      const c = ((a * (32 - alpha) + b * alpha) >> 5) / mask;
++      return Math.round(10000 * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
++    }
++    return 5000000 + 2126 * channel(11, 31) + 7152 * channel(5, 63) + 722 * channel(0, 31);
++  }
++  return light
++    ? Math.min(luminance(0), luminance(6)) >= 4.5 * Math.max(luminance(27), luminance(32))
++    : Math.min(luminance(27), luminance(32)) >= 4.5 * Math.max(luminance(0), luminance(6));
++}
++
++export function themeError(options: ThemeChoice["options"]) {
++  const name = options.name.trim();
++  if (/\p{Cc}/u.test(name)) return "Remove control characters from the theme name.";
++  if (new TextEncoder().encode(name).length > 31)
++    return "Shorten the theme name to 31 UTF-8 bytes.";
++  if (!readable(options.dark, options.night, false)) {
++    return "Dark mode needs 4.5:1 contrast. Darken the background or lighten the accent.";
++  }
++  if (!readable(options.light, options.day, true)) {
++    return "Light mode needs 4.5:1 contrast. Lighten the background or darken the accent.";
++  }
++}
++
++export async function cropArtwork(file: File) {
++  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
++    throw new Error("Choose a JPEG, PNG or WebP image.");
++  }
++  const image = new Image();
++  image.src = URL.createObjectURL(file);
++  try {
++    await image.decode();
++    const canvas = document.createElement("canvas");
++    canvas.width = 320;
++    canvas.height = 240;
++    const ctx = canvas.getContext("2d", { alpha: false });
++    if (!ctx) throw new Error("Image editing is unavailable.");
++    const scale = Math.min(image.naturalWidth / 320, image.naturalHeight / 240);
++    const width = 320 * scale;
++    const height = 240 * scale;
++    ctx.imageSmoothingQuality = "high";
++    ctx.drawImage(
++      image,
++      (image.naturalWidth - width) / 2,
++      (image.naturalHeight - height) / 2,
++      width,
++      height,
++      0,
++      0,
++      320,
++      240,
++    );
++    const { data } = ctx.getImageData(0, 0, 320, 240);
++    const pixels = new Array<number>(320 * 240);
++    for (let i = 0; i < pixels.length; i++) {
++      const offset = i * 4;
++      pixels[i] =
++        ((data[offset] & 248) << 8) | ((data[offset + 1] & 252) << 3) | (data[offset + 2] >> 3);
++    }
++    return { preview: canvas.toDataURL(), pixels };
++  } finally {
++    URL.revokeObjectURL(image.src);
++  }
++}
+--- a/src-tauri/src/install/migration/tests/renewos.rs
++++ b/src-tauri/src/install/migration/tests/renewos.rs
+@@ -192,7 +192,7 @@
+         ],
+     };
+     let bundle = bundle(None);
+-    let migration = plan(&bundle, Some(&inventory), None).unwrap();
++    let migration = plan(&bundle, Some(&inventory), None, None).unwrap();
+     assert!(!migration.record);
+     assert!(!migration.check_extensions);
+     assert_eq!(
+@@ -223,7 +223,7 @@
+     );
+ 
+     inventory.migrated = false;
+-    let first = plan(&bundle, Some(&inventory), None).unwrap();
++    let first = plan(&bundle, Some(&inventory), None, None).unwrap();
+     assert!(first.record);
+     let paths = planned(&first);
+     assert!(!paths.contains_key(&inventory.files[0].path));
+@@ -236,7 +236,7 @@
+ fn renewos_managed_uploads_clean_inventory_and_private_override() {
+     let bundle = bundle(None);
+     let inventory = ExtensionInventory::default();
+-    let migration = plan(&bundle, Some(&inventory), None).unwrap();
++    let migration = plan(&bundle, Some(&inventory), None, None).unwrap();
+     assert!(migration.record);
+     let fresh: BTreeMap<_, _> = CORE
+         .iter()
+@@ -264,7 +264,7 @@
+         theme: b"private theme".to_vec(),
+         font: b"private font".to_vec(),
+     };
+-    let migration = plan(&bundle, Some(&inventory), Some(&private)).unwrap();
++    let migration = plan(&bundle, Some(&inventory), Some(&private), None).unwrap();
+     let font_path = "/Reprise/Themes/renew-ui.ttf";
+     let mut expected = fresh;
+     expected.insert(font_path.into(), true);
+@@ -280,6 +280,46 @@
+ }
+ 
+ #[test]
++fn renewos_managed_uploads_include_only_an_explicit_theme_on_install_and_update() {
++    use crate::install::theme;
++
++    let bundle = bundle(None);
++    let choice = serde_json::from_value(serde_json::json!({
++        "base": 0, "name": "Midnight", "playerLight": false, "menuLight": false,
++        "poster": false, "blur": true, "fill": true, "compact": false,
++        "dark": "#000000", "night": "#ffffff", "light": "#ffffff", "day": "#000000",
++        "nightName": "White", "dayName": "Black"
++    }))
++    .unwrap();
++    let theme = theme::prepare(Some(choice), true, false).unwrap().unwrap();
++    let path = "/Reprise/Data/Extensions/renewos/Theme.rnt";
++    for migrated in [false, true] {
++        let inventory = ExtensionInventory {
++            migrated,
++            ..Default::default()
++        };
++        let keep = plan(&bundle, Some(&inventory), None, None).unwrap();
++        let mut expected = planned(&keep);
++        assert_eq!(expected.insert(path.into(), true), None);
++        let install = plan(&bundle, Some(&inventory), None, Some(&theme)).unwrap();
++        assert_eq!(planned(&install), expected);
++        assert_eq!(install.record, !migrated);
++        let file = install
++            .files
++            .iter()
++            .find(|f| f.destination == path)
++            .unwrap();
++        UploadOptions {
++            destination: file.destination.clone(),
++            overwrite: file.overwrite,
++        }
++        .validate()
++        .unwrap();
++        assert_eq!(file.bytes, theme.bytes());
++    }
++}
++
++#[test]
+ fn renewos_managed_uploads_reject_conflicting_inventory() {
+     let bundle = bundle(None);
+     let inventory_error = |files| {
+@@ -287,12 +327,12 @@
+             migrated: true,
+             files,
+         };
+-        plan(&bundle, Some(&inventory), None)
++        plan(&bundle, Some(&inventory), None, None)
+             .err()
+             .unwrap()
+             .to_string()
+     };
+-    assert!(plan(&bundle, None, None)
++    assert!(plan(&bundle, None, None, None)
+         .err()
+         .unwrap()
+         .to_string()
+@@ -335,7 +375,7 @@
+         ("playback_log", vec![1], "Invalid RVX package"),
+     ] {
+         let bundle = bundle(Some((key, data)));
+-        let error = plan(&bundle, Some(&inventory), None).err().unwrap();
++        let error = plan(&bundle, Some(&inventory), None, None).err().unwrap();
+         assert!(error.to_string().contains(expected), "{error}");
+     }
+ }
+@@ -348,7 +388,7 @@
+         VerifiedBundle::load_local_zip(std::path::Path::new(&path), env!("CARGO_PKG_VERSION"))
+             .unwrap();
+     let inventory = ExtensionInventory::default();
+-    let fresh = plan(&bundle, Some(&inventory), None).unwrap();
++    let fresh = plan(&bundle, Some(&inventory), None, None).unwrap();
+     let components = &bundle.manifest().components;
+     let expected = |upgrade: bool| {
+         components["extensions"]
+@@ -374,6 +414,7 @@
+             migrated: true,
+             ..inventory
+         }),
++        None,
+         None,
+     )
+     .unwrap();
+--- a/src-tauri/src/install/migration.rs
++++ b/src-tauri/src/install/migration.rs
+@@ -1,4 +1,4 @@
+-use super::{private_assets::PrivateAssets, transfer::Upload, Result};
++use super::{private_assets::PrivateAssets, theme::ThemeFile, transfer::Upload, Result};
+ use crate::extensions::{
+     compatible,
+     package::{parse, Package},
+@@ -95,6 +95,7 @@
+     bundle: &'a VerifiedBundle,
+     inventory: Option<&ExtensionInventory>,
+     private: Option<&'a PrivateAssets>,
++    selection: Option<&'a ThemeFile>,
+ ) -> Result<Migration<'a>> {
+     let mut migration = Migration::default();
+     let Some(component) = bundle.manifest().components.get("extensions") else {
+@@ -210,6 +211,15 @@
+                 bytes: &assets.font,
+             });
+         }
++        if let Some(selection) = selection {
++            migration.files.push(Upload {
++                stage: "uploadExtensions",
++                name: "RenewOS theme selection",
++                destination: "/Reprise/Data/Extensions/renewos/Theme.rnt".into(),
++                overwrite: true,
++                bytes: selection.bytes(),
++            });
++        }
+     }
+     migration.record = !inventory.migrated;
+     Ok(migration)
+@@ -228,7 +238,7 @@
+         let zip = PathBuf::from(std::env::var_os("RENEWOS_LEGACY_TEST_PACKAGE").unwrap());
+         let bundle = VerifiedBundle::load_local_zip(&zip, env!("CARGO_PKG_VERSION")).unwrap();
+         let mut inventory = ExtensionInventory::default();
+-        let fresh = plan(&bundle, Some(&inventory), None).unwrap();
++        let fresh = plan(&bundle, Some(&inventory), None, None).unwrap();
+         assert_eq!(fresh.files.len(), 10);
+         assert!(fresh.record);
+         assert!(!fresh.check_extensions);
+@@ -247,7 +257,7 @@
+             file("/Reprise/Extensions/HOMEBREW.rvx", "", 0),
+             file("/Reprise/Extensions/custom.rvx", "third-party", 0x20001),
+         ];
+-        let migrated = plan(&bundle, Some(&inventory), None).unwrap();
++        let migrated = plan(&bundle, Some(&inventory), None, None).unwrap();
+         assert_eq!(migrated.files.len(), 9);
+         let eq = migrated
+             .files
+@@ -265,7 +275,7 @@
+         assert_eq!(hb.destination, "/Reprise/Extensions/homebrew-bundled-1.rvx");
+         assert!(migrated.summary.iter().any(|s| s.contains("custom.rvx")));
+         inventory.migrated = true;
+-        let repeat = plan(&bundle, Some(&inventory), None).unwrap();
++        let repeat = plan(&bundle, Some(&inventory), None, None).unwrap();
+         assert!(!repeat.record);
+         assert!(repeat.check_extensions);
+         assert!(repeat.files.is_empty());
+--- a/src-tauri/src/install/theme/tests.rs
++++ b/src-tauri/src/install/theme/tests.rs
+@@ -0,0 +1,147 @@
++use super::*;
++use serde_json::{json, Value};
++
++fn ararat() -> Value {
++    json!({
++        "base": 9, "name": "", "playerLight": false, "menuLight": true,
++        "poster": true, "blur": false, "fill": true, "compact": false,
++        "dark": "#101d2c", "night": "#a9d8ff", "light": "#f2f7fc", "day": "#163e61",
++        "nightName": "Ice Blue", "dayName": "Navy"
++    })
++}
++
++fn encode(value: Value) -> Result<ThemeFile> {
++    serde_json::from_value::<Selection>(value)?.encode(0x12345678)
++}
++
++#[test]
++fn preset_encodes_native_id_modes_rgb565_and_padded_labels() {
++    let file = encode(ararat()).unwrap();
++    let bytes = file.bytes();
++    assert_eq!(bytes.len(), 88);
++    assert_eq!(&bytes[..4], b"RNT1");
++    assert_eq!(&bytes[4..8], &crc32fast::hash(&bytes[8..]).to_le_bytes());
++    assert_eq!(&bytes[8..16], &[0x78, 0x56, 0x34, 0x12, 9, 0x16, 0, 0]);
++    assert_eq!(
++        &bytes[16..24],
++        &[0xe5, 0x10, 0xdf, 0xae, 0xbf, 0xf7, 0xec, 0x11]
++    );
++    assert_eq!(&bytes[24..56], &[0; 32]);
++    assert_eq!(&bytes[56..72], b"Ice Blue\0\0\0\0\0\0\0\0");
++    assert_eq!(&bytes[72..88], b"Navy\0\0\0\0\0\0\0\0\0\0\0\0");
++}
++
++#[test]
++fn custom_original_can_link_modes_and_use_blur_without_artwork() {
++    let mut input = ararat();
++    let name = format!("{}!", "é".repeat(15));
++    input["base"] = json!(0);
++    input["name"] = json!(name);
++    input["nightName"] = json!("Midnight Violet");
++    input["playerLight"] = json!(true);
++    input["poster"] = json!(false);
++    input["blur"] = json!(true);
++    input["compact"] = json!(true);
++    let file = serde_json::from_value::<Selection>(input)
++        .unwrap()
++        .encode(0)
++        .unwrap();
++    let bytes = file.bytes();
++    assert_eq!(bytes.len(), 88);
++    assert_ne!(&bytes[8..12], &[0; 4]);
++    assert_eq!(&bytes[12..14], &[0, 0x3b]);
++    assert_eq!(&bytes[24..55], name.as_bytes());
++    assert_eq!(bytes[55], 0);
++    assert_eq!(&bytes[56..72], b"Midnight Violet\0");
++}
++
++#[test]
++fn artwork_overrides_an_original_and_is_covered_by_the_checksum() {
++    let mut input = ararat();
++    input["base"] = json!(0);
++    input["name"] = json!("Seaside");
++    let mut pixels = vec![0u16; 320 * 240];
++    pixels[0] = 0x1234;
++    pixels[1] = 0xffff;
++    pixels[320] = 0x07e0;
++    pixels[320 * 240 - 1] = 0xf800;
++    input["pixels"] = json!(pixels);
++    let file = encode(input).unwrap();
++    let bytes = file.bytes();
++    assert_eq!(bytes.len(), 88 + 153600);
++    assert_eq!(&bytes[12..16], &[0, 0x56, 0, 0]);
++    assert_eq!(&bytes[88..92], &[0x34, 0x12, 0xff, 0xff]);
++    assert_eq!(&bytes[728..730], &[0xe0, 0x07]);
++    assert_eq!(&bytes[bytes.len() - 2..], &[0x00, 0xf8]);
++    assert_eq!(&bytes[4..8], &crc32fast::hash(&bytes[8..]).to_le_bytes());
++}
++
++#[test]
++fn refuses_paths_raw_files_and_malformed_or_unnamed_artwork() {
++    for (field, value) in [
++        ("path", json!("../other")),
++        ("destination", json!("/Reprise/Firmware/reprise.bin")),
++        ("bytes", json!([1, 2, 3])),
++        ("pixels", json!([0, 1, 2])),
++        ("pixels", json!(vec![0u16; 320 * 240 + 1])),
++    ] {
++        let mut input = ararat();
++        input["name"] = json!("Custom");
++        input[field] = value;
++        assert!(
++            serde_json::from_value::<Selection>(input).is_err(),
++            "{field}"
++        );
++    }
++    for value in [json!(-1), json!(65536), json!(1.5)] {
++        let mut input = ararat();
++        input["name"] = json!("Custom");
++        input["pixels"] = json!(vec![0u16; 320 * 240]);
++        input["pixels"][0] = value;
++        assert!(serde_json::from_value::<Selection>(input).is_err());
++    }
++    let mut input = ararat();
++    input["pixels"] = json!(vec![0u16; 320 * 240]);
++    assert!(encode(input).is_err());
++}
++
++#[test]
++fn enforces_name_bounds_color_format_contrast_and_background_rules() {
++    for (field, value) in [
++        ("base", json!(27)),
++        ("base", json!(0)), // Independent modes need scenery.
++        ("blur", json!(true)),
++        ("name", json!("  ")),
++        ("name", json!("Bad\0name")),
++        ("name", json!("é".repeat(16))),
++        ("dayName", json!("")),
++        ("nightName", json!("a".repeat(16))),
++        ("nightName", json!("ö")),
++        ("dayName", json!("#005838")),
++        ("dark", json!("000000")),
++        ("night", json!("#+00000")),
++        ("light", json!("#ffzzff")),
++        ("night", json!("#101d2c")),
++        ("day", json!("#ffffff")),
++    ] {
++        let mut input = ararat();
++        input["name"] = json!("Custom");
++        input[field] = value;
++        assert!(encode(input).is_err(), "{field}");
++    }
++    for (field, value) in [("night", json!("#ffffff")), ("compact", json!(true))] {
++        let mut input = ararat();
++        input[field] = value;
++        assert!(encode(input).is_err(), "unnamed change to {field}");
++    }
++}
++
++#[test]
++fn omitted_theme_and_recovery_keep_settings_and_other_packages_reject_selection() {
++    let selected = || Some(serde_json::from_value(ararat()).unwrap());
++    assert!(prepare(None, true, false).unwrap().is_none());
++    assert!(prepare(None, false, false).unwrap().is_none());
++    assert!(prepare(selected(), true, true).unwrap().is_none());
++    assert!(prepare(selected(), false, true).unwrap().is_none());
++    assert!(prepare(selected(), false, false).is_err());
++}
+--- a/src-tauri/src/install/theme.rs
++++ b/src-tauri/src/install/theme.rs
+@@ -0,0 +1,226 @@
++use super::Result;
++use serde::{de, Deserialize, Deserializer};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++const HEADER: usize = 88;
++const PIXELS: usize = 320 * 240;
++const LANDSCAPE: u8 = 9;
++const PRESETS: usize = 27;
++const CATALOG: &str = include_str!("../../../src/lib/themeCatalog.json");
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub(crate) struct Selection {
++    base: u8,
++    name: String,
++    player_light: bool,
++    menu_light: bool,
++    poster: bool,
++    blur: bool,
++    fill: bool,
++    compact: bool,
++    dark: String,
++    night: String,
++    light: String,
++    day: String,
++    night_name: String,
++    day_name: String,
++    #[serde(default, deserialize_with = "pixels")]
++    pixels: Option<Vec<u8>>,
++}
++
++// Decode directly into the final buffer, leaving room for the trusted header.
++// Never size the allocation from an IPC array length or accept a file/path.
++fn pixels<'de, D: Deserializer<'de>>(decoder: D) -> std::result::Result<Option<Vec<u8>>, D::Error> {
++    struct Image;
++    impl<'de> de::Visitor<'de> for Image {
++        type Value = Vec<u8>;
++
++        fn expecting(&self, fmt: &mut std::fmt::Formatter) -> std::fmt::Result {
++            fmt.write_str("320 × 240 RGB565 pixels")
++        }
++
++        fn visit_seq<S: de::SeqAccess<'de>>(
++            self,
++            mut seq: S,
++        ) -> std::result::Result<Vec<u8>, S::Error> {
++            let mut data = Vec::with_capacity(HEADER + 2 * PIXELS);
++            data.resize(HEADER, 0);
++            for i in 0..PIXELS {
++                let Some(pixel) = seq.next_element::<u16>()? else {
++                    return Err(de::Error::invalid_length(i, &self));
++                };
++                data.extend_from_slice(&pixel.to_le_bytes());
++            }
++            if seq.next_element::<u16>()?.is_some() {
++                return Err(de::Error::invalid_length(PIXELS + 1, &self));
++            }
++            Ok(data)
++        }
++    }
++    decoder.deserialize_seq(Image).map(Some)
++}
++
++fn rgb565(color: &str) -> Result<u16> {
++    let hex = color
++        .strip_prefix('#')
++        .filter(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
++        .ok_or("Theme colors must be in #rrggbb format.")?;
++    let rgb = u32::from_str_radix(hex, 16)?;
++    Ok(((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)) as u16)
++}
++
++// Match the player's 4.5:1 check after quantization, including the tinted row
++// and secondary text. The integer blend happens before sRGB linearization.
++fn readable(background: u16, accent: u16, light: bool) -> bool {
++    let luminance = |alpha: u16| {
++        let channel = |shift: u32, mask: u16| {
++            let a = (background >> shift) & mask;
++            let b = (accent >> shift) & mask;
++            let c = f64::from((a * (32 - alpha) + b * alpha) >> 5) / f64::from(mask);
++            let linear = if c <= 0.04045 {
++                c / 12.92
++            } else {
++                ((c + 0.055) / 1.055).powf(2.4)
++            };
++            (linear * 10000.0).round()
++        };
++        5_000_000.0 + 2126.0 * channel(11, 31) + 7152.0 * channel(5, 63) + 722.0 * channel(0, 31)
++    };
++    let (bg, tint, secondary, text) = (luminance(0), luminance(6), luminance(27), luminance(32));
++    if light {
++        bg.min(tint) >= 4.5 * secondary.max(text)
++    } else {
++        secondary.min(text) >= 4.5 * bg.max(tint)
++    }
++}
++
++impl Selection {
++    fn validate_preset(&self) -> Result<()> {
++        #[derive(Deserialize)]
++        #[serde(rename_all = "camelCase")]
++        struct Preset<'a> {
++            id: u8,
++            dark: &'a str,
++            night: &'a str,
++            light: &'a str,
++            day: &'a str,
++            night_name: &'a str,
++            day_name: &'a str,
++        }
++
++        // The wizard and installer share one palette source, ordered for the gallery, not by ID.
++        let catalog: [Preset<'_>; PRESETS] = serde_json::from_str(CATALOG)?;
++        let landscape = self.base >= LANDSCAPE;
++        if self.pixels.is_some()
++            || self.poster != landscape
++            || self.fill != landscape
++            || self.blur
++            || self.compact
++            || !catalog.iter().any(|p| {
++                p.id == self.base
++                    && p.dark == self.dark
++                    && p.night == self.night
++                    && p.light == self.light
++                    && p.day == self.day
++                    && p.night_name == self.night_name
++                    && p.day_name == self.day_name
++            })
++        {
++            return Err("Create a named theme to customize a preset.".into());
++        }
++        Ok(())
++    }
++
++    fn encode(self, token: u32) -> Result<ThemeFile> {
++        if usize::from(self.base) >= PRESETS {
++            return Err("Choose a valid base theme.".into());
++        }
++        if self.name.len() > 31
++            || self.name.trim() != self.name
++            || self.name.contains(char::is_control)
++        {
++            return Err(
++                "Theme names must fit in 31 UTF-8 bytes without control characters.".into(),
++            );
++        }
++        for label in [&self.night_name, &self.day_name] {
++            if label.is_empty()
++                || label.len() > 15
++                || label.trim() != label
++                || !label.is_ascii()
++                || label.contains(char::is_control)
++                || label.contains('#')
++                || (label.len() == 6 && label.bytes().all(|c| c.is_ascii_hexdigit()))
++            {
++                return Err("Use a color name of 1–15 printable ASCII characters.".into());
++            }
++        }
++        let scenery = self.base >= LANDSCAPE || self.pixels.is_some();
++        if (scenery && self.blur) || (!scenery && self.player_light != self.menu_light) {
++            return Err("Invalid background or mode for this theme.".into());
++        }
++        let colors = [
++            rgb565(&self.dark)?,
++            rgb565(&self.night)?,
++            rgb565(&self.light)?,
++            rgb565(&self.day)?,
++        ];
++        if self.name.is_empty() {
++            self.validate_preset()?;
++        } else if !readable(colors[0], colors[1], false) || !readable(colors[2], colors[3], true) {
++            return Err("Theme colors need at least 4.5:1 contrast in both modes.".into());
++        }
++
++        let flags = u8::from(self.player_light)
++            | (u8::from(self.menu_light) << 1)
++            | (u8::from(self.poster) << 2)
++            | (u8::from(self.blur) << 3)
++            | (u8::from(self.fill) << 4)
++            | (u8::from(self.compact) << 5)
++            | (u8::from(self.pixels.is_some()) << 6);
++        let mut data = self.pixels.unwrap_or_else(|| vec![0; HEADER]);
++        data[..4].copy_from_slice(b"RNT1");
++        data[8..12].copy_from_slice(&token.max(1).to_le_bytes());
++        data[12] = self.base;
++        data[13] = flags;
++        for (slot, color) in data[16..24].chunks_exact_mut(2).zip(colors) {
++            slot.copy_from_slice(&color.to_le_bytes());
++        }
++        for (offset, text) in [(24, self.name), (56, self.night_name), (72, self.day_name)] {
++            data[offset..offset + text.len()].copy_from_slice(text.as_bytes());
++        }
++        let checksum = crc32fast::hash(&data[8..]);
++        data[4..8].copy_from_slice(&checksum.to_le_bytes());
++        Ok(ThemeFile(data))
++    }
++}
++
++pub(super) struct ThemeFile(Vec<u8>);
++
++impl ThemeFile {
++    pub(super) fn bytes(&self) -> &[u8] {
++        &self.0
++    }
++}
++
++pub(super) fn prepare(
++    selection: Option<Selection>,
++    renewos: bool,
++    recovery: bool,
++) -> Result<Option<ThemeFile>> {
++    let Some(selection) = selection.filter(|_| !recovery) else {
++        return Ok(None);
++    };
++    if !renewos {
++        return Err("Choose a RenewOS package to install a theme.".into());
++    }
++    // The player remembers the last token. A later install must reapply even the same selection.
++    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
++    selection
++        .encode(crc32fast::hash(&now.to_le_bytes()))
++        .map(Some)
++}
++
++#[cfg(test)]
++mod tests;
+--- a/src-tauri/src/install.rs
++++ b/src-tauri/src/install.rs
+@@ -4,6 +4,7 @@
+ mod migration;
+ mod private_assets;
+ pub(crate) mod recovery;
++mod theme;
+ mod transfer;
+ pub mod uninstall;
+ 
+@@ -69,6 +70,7 @@
+     firmware_sha256: String,
+     package_digest: String,
+     recovery_digest: Option<String>,
++    theme: Option<theme::Selection>,
+     on_event: Channel<InstallEvent>,
+ ) -> std::result::Result<InstallResult, InstallFailure> {
+     start(app, move |app, state| {
+@@ -78,6 +80,7 @@
+             firmware_sha256,
+             package_digest,
+             recovery_digest,
++            theme,
+             on_event,
+         )
+     })
+@@ -179,6 +182,7 @@
+     firmware_sha256: String,
+     package_digest: String,
+     recovery_digest: Option<String>,
++    theme: Option<theme::Selection>,
+     channel: Channel<InstallEvent>,
+ ) -> Result<InstallResult> {
+     let ipsw = app.state::<FirmwareState>().selected(&firmware_sha256)?;
+@@ -191,13 +195,13 @@
+     if !helper.supports_storage_inspection() {
+         return Err("Choose a newer package with storage inspection support.".into());
+     }
+-    if bundle.manifest().components.contains_key("renewos_assets")
+-        && !(helper.supports_extension_inventory() && helper.supports_batch_upload())
+-    {
++    let renewos = bundle.manifest().components.contains_key("renewos_assets");
++    if renewos && !(helper.supports_extension_inventory() && helper.supports_batch_upload()) {
+         return Err(
+             "RenewOS installation requires extension inventory and batch upload support.".into(),
+         );
+     }
++    let theme = theme::prepare(theme, renewos, recovery_digest.is_some())?;
+     let expected_bootloader = assembly::bootloader_fingerprint(&bundle)?;
+     let checked = take_checked(app, &bundle)?;
+     let identity = checked
+@@ -298,8 +302,10 @@
+             }
+             None => 0,
+         };
++        let theme_bytes = u32::try_from(theme.as_ref().map_or(0, |file| file.bytes().len()))?;
+         let required = assembly::disk_bytes(&bundle)?
+             .checked_add(extra_bytes)
++            .and_then(|bytes| bytes.checked_add(theme_bytes))
+             .ok_or("Disk files exceed the supported upload size")?;
+         let action = assembly::BootloaderAction::for_installed(&bootloader, &expected_bootloader);
+         if action == assembly::BootloaderAction::Install {
+@@ -314,7 +320,12 @@
+         job.plan(action, firmware::cached(&data))?;
+         let (returned, storage) = transfer::inspect_storage(session, &helper, required, &mut job)?;
+         session = returned;
+-        let migration = migration::plan(&bundle, storage.extensions.as_ref(), private.as_ref())?;
++        let migration = migration::plan(
++            &bundle,
++            storage.extensions.as_ref(),
++            private.as_ref(),
++            theme.as_ref(),
++        )?;
+         job.check_extensions = migration.check_extensions;
+         for decision in &migration.summary {
+             job.emit(decision, None);
+--- a/tests/installation.test.mjs
++++ b/tests/installation.test.mjs
+@@ -11,6 +11,7 @@
+   startUninstall,
+ } from "../src/lib/installation.ts";
+ import { getSessionLog } from "../src/lib/sessionLog.ts";
++import { landscapes, presetChoice } from "../src/lib/themes.ts";
+ 
+ globalThis.window = { crypto: globalThis.crypto };
+ globalThis.isTauri = true;
+@@ -24,6 +25,7 @@
+     assert.equal(command, "install");
+     assert.equal(args.firmwareSha256, "firmware-hash");
+     assert.equal(args.packageDigest, "package-hash");
++    assert.equal("theme" in args, false);
+     calls++;
+     channel = args.onEvent;
+     return new Promise((resolve) => {
+@@ -125,10 +127,29 @@
+   await setImmediate();
+ });
+ 
++test("theme selection installs by native ID, not gallery position, without a preview path", async () => {
++  let sent;
++  mockIPC((_command, args) => {
++    sent = args.theme;
++    return { backup_path: "/backups/update", operation: "update", outcome: "files_updated" };
++  });
++  const choice = presetChoice(landscapes[0]);
++  choice.options.menuLight = true;
++  startInstallation(firmware, "package-hash", undefined, choice);
++  await setImmediate();
++  assert.equal(sent.base, 9);
++  assert.equal(sent.name, "");
++  assert.equal(sent.menuLight, true);
++  assert.equal(sent.playerLight, false);
++  assert.equal("image" in sent, false);
++  assert.equal("pixels" in sent, false);
++});
++
+ test("recovery requires an explicit point and never falls through to an automatic install", async () => {
+   mockIPC((command, args) => {
+     assert.equal(command, "install");
+     assert.equal(args.recoveryDigest, "confirmed-digest");
++    assert.equal("theme" in args, false);
+     return Promise.reject({
+       stage: "checkBootloader",
+       error: "Disconnected",
+@@ -139,7 +160,7 @@
+       kept_percent: null,
+     });
+   });
+-  startInstallation(firmware, "package-hash", "confirmed-digest");
++  startInstallation(firmware, "package-hash", "confirmed-digest", presetChoice(landscapes[0]));
+   await setImmediate();
+   const { operation, failure } = getInstallationState();
+   assert.equal(operation, "recovery");
+--- a/tests/themes.test.mjs
++++ b/tests/themes.test.mjs
+@@ -0,0 +1,46 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import {
++  colorName,
++  installTheme,
++  originals,
++  presetChoice,
++  themeError,
++  withArtwork,
++} from "../src/lib/themes.ts";
++
++test("a custom image replaces blur and removing it relinks the original palette modes", () => {
++  const choice = presetChoice(originals[0]);
++  choice.options.name = "Blue hour";
++  choice.options.blur = true;
++  const custom = withArtwork(choice, { preview: "data:image/png;base64,abc", pixels: [0x1234] });
++  custom.options.menuLight = true;
++  const payload = installTheme(custom);
++  assert.equal(payload.blur, false);
++  assert.equal(payload.playerLight, false);
++  assert.equal(payload.menuLight, true);
++  assert.deepEqual(payload.pixels, [0x1234]);
++  assert.doesNotMatch(JSON.stringify(payload), /data:image|preview/);
++
++  const restored = installTheme(withArtwork(custom));
++  assert.equal(restored.playerLight, true);
++  assert.equal(restored.menuLight, true);
++  assert.equal("pixels" in restored, false);
++});
++
++test("dark and light palettes must stay readable on tinted rows, even in the inactive mode", () => {
++  const { options } = presetChoice(originals[0]);
++  options.name = "Graphite";
++  // White on #555 passes a plain text contrast test, but not the blended selected row.
++  assert.match(themeError({ ...options, dark: "#555555" }), /Dark mode/);
++  assert.match(themeError({ ...options, day: "#555555" }), /Light mode/);
++  assert.equal(themeError(options), undefined);
++});
++
++test("theme names respect the UTF-8 field, and arbitrary accents get a short color name", () => {
++  const { options } = presetChoice(originals[0]);
++  options.name = `A${"é".repeat(15)}`;
++  assert.equal(themeError(options), undefined);
++  assert.match(themeError({ ...options, name: `${options.name}é` }), /31/);
++  assert.equal(colorName("#660066"), "Deep Magenta");
++});

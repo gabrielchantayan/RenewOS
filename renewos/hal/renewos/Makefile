@@ -5,6 +5,7 @@ VPATH := ../../boot ../../ui ../../lib ../../usb
 main_SOURCES := \
 	main.c \
 	chapters.c \
+	book.c \
 	spoken.c \
 	jump.c \
 	rate.c \
@@ -15,6 +16,7 @@ main_SOURCES := \
 	sets.c \
 	sound.c \
 	style.c \
+	theme_storage.c \
 	words.c \
 	panel_basics.c \
 	panel_clock.c \
@@ -29,6 +31,8 @@ main_SOURCES := \
 	ui_font.c \
 	ui_locale.c \
 	ui_shell.c \
+	ui_theme.c \
+	ui_picker.c \
 	ui_wheel.c \
 	renew_db.c \
 	art_worker.c
@@ -52,6 +56,16 @@ include $(SDK)/rv.mk
 $(OUT)/ui_locale.inc: ../../ui/gen_locale.py ../../ui/native_strings.toml \
 	$(SDK)/translations.py translations/en.toml | $(OUT)
 	PYTHONPATH=$(SDK) $(PYTHON) $< > $@.new && mv $@.new $@
+
+THEMES := ../../../showcase/themes/studio
+build/scenery.bin: ../../../tools/theme_catalog.py $(THEMES)/catalog.js $(wildcard $(THEMES)/images/*.webp)
+	$(PYTHON) $< --scenery $@
+
+$(OUT)/theme_data.inc: ../../../tools/theme_catalog.py $(THEMES)/catalog.js | $(OUT)
+	$(PYTHON) $< --header $@
+
+$(OUT)/main/ui_theme.c.o: $(OUT)/theme_data.inc
+$(OUT)/main/ui_theme.c.o: CFLAGS += -I$(OUT)
 
 $(OUT)/main/ui_locale.c.o: $(OUT)/ui_locale.inc
 $(OUT)/main/ui_locale.c.o: CFLAGS += -I$(OUT) -DRENEW_RVX

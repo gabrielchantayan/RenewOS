@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "music_tools.h"
 #include "player.h"
+#include "progress.h"
 #include "spoken.h"
 #include "osos-2.0.5.h"
 #include "ui_locale.h"
@@ -13,7 +14,7 @@
 rv_extension_handle g_self;
 static ui_shell_t shell;
 static uint8_t source[1024];
-static unsigned length, cursor, opened, allocations, live, seeks;
+static unsigned length, cursor, opened, allocations, live, seeks, opens;
 static uint32_t elapsed, sought;
 static struct rv_panel panel;
 
@@ -37,6 +38,7 @@ int File_OpenLegacyPath(void *path, uint32_t fork, int mode, void **file)
     *file = source;
     cursor = 0;
     opened = 1;
+    ++opens;
     return 0;
 }
 int File_GetLegacyHandleSize(void *file, uint32_t *bytes)
@@ -68,11 +70,44 @@ int File_CloseLegacyHandle(void *file)
 const char *ui_tr(const char *key) { return key; }
 const ui_shell_t *music_shell(void) { return &shell; }
 const char *music_path(unsigned id) { assert(id == 7); return "/Music/book"; }
+static struct rdb_track tracks[] = {
+    {.duration_ms = 3600000, .flags = RDB_TRACK_FLAG_AUDIOBOOK},
+    {.duration_ms = 7200000, .flags = RDB_TRACK_FLAG_AUDIOBOOK},
+    {.duration_ms = 80000, .flags = RDB_TRACK_FLAG_PODCAST}
+};
 const struct rdb_track *music_track(unsigned id)
 {
-    static const struct rdb_track track = {.duration_ms = 7200000};
-    assert(id == 7);
-    return &track;
+    assert(id >= 6 && id <= 8);
+    return &tracks[id - 6];
+}
+
+static ui_album_t album = {.track_count = 1};
+static const ui_track_t files[] = {
+    [6] = {.title = "First part", .duration_sec = 3600},
+    [7] = {.title = "Second part", .duration_sec = 7200}
+};
+static const ui_library_t library = {.tracks = files, .albums = &album};
+static unsigned started, explicit_start;
+uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected)
+{
+    assert(id == 7 && album.track_count == 2);
+    uint16_t *ids = rv_alloc(g_self, 2 * sizeof *ids);
+    ids[0] = 6;
+    ids[1] = 7;
+    *count = 2;
+    *selected = 1;
+    return ids;
+}
+int player_start_spoken(const uint16_t *ids, unsigned count, unsigned selected)
+{
+    assert(count == 2 && selected < count);
+    started = ids[selected];
+    return 1;
+}
+void progress_start(unsigned id, uint32_t ms)
+{
+    assert(id == started);
+    explicit_start = ms;
 }
 uint32_t player_elapsed_ms(void) { return elapsed; }
 int player_seek_to(unsigned id, uint32_t ms)
@@ -108,6 +143,89 @@ static void expect(int index, const char *label, const char *time)
     if (time) assert(!strcmp(row.value, time));
 }
 
+static void now_playing(void)
+{
+    shell.lib = &library;
+    shell.settings.books.chapter_progress = 1;
+    tracks[1].duration_ms = 10800000; /* three hours, two named chapters */
+    ui_playback_t *play = &shell.playback;
+    unsigned before = opens;
+    elapsed = 3601233;
+    play->elapsed_sec = elapsed / 1000;
+    book_update(play, 0);
+    assert(play->book.active && !play->book.number && opens == before);
+    book_update(play, 1);
+    assert(play->book.number == 1 && !strcmp(play->book.title, "Open"));
+    assert(play->book.duration_sec == 3602 && play->book.elapsed_sec == 3601);
+    ++elapsed;
+    book_update(play, 0);
+    assert(play->book.number == 2 && play->book.count == 2 && !strcmp(play->book.title, "End"));
+    assert(!play->book.elapsed_sec && play->book.duration_sec == 7199);
+    elapsed += 900000;
+    play->elapsed_sec = elapsed / 1000;
+    book_update(play, 1);
+    assert(play->book.elapsed_sec == 900 && play->elapsed_sec == 4501);
+    shell.settings.books.chapter_progress = 0;
+    book_update(play, 1);
+    assert(!play->book.duration_sec && play->book.number == 2 && play->elapsed_sec == 4501);
+    assert(opens == before + 1); /* neither playback polls nor the picker reread tags */
+    assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK);
+    assert(panel.count == 2 && panel.selected == 1);
+    assert(panel_book_chapters(&panel, RV_PANEL_ROW, 0) == RV_PANEL_OK);
+    assert(!strcmp(panel.label, "Open") && !strcmp(panel.value, "0:00"));
+    assert(panel_book_chapters(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_CLOSE && !sought);
+    elapsed = 500;
+    book_update(play, 1);
+    assert(play->book.number == 1);
+    assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK && !panel.selected);
+    live = 8;
+    assert(panel_book_chapters(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_UNAVAILABLE);
+    live = 7;
+    assert(panel_book_chapters(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_CLOSE && sought == 3601234);
+    assert(opens == before + 1);
+    book_close();
+    assert(!allocations);
+
+    /* A multi-file book can also contain embedded chapters in the current file. */
+    album.track_count = 2;
+    tracks[1].duration_ms = 7200000;
+    elapsed = 300000;
+    book_update(play, 1);
+    assert(play->book.elapsed_sec == 3900 && play->book.duration_sec == 10800);
+    assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK && panel.selected == 1);
+    assert(panel_book_chapters(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK && panel.count == 2);
+    assert(panel_book_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_OK && panel.count == 3);
+    book_close();
+    album.track_count = 1;
+}
+
+static void no_tags(void)
+{
+    ui_playback_t *play = &shell.playback;
+    book_update(play, 1);
+    assert(play->book.active && !play->book.number && !play->book.duration_sec);
+    assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK);
+    assert(panel_book_chapters(&panel, RV_PANEL_ROW, 0) == RV_PANEL_OK);
+    assert(!strcmp(panel.label, "No Chapters") && panel.flags == RV_PANEL_READONLY);
+    assert(panel_book_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE);
+    book_close();
+    album.track_count = 2;
+    shell.settings.books.chapter_progress = 1;
+    book_update(play, 1);
+    assert(play->book.number == 2 && play->book.count == 2 && !play->book.duration_sec);
+    assert(!strcmp(play->book.title, "Second part"));
+    assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK && panel.selected == 1);
+    assert(panel_book_chapters(&panel, RV_PANEL_ROW, 0) == RV_PANEL_OK);
+    assert(!strcmp(panel.label, "First part") && !strcmp(panel.value, "1:00:00"));
+    explicit_start = UINT32_MAX;
+    assert(panel_book_chapters(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_CLOSE);
+    assert(started == 6 && !explicit_start);
+    play->track_index = 8;
+    book_update(play, 1);
+    assert(!play->book.active && !play->book.title && !allocations);
+    album.track_count = 1;
+}
+
 static void mp4(void)
 {
     /* moov/udta/chpl v1. Second timestamp exceeds 32 bits in 100ns units. */
@@ -132,12 +250,14 @@ static void mp4(void)
     live = 7;
     assert(panel_chapters(&panel, RV_PANEL_PLAY, 1) == RV_PANEL_CLOSE);
     assert(seeks == 1 && sought == 3601234 && !allocations);
+    now_playing();
     /* A bad second title must not expose a partial table. */
     source[54] = 4;
     open_book(0, 1, 0);
     assert(panel.flags == RV_PANEL_READONLY);
     expect(0, "No Chapters", NULL);
     assert(panel_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE && !allocations);
+    no_tags();
 }
 
 static unsigned box(const char name[4], unsigned body)

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theme Studio · RenewOS</title>
+<link rel="stylesheet" href="studio.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M6 15v3m5-8v13m5-17v19m5-15v11m5-8v5" stroke="white" stroke-linecap="round" stroke-width="2.5"/></svg>RenewOS</div><span class="slash">/</span><h1>Theme Studio</h1>
+  <div class="actions"><button id="reset" title="Reset this theme" aria-label="Reset this theme"><i data-icon="reset"></i></button><button id="save"><i data-icon="bookmark"></i><span>Save<span class="wide"> theme</span></span></button><button id="export" class="primary"><i data-icon="download"></i><span>Export<span class="wide"> palette</span></span></button></div>
+</header>
+<main>
+  <section class="stage" aria-label="Interactive player preview">
+    <div class="preview-tools"><div id="screens" class="segment"></div><div id="modes" class="segment" aria-label="Preview mode"></div></div>
+    <div class="bench">
+      <div class="device" id="device">
+        <div class="glass"><div id="lcd" role="region" aria-label="Player display"></div></div>
+        <div class="wheel" id="wheel" aria-label="Click wheel">
+          <button id="menu">MENU</button><button id="prev" aria-label="Previous"><i data-icon="prev"></i></button><button id="next" aria-label="Next"><i data-icon="next"></i></button><button id="play" aria-label="Play or pause"><i data-icon="play"></i></button><button id="center" aria-label="Center"></button>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><div id="shells" aria-label="Player finish"></div><div id="tips"></div></div>
+  </section>
+  <section class="editor" aria-label="Theme options">
+    <nav id="tabs"></nav>
+    <div id="options"></div>
+  </section>
+</main>
+<dialog id="modal"><form method="dialog"><div id="formBody"></div><div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button id="confirm" class="primary" value="confirm"></button></div></form></dialog>
+<div id="toast" role="status"></div>
+<script src="catalog.js"></script><script src="art.js"></script><script src="studio.js"></script>
+</body>
+</html>

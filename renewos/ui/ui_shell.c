@@ -2,6 +2,7 @@
 #include "ui_locale.h"
 #include "ui_font.h"
 #include "ui_symbols.h"
+#include "ui_picker.h"
 #ifdef RENEW_RVX
 #include "style.h"
 #endif
@@ -133,6 +134,25 @@ static int menu_locked(int music, unsigned hidden, int row) {
     return music ? (hidden | (1u << row)) == (1u << MUSIC_ROWS) - 1 : row == HOME_SETTINGS;
 }
 
+static int page_start(int selected, int count, int visible) {
+    if (count <= visible) return 0;
+    int start = selected - selected % visible;
+    return start > count - visible ? count - visible : start;
+}
+
+static void position_list(const ui_shell_t *sh, ui_nav_frame_t *f, int count) {
+    int visible = ui_visible_rows(sh, f->screen);
+    if (count <= visible) {
+        f->scroll = 0;
+    } else if (sh->settings.wheel.value[UI_WHEEL_PAGING]) {
+        f->scroll = page_start(f->selected, count, visible);
+    } else {
+        if (f->scroll > count - visible) f->scroll = count - visible;
+        if (f->selected < f->scroll) f->scroll = f->selected;
+        if (f->selected >= f->scroll + visible) f->scroll = f->selected - visible + 1;
+    }
+}
+
 static void change_menu(ui_shell_t *sh, int music, int row) {
     uint16_t *mask = &sh->settings.menus.hidden[music];
     if (row != menu_rows(music) && menu_locked(music, *mask, row)) return;
@@ -146,11 +166,9 @@ static void change_menu(ui_shell_t *sh, int music, int row) {
         int rank = 0;
         for (int j = 0; j < item; ++j)
             if (!(next & (1u << j))) ++rank;
-        f->selected = rank < menu_count(music, next) ? rank : rank - 1;
-        if (f->scroll > f->selected) f->scroll = f->selected;
-        if (f->selected >= f->scroll + 7) f->scroll = f->selected - 6;
-        int last = menu_count(music, next) - 7;
-        if (f->scroll > last) f->scroll = last > 0 ? last : 0;
+        int count = menu_count(music, next);
+        f->selected = rank < count ? rank : rank - 1;
+        position_list(sh, f, count);
     }
     *mask = next;
 }
@@ -181,7 +199,8 @@ static const char *const k_settings_items[UI_SETTING_COUNT] = {
     [UI_SETTING_MAIN_MENU] = "Main Menu",
     [UI_SETTING_MUSIC_MENU] = "Music Menu",
     [UI_SETTING_BRIGHTNESS] = "Brightness",
-    [UI_SETTING_AUDIOBOOKS] = "Playback Speed",
+    [UI_SETTING_SPEED] = "Playback Speed",
+    [UI_SETTING_AUDIOBOOKS] = "Audiobooks",
     [UI_SETTING_DATE_TIME] = "Date & Time",
     [UI_SETTING_LANGUAGE] = "Language",
     [UI_SETTING_DEVICE] = "Device",
@@ -209,6 +228,7 @@ static const struct ui_symbol *const setting_icons[UI_SETTING_COUNT] = {
     [UI_SETTING_MAIN_MENU] = &sf_home,
     [UI_SETTING_MUSIC_MENU] = &sf_music_menu,
     [UI_SETTING_BRIGHTNESS] = &sf_brightness,
+    [UI_SETTING_SPEED] = &sf_play,
     [UI_SETTING_AUDIOBOOKS] = &sf_audiobooks,
     [UI_SETTING_DATE_TIME] = &sf_date_time,
     [UI_SETTING_LANGUAGE] = &sf_language,
@@ -267,65 +287,6 @@ void ui_shell_load_shortcuts(ui_shell_t *sh, const uint8_t *blob, unsigned bytes
         prefs = k_default_shortcuts;
     }
     sh->settings.shortcuts = prefs;
-}
-
-static const char *const k_appearance_items[UI_APPEARANCE_COUNT] = {
-    [UI_APPEARANCE_PRESET] = "Preset",
-    [UI_APPEARANCE_MODE] = "Mode",
-    [UI_APPEARANCE_ACCENT] = "Accent",
-    [UI_APPEARANCE_NOW_PLAYING] = "Now Playing",
-    [UI_APPEARANCE_CONTRAST] = "High Contrast",
-    [UI_APPEARANCE_RESET] = "Reset Appearance"
-};
-static const char *const k_preset_vals[UI_PRESET_COUNT] = {
-    "Original", "Ocean", "Paper", "Dusk", "Blossom", "Grove", "Glacier", "Ember", "Lagoon"
-};
-static const char *const k_accent_vals[UI_ACCENT_COUNT] = {
-    "Neutral", "Blue", "Teal", "Amber", "Violet", "Rose", "Lime", "Coral", "Mint", "Gold", "Indigo"
-};
-
-enum { APPEARANCE_VERSION = 1 };
-_Static_assert(sizeof(ui_appearance_t) == 6, "appearance record layout");
-static const ui_appearance_t k_presets[UI_PRESET_COUNT] = {
-    {APPEARANCE_VERSION, UI_PRESET_ORIGINAL, 0, UI_ACCENT_NEUTRAL, 0, 0},
-    {APPEARANCE_VERSION, UI_PRESET_OCEAN,    0, UI_ACCENT_TEAL,    0, 0},
-    {APPEARANCE_VERSION, UI_PRESET_PAPER,    1, UI_ACCENT_AMBER,   1, 0},
-    {APPEARANCE_VERSION, UI_PRESET_DUSK,     0, UI_ACCENT_VIOLET,  0, 0},
-    {APPEARANCE_VERSION, UI_PRESET_BLOSSOM,  1, UI_ACCENT_ROSE,    1, 0},
-    {APPEARANCE_VERSION, UI_PRESET_GROVE,    0, UI_ACCENT_LIME,    1, 0},
-    {APPEARANCE_VERSION, UI_PRESET_GLACIER,  1, UI_ACCENT_BLUE,    0, 0},
-    {APPEARANCE_VERSION, UI_PRESET_EMBER,    0, UI_ACCENT_CORAL,   1, 0},
-    {APPEARANCE_VERSION, UI_PRESET_LAGOON,   1, UI_ACCENT_MINT,    0, 0}
-};
-
-void ui_shell_load_appearance(ui_shell_t *sh, const uint8_t *blob, unsigned bytes) {
-    ui_appearance_t a;
-    if (bytes == sizeof a) {
-        __builtin_memcpy(&a, blob, sizeof a);
-        if (a.version == APPEARANCE_VERSION && a.preset < UI_PRESET_COUNT &&
-            a.light <= 1 && a.accent < UI_ACCENT_COUNT && a.solid <= 1 && a.high_contrast <= 1) {
-            sh->settings.appearance = a;
-            return;
-        }
-    }
-    sh->settings.appearance = k_presets[UI_PRESET_ORIGINAL];
-}
-
-static void change_appearance(ui_appearance_t *a, ui_appearance_row_t row) {
-    switch (row) {
-    case UI_APPEARANCE_PRESET: {
-        uint8_t contrast = a->high_contrast;
-        *a = k_presets[(a->preset + 1u) % UI_PRESET_COUNT];
-        a->high_contrast = contrast;
-        break;
-    }
-    case UI_APPEARANCE_MODE: a->light ^= 1; break;
-    case UI_APPEARANCE_ACCENT: a->accent = (a->accent + 1u) % UI_ACCENT_COUNT; break;
-    case UI_APPEARANCE_NOW_PLAYING: a->solid ^= 1; break;
-    case UI_APPEARANCE_CONTRAST: a->high_contrast ^= 1; break;
-    case UI_APPEARANCE_RESET: *a = k_presets[UI_PRESET_ORIGINAL]; break;
-    case UI_APPEARANCE_COUNT: break;
-    }
 }
 
 static const char *const k_shuffle_vals[]   = { "Off", "Songs", "Albums" };
@@ -486,7 +447,7 @@ static int entry_count(const ui_shell_t *sh, const ui_nav_frame_t *f) {
                                              4 + (!sh->target_albums && sh->target.count == 1);
         case UI_SCREEN_INSERT:        return 5;
         case UI_SCREEN_SETTINGS:      return UI_SETTING_COUNT;
-        case UI_SCREEN_APPEARANCE:    return UI_APPEARANCE_COUNT;
+        case UI_SCREEN_APPEARANCE:    return sh->themes.custom ? UI_THEME_ROWS : (int)ui_theme_count(&sh->themes);
         case UI_SCREEN_CLICK_WHEEL:   return UI_WHEEL_ROWS;
         case UI_SCREEN_BUTTON_SHORTCUTS: return UI_BUTTON_COUNT;
         case UI_SCREEN_CHOICE:
@@ -537,13 +498,39 @@ static int screen_item_count(const ui_shell_t *sh, const ui_nav_frame_t *f) {
     return n + (n && random_label(f->screen));
 }
 
-static int screen_visible_rows(ui_screen_t s) {
-    if (s == UI_SCREEN_ALBUMS) return 4; /* 48px rows @ 49px pitch in 198px viewport */
-    return 7;                            /* 26px rows @ 28px pitch in 198px viewport */
+typedef struct {
+    uint8_t text_rows, text_pitch, text_h;
+    uint8_t album_rows, album_pitch, album_h;
+    uint8_t art_size, art_y, title_y, sub_y;
+} list_layout_t;
+
+static const list_layout_t *list_layout(const ui_shell_t *sh, ui_screen_t screen) {
+    static const list_layout_t regular = {
+        7, UI_TEXT_ROW_PITCH, UI_TEXT_ROW_H,
+        4, UI_ALBUM_ROW_PITCH, UI_ALBUM_ROW_H,
+        UI_ALBUM_ART_SIZE, UI_ALBUM_ART_Y_OFF, UI_ALBUM_TITLE_Y_OFF, UI_ALBUM_SUB_Y_OFF
+    };
+    static const list_layout_t compact = {8, 25, 24, 5, 40, 39, 32, 3, 1, 21};
+    /* Large lyrics and letter panels need the full 25px line box. */
+    if (screen == UI_SCREEN_PANEL && (sh->panel.flags & UI_PANEL_LARGE)) return &regular;
+    return ui_current_options(sh)->compact ? &compact : &regular;
+}
+
+enum { PANEL_LINE_PITCH = 21 };
+
+static int panel_rows(const struct rv_panel *p, const list_layout_t *layout) {
+    int rows = layout->text_rows - (p->meter >= 0);
+    return p->flags & RV_PANEL_TEXT ? rows * layout->text_pitch / PANEL_LINE_PITCH : rows;
+}
+
+int ui_visible_rows(const ui_shell_t *sh, ui_screen_t screen) {
+    const list_layout_t *layout = list_layout(sh, screen);
+    if (screen == UI_SCREEN_PANEL) return panel_rows(&sh->panel, layout);
+    return screen == UI_SCREEN_ALBUMS ? layout->album_rows : layout->text_rows;
 }
 
 static void resume_screen(ui_shell_t *sh) {
-    const ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
+    ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
     if (f->screen == UI_SCREEN_COVER_FLOW)
         sh->cf_anim_q8 = (int32_t)f->selected * 256;
     /* A shortcut to Music can open another playlist while this one is
@@ -551,6 +538,10 @@ static void resume_screen(ui_shell_t *sh) {
     if (f->screen == UI_SCREEN_PLAYLIST_TRACKS && sh->lib && sh->lib->load_playlist &&
         f->context_idx >= 0 && f->context_idx < sh->lib->playlist_count)
         sh->lib->load_playlist((unsigned)f->context_idx);
+    /* A theme change can resize the viewport of every suspended list. */
+    if ((f->selected || f->scroll) && f->screen != UI_SCREEN_COVER_FLOW &&
+        f->screen != UI_SCREEN_APPEARANCE)
+        position_list(sh, f, screen_item_count(sh, f));
 }
 
 static void push_screen(ui_shell_t *sh, ui_screen_t screen, int context_idx, uint8_t filter_kind) {
@@ -569,6 +560,11 @@ static void push_screen(ui_shell_t *sh, ui_screen_t screen, int context_idx, uin
     f->scroll = 0;
     f->context_idx = context_idx;
     f->filter_kind = filter_kind;
+    if (screen == UI_SCREEN_APPEARANCE) {
+        sh->themes.candidate = sh->themes.active;
+        sh->themes.custom = sh->themes.preview = 0;
+        f->selected = ui_theme_index(sh->themes.active);
+    }
     resume_screen(sh);
 }
 
@@ -588,11 +584,12 @@ void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib) {
     sh->settings.continuous = 0;
     sh->settings.reduce_motion = 0;
     sh->settings.spoken_quarters = 4;
+    ui_shell_load_books(sh, NULL, 0);
     sh->settings.extension_count = 0;
     sh->settings.extension_label = NULL;
     sh->settings.classic_mode = 0u;
     sh->settings.scrobbling = 0;
-    sh->settings.appearance = k_presets[UI_PRESET_ORIGINAL];
+    ui_theme_defaults(sh);
     sh->settings.shortcuts = k_default_shortcuts;
     sh->settings.menus = default_menus;
 
@@ -697,21 +694,11 @@ int ui_shell_is_classic(const ui_shell_t *sh) {
     return sh->settings.classic_mode != 0u ? 1 : 0;
 }
 
-static int page_start(int selected, int count, int visible) {
-    if (count <= visible) return 0;
-    int start = selected - selected % visible;
-    return start > count - visible ? count - visible : start;
-}
-
-static int panel_rows(const struct rv_panel *p) {
-    return 7 - (p->meter >= 0);
-}
-
 /* Providers may reuse one buffer for every row. Measure on entry and paint
  * each paragraph before requesting the next, without keeping native pointers. */
-static int panel_text(const ui_shell_t *sh, ui_fb_t *fb, int top, uint16_t color, int *index) {
+static int panel_text(const ui_shell_t *sh, ui_fb_t *fb, int top, int visible,
+                      uint16_t color, int *index) {
     struct rv_panel row = sh->panel;
-    int visible = panel_rows(&row) * UI_TEXT_ROW_PITCH / 21;
     int line = 0, first = 0;
     int capacity = sizeof sh->paragraph_start / sizeof sh->paragraph_start[0];
     if (fb && row.count) {
@@ -729,7 +716,7 @@ static int panel_text(const ui_shell_t *sh, ui_fb_t *fb, int top, uint16_t color
         do {
             if (fb && line >= top + visible) return line;
             text = ui_font_flow_line(line < top ? NULL : fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X,
-                                     UI_LIST_TOP + (line - top) * 21, 272, color, text);
+                                     UI_LIST_TOP + (line - top) * PANEL_LINE_PITCH, 272, color, text);
             ++line;
         } while (text);
     }
@@ -739,19 +726,12 @@ static int panel_text(const ui_shell_t *sh, ui_fb_t *fb, int top, uint16_t color
 void ui_panel_position(ui_shell_t *sh) {
     struct rv_panel *p = &sh->panel;
     ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
-    int visible = panel_rows(p);
     f->selected = p->selected;
     if (p->flags & RV_PANEL_TEXT) {
-        sh->text_lines = panel_text(sh, NULL, 0, 0, sh->paragraph_start);
+        sh->text_lines = panel_text(sh, NULL, 0, 0, 0, sh->paragraph_start);
         f->scroll = 0;
-    } else if (p->count <= visible) {
-        f->scroll = 0;
-    } else if (sh->settings.wheel.value[UI_WHEEL_PAGING]) {
-        f->scroll = page_start(f->selected, p->count, visible);
     } else {
-        if (f->scroll > p->count - visible) f->scroll = p->count - visible;
-        if (f->selected < f->scroll) f->scroll = f->selected;
-        if (f->selected >= f->scroll + visible) f->scroll = f->selected - visible + 1;
+        position_list(sh, f, p->count);
     }
 }
 
@@ -787,10 +767,9 @@ static int panel_adjust(ui_shell_t *sh, int delta, int wrap) {
     }
     int text = p->flags & RV_PANEL_TEXT;
     int scroll = text || (p->flags & RV_PANEL_READONLY);
-    int visible = panel_rows(p);
     int at = scroll ? f->scroll : f->selected;
-    int max = text ? sh->text_lines - visible * UI_TEXT_ROW_PITCH / 21 :
-              p->count - (scroll ? visible : 1);
+    int max = (text ? sh->text_lines : p->count) -
+              (scroll ? ui_visible_rows(sh, UI_SCREEN_PANEL) : 1);
     if (max <= 0) return 0;
     int next = delta < -at ? 0 : delta > max - at ? max : at + delta;
     if (next == at && wrap && !scroll) next = delta < 0 ? max : 0;
@@ -809,6 +788,7 @@ static int adjust(ui_shell_t *sh, int delta, int wrap) {
     ui_nav_frame_t *top = &sh->stack[sh->depth - 1];
     if (!delta) return 0;
     if (top->screen == UI_SCREEN_PANEL) return panel_adjust(sh, delta, wrap);
+    if (top->screen == UI_SCREEN_APPEARANCE) return ui_theme_move(sh, delta, wrap);
     int n = screen_item_count(sh, top);
     if (!n) return 0;
     int at = top->selected;
@@ -818,11 +798,7 @@ static int adjust(ui_shell_t *sh, int delta, int wrap) {
     if (at == next) return 0;
     top->selected = next;
     if (top->screen == UI_SCREEN_COVER_FLOW) return 1;
-    int visible = screen_visible_rows(top->screen);
-    if (sh->settings.wheel.value[UI_WHEEL_PAGING])
-        top->scroll = page_start(next, n, visible);
-    else if (next < top->scroll) top->scroll = next;
-    else if (next >= top->scroll + visible) top->scroll = next - visible + 1;
+    position_list(sh, top, n);
     return 1;
 }
 
@@ -856,7 +832,7 @@ void ui_shell_set_queue(ui_shell_t *sh, const uint16_t *rows, unsigned count,
     ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
     if (f->screen != UI_SCREEN_QUEUE) return;
     int n = (int)count;
-    int visible = screen_visible_rows(f->screen);
+    int visible = ui_visible_rows(sh, f->screen);
     if (focus_current && current < count) {
         f->selected = (int)current;
         f->scroll = f->selected - visible / 2;
@@ -947,6 +923,16 @@ int ui_shell_context(ui_shell_t *sh) {
 
 void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
     if (key == UI_KEY_NONE) return;
+    if (ui_shell_screen(sh) == UI_SCREEN_APPEARANCE && key != UI_KEY_UP && key != UI_KEY_DOWN) {
+        if (sh->themes.custom || (key != UI_KEY_SELECT && key != UI_KEY_MENU)) {
+            ui_theme_edit(sh, key);
+            return;
+        }
+        if (key == UI_KEY_SELECT) {
+            sh->themes.active = sh->themes.candidate;
+            key = UI_KEY_MENU;
+        }
+    }
     if (key == UI_KEY_PLAY) {
         ui_screen_t screen = ui_shell_screen(sh);
         if (screen == UI_SCREEN_ALBUMS || screen == UI_SCREEN_COVER_FLOW) {
@@ -1067,8 +1053,7 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
             case UI_SCREEN_EXTENSIONS: /* Dispatched by the native host. */
                 break;
 
-            case UI_SCREEN_APPEARANCE:
-                change_appearance(&sh->settings.appearance, top->selected);
+            case UI_SCREEN_APPEARANCE: /* Handled before the generic Play/Menu paths. */
                 break;
 
             case UI_SCREEN_ARTISTS:
@@ -1121,38 +1106,31 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
 typedef struct {
     uint16_t background, primary, secondary, on_blur;
     uint16_t pill, placeholder, rail, thumb, accent, progress, progress_blur;
-    uint8_t contrast;
+    uint8_t contrast, light, fill;
 } palette_t;
 
 static palette_t palette(const ui_shell_t *sh) {
-    static const uint16_t backgrounds[2][UI_PRESET_COUNT] = {
-        {UI_COL_BLACK, UI_RGB565(4, 20, 34), UI_RGB565(24, 20, 16),
-         UI_RGB565(32, 16, 56), UI_RGB565(48, 12, 32), UI_RGB565(8, 32, 24), UI_RGB565(8, 20, 56),
-         UI_RGB565(48, 16, 8), UI_RGB565(0, 32, 40)},
-        {UI_COL_WHITE, UI_RGB565(232, 248, 255), UI_RGB565(255, 248, 232),
-         UI_RGB565(244, 236, 255), UI_RGB565(255, 232, 240), UI_RGB565(236, 252, 216), UI_RGB565(216, 236, 255),
-         UI_RGB565(255, 232, 216), UI_RGB565(200, 252, 232)}
-    };
-    static const uint16_t accents[2][UI_ACCENT_COUNT] = {
-        {UI_COL_PROG_FILL, UI_RGB565(128, 208, 255), UI_RGB565(88, 232, 208), UI_RGB565(255, 212, 104),
-         UI_RGB565(212, 176, 255), UI_RGB565(255, 164, 196), UI_RGB565(192, 244, 112),
-         UI_RGB565(255, 128, 96), UI_RGB565(96, 255, 152), UI_RGB565(248, 248, 40), UI_RGB565(144, 152, 255)},
-        {UI_COL_BLACK, UI_RGB565(0, 52, 120), UI_RGB565(0, 72, 64), UI_RGB565(104, 48, 0),
-         UI_RGB565(80, 28, 144), UI_RGB565(152, 12, 64), UI_RGB565(40, 84, 0),
-         UI_RGB565(160, 36, 8), UI_RGB565(0, 88, 56), UI_RGB565(80, 72, 0), UI_RGB565(32, 24, 144)}
-    };
-    const ui_appearance_t *a = &sh->settings.appearance;
-    int light = a->light;
-    int colored = a->accent != UI_ACCENT_NEUTRAL;
+    const ui_themes_t *t = &sh->themes;
+    int picking = ui_shell_screen(sh) == UI_SCREEN_APPEARANCE;
+    const ui_theme_t *p = ui_theme_get(t, picking ? t->candidate : t->active);
+    const ui_theme_options_t *o = ui_current_options(sh);
+    int player = ui_shell_screen(sh) == UI_SCREEN_NOW_PLAYING ||
+                 (picking && t->preview && !ui_theme_preview_menu(sh));
+    int light = player ? o->player_light : o->menu_light;
+    if (!picking && t->automatic) light = sh->settings.appearance.light;
+    if (picking && t->preview && (t->row == UI_THEME_DAY || t->row == UI_THEME_NIGHT))
+        light = t->row == UI_THEME_DAY;
     palette_t c;
-    c.contrast = a->high_contrast;
-    c.background = backgrounds[light][c.contrast ? UI_PRESET_ORIGINAL : a->preset];
+    c.light = light;
+    c.fill = o->fill;
+    c.contrast = sh->settings.appearance.high_contrast;
+    c.background = c.contrast ? (light ? UI_COL_WHITE : UI_COL_BLACK) : p->background[light];
     c.primary = light ? UI_COL_BLACK : UI_COL_TEXT_PRIMARY;
-    c.accent = accents[light][a->accent];
+    c.accent = ui_theme_accent(p, o, light);
 #ifdef RENEW_RVX
-    if (!c.contrast && style_palette(light, &c.background, &c.accent)) colored = 1;
+    if (!picking && !c.contrast) style_palette(light, &c.background, &c.accent);
 #endif
-    if (colored) {
+    if (c.background != (light ? UI_COL_WHITE : UI_COL_BLACK) || c.accent != c.primary) {
         /* Mix in RGB565 once per frame. A track remains distinguishable
          * from both the canvas and its active fill, even over blurred art. */
         c.pill = ui_blend565_32(c.background, c.accent, c.contrast ? 9 : 6);
@@ -1183,11 +1161,18 @@ static palette_t palette(const ui_shell_t *sh) {
     return c;
 }
 
-static void draw_selection(ui_fb_t *fb, int y, int height, int scrollbar, const palette_t *c) {
-    int width = scrollbar ? UI_PILL_W : UI_FB_W - 2 * UI_PILL_X;
-    ui_fill_rrect(fb, UI_PILL_X, y, width, height, UI_PILL_R, c->pill);
-    if (c->contrast)
-        ui_fill_rrect(fb, UI_PILL_X + 3, y + (height - 14) / 2, 3, 14, 1, c->accent);
+typedef struct {
+    uint16_t primary, secondary, accent;
+} row_ink_t;
+
+static row_ink_t draw_selection(ui_fb_t *fb, int y, int height, int scrollbar, int selected,
+                                const palette_t *c) {
+    if (selected) {
+        int width = scrollbar ? UI_PILL_W : UI_FB_W - 2 * UI_PILL_X;
+        ui_fill_rrect(fb, UI_PILL_X, y, width, height, UI_PILL_R, c->fill ? c->accent : c->pill);
+        if (c->fill) return (row_ink_t){c->background, c->background, c->background};
+    }
+    return (row_ink_t){c->primary, c->secondary, c->accent};
 }
 
 static void draw_symbol(ui_fb_t *fb, const struct ui_symbol *icon, int x, int y, uint16_t color) {
@@ -1292,20 +1277,9 @@ static const char *settings_value_text(const ui_shell_t *sh, int row) {
         case UI_SETTING_UI_MODE: return k_uimode_vals[sh->settings.classic_mode & 1u];
         case UI_SETTING_SCROBBLING:
             return sh->settings.scrobbling < 0 ? "Unavailable" : k_onoff_vals[sh->settings.scrobbling];
-        case UI_SETTING_APPEARANCE: return k_preset_vals[sh->settings.appearance.preset];
+        case UI_SETTING_APPEARANCE: return ui_theme_get(&sh->themes, sh->themes.active)->name;
         case UI_SETTING_LANGUAGE: return ui_locale_name();
         case UI_SETTING_ABOUT: return "RenewOS";
-        default: return "";
-    }
-}
-
-static const char *appearance_value_text(const ui_appearance_t *a, int row) {
-    switch (row) {
-        case UI_APPEARANCE_PRESET: return k_preset_vals[a->preset];
-        case UI_APPEARANCE_MODE: return a->light ? "Light" : "Dark";
-        case UI_APPEARANCE_ACCENT: return k_accent_vals[a->accent];
-        case UI_APPEARANCE_NOW_PLAYING: return a->solid ? "Solid" : "Blur";
-        case UI_APPEARANCE_CONTRAST: return k_onoff_vals[a->high_contrast];
         default: return "";
     }
 }
@@ -1333,17 +1307,17 @@ static void draw_empty(ui_fb_t *fb, const palette_t *c, const char *title) {
     ui_font_draw_center(fb, UI_FONT_20, UI_FB_W / 2, 110, 286, c->primary, ui_tr(title));
 }
 
-static int draw_menu_icon(ui_fb_t *fb, const struct ui_symbol *icon, int row_y, const palette_t *c) {
-    draw_symbol(fb, icon, UI_TEXT_ROW_TEXT_X, row_y + (UI_TEXT_ROW_H - (int)icon->h) / 2, c->accent);
+static int draw_menu_icon(ui_fb_t *fb, const struct ui_symbol *icon, int center_y, uint16_t color) {
+    draw_symbol(fb, icon, UI_TEXT_ROW_TEXT_X, center_y - (int)icon->h / 2, color);
     return UI_TRACK_TITLE_X;
 }
 
-static void draw_random_row(ui_fb_t *fb, const char *title, int center_y, const palette_t *c) {
+static void draw_random_row(ui_fb_t *fb, const char *title, int center_y, row_ink_t ink) {
     draw_symbol(fb, &sf_shuffle, UI_TEXT_ROW_TEXT_X - 2, center_y - (int)sf_shuffle.h / 2,
-                c->accent);
+                ink.accent);
     ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TRACK_TITLE_X,
                           center_y - ui_font_line_height(UI_FONT_16) / 2 - 1,
-                          UI_TEXT_ROW_VAL_RX - UI_TRACK_TITLE_X, c->primary, ui_tr(title));
+                          UI_TEXT_ROW_VAL_RX - UI_TRACK_TITLE_X, ink.primary, ui_tr(title));
 }
 
 static const struct ui_symbol *panel_icon(const char *name) {
@@ -1363,12 +1337,13 @@ static const struct ui_symbol *panel_icon(const char *name) {
 static void render_panel(const ui_shell_t *sh, ui_fb_t *fb, const ui_nav_frame_t *f,
                          const palette_t *c) {
     struct rv_panel row = sh->panel;
-    int visible = panel_rows(&row);
+    const list_layout_t *layout = list_layout(sh, f->screen);
+    int visible = panel_rows(&row, layout);
     ui_fb_clear(fb, c->background);
     draw_status_bar(sh, fb, c);
     if (row.flags & RV_PANEL_TEXT) {
-        panel_text(sh, fb, f->scroll, c->primary, NULL);
-        draw_scrollbar(fb, sh->text_lines, visible * UI_TEXT_ROW_PITCH / 21, f->scroll, c);
+        panel_text(sh, fb, f->scroll, visible, c->primary, NULL);
+        draw_scrollbar(fb, sh->text_lines, visible, f->scroll, c);
     } else {
         draw_scrollbar(fb, row.count, visible, f->scroll, c);
         for (int i = 0; i < visible && i + f->scroll < sh->panel.count; ++i) {
@@ -1376,30 +1351,32 @@ static void render_panel(const ui_shell_t *sh, ui_fb_t *fb, const ui_nav_frame_t
             row.label = row.value = NULL;
             sh->panel_fn(&row, RV_PANEL_ROW, at);
             if (!row.label) continue;
-            int y = UI_LIST_TOP + i * UI_TEXT_ROW_PITCH;
-            if (at == f->selected && !(row.flags & RV_PANEL_READONLY))
-                draw_selection(fb, y, UI_TEXT_ROW_H, row.count > visible, c);
-            int x = row.flags & RV_PANEL_DEVICE ? draw_menu_icon(fb, panel_icon(row.label), y, c)
-                                                : UI_TEXT_ROW_TEXT_X;
+            int y = UI_LIST_TOP + i * layout->text_pitch;
+            int center = y + layout->text_h / 2;
+            int selected = at == f->selected && !(row.flags & RV_PANEL_READONLY);
+            row_ink_t ink = draw_selection(fb, y, layout->text_h, row.count > visible, selected, c);
+            int x = row.flags & RV_PANEL_DEVICE ?
+                    draw_menu_icon(fb, panel_icon(row.label), center, ink.accent) : UI_TEXT_ROW_TEXT_X;
             if (row.flags & RV_PANEL_DEVICE) row.label = ui_tr(row.label);
             ui_font_id_t face = row.flags & UI_PANEL_SMALL ? UI_FONT_14 :
                                 row.flags & UI_PANEL_LARGE ? UI_FONT_20 : UI_FONT_16;
-            int ty = y + (UI_TEXT_ROW_H - ui_font_line_height(face)) / 2 - 1;
+            int ty = y + (layout->text_h - ui_font_line_height(face)) / 2 - 1;
             int width = UI_TEXT_ROW_VAL_RX - x;
             if (row.value && !__builtin_strcmp(row.value, "\xe2\x9c\x93")) {
-                draw_symbol(fb, &sf_check, UI_TEXT_ROW_VAL_RX - sf_check.w, y + 3, c->accent);
+                draw_symbol(fb, &sf_check, UI_TEXT_ROW_VAL_RX - sf_check.w,
+                            center - (int)sf_check.h / 2, ink.accent);
                 width -= sf_check.w + 10;
             } else if (row.value && *row.value) {
                 int label = ui_font_measure(face, row.label);
                 int budget = width - (label < 104 ? label : 104) - 10;
                 width -= 10 + ui_font_draw_right(fb, UI_FONT_16, UI_TEXT_ROW_VAL_RX, ty,
-                                                 budget, c->secondary, row.value);
+                                                 budget, ink.secondary, row.value);
             }
-            ui_font_draw_ellipsis(fb, face, x, ty, width, c->primary, row.label);
+            ui_font_draw_ellipsis(fb, face, x, ty, width, ink.primary, row.label);
         }
     }
     if (sh->panel.meter >= 0) {
-        int y = UI_LIST_TOP + visible * UI_TEXT_ROW_PITCH + 10;
+        int y = UI_LIST_TOP + (layout->text_rows - 1) * layout->text_pitch + 10;
         int width = UI_TEXT_ROW_VAL_RX - UI_TEXT_ROW_TEXT_X;
         ui_fill_rrect(fb, UI_TEXT_ROW_TEXT_X, y, width, 7, 3, c->progress);
         int fill = width * sh->panel.meter / 100;
@@ -1408,35 +1385,37 @@ static void render_panel(const ui_shell_t *sh, ui_fb_t *fb, const ui_nav_frame_t
 }
 
 static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t *fb,
-                          ui_index_t tracks, int idx, int row_y, int scrollbar, const palette_t *c) {
-    if (idx == f->selected) draw_selection(fb, row_y, UI_TEXT_ROW_H, scrollbar, c);
+                          ui_index_t tracks, int idx, int row_y, int height, int scrollbar,
+                          const palette_t *c) {
+    row_ink_t ink = draw_selection(fb, row_y, height, scrollbar, idx == f->selected, c);
+    int center = row_y + height / 2;
 
     const char *action = random_label(f->screen);
     if (action) {
         if (!idx) {
-            draw_random_row(fb, action, row_y + UI_TEXT_ROW_H / 2, c);
+            draw_random_row(fb, action, center, ink);
             return;
         }
         --idx;
     }
-    int ty = row_y + (UI_TEXT_ROW_H - ui_font_line_height(UI_FONT_16)) / 2 - 1;
+    int ty = center - ui_font_line_height(UI_FONT_16) / 2 - 1;
     int width = UI_TEXT_ROW_VAL_RX - UI_TEXT_ROW_TEXT_X;
     if (f->screen == UI_SCREEN_MENU_EDITOR || f->screen == UI_SCREEN_MENU_RESET) {
         int music = f->context_idx;
         const char *reset = music ? "Reset Music Menu" : "Reset Main Menu";
         if (f->screen == UI_SCREEN_MENU_RESET || idx == menu_rows(music)) {
-            ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X, ty, width, c->primary,
+            ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X, ty, width, ink.primary,
                                   ui_tr(idx ? reset : "Cancel"));
         } else {
             const menu_item_t *item = &menus[music][idx];
             unsigned hidden = sh->settings.menus.hidden[music];
             const char *value = menu_locked(music, hidden, idx) ? "Always On" :
                                 k_onoff_vals[!(hidden & (1u << idx))];
-            int x = draw_menu_icon(fb, item->icon, row_y, c);
+            int x = draw_menu_icon(fb, item->icon, center, ink.accent);
             int w = ui_font_draw_right(fb, UI_FONT_16, UI_TEXT_ROW_VAL_RX, ty, 112,
-                                       c->secondary, ui_tr(value));
+                                       ink.secondary, ui_tr(value));
             ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x - w - 10,
-                                  c->primary, ui_tr(item->label));
+                                  ink.primary, ui_tr(item->label));
         }
     } else if (f->screen == UI_SCREEN_CHOICE || f->screen == UI_SCREEN_EXTENSIONS) {
         const char *label = f->screen == UI_SCREEN_CHOICE ? choices[f->context_idx].labels[idx]
@@ -1445,13 +1424,13 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
         int x = UI_TEXT_ROW_TEXT_X;
         if (f->screen == UI_SCREEN_EXTENSIONS) {
             const struct ui_symbol *icon = panel_icon(label);
-            x = draw_menu_icon(fb, icon, row_y, c);
+            x = draw_menu_icon(fb, icon, center, ink.accent);
             if (icon != &sf_extensions) label = ui_tr(label);
         } else {
             label = ui_tr(label);
         }
-        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, c->primary, label);
-    } else if (f->screen == UI_SCREEN_SETTINGS || f->screen == UI_SCREEN_APPEARANCE ||
+        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, ink.primary, label);
+    } else if (f->screen == UI_SCREEN_SETTINGS ||
                f->screen == UI_SCREEN_CLICK_WHEEL || f->screen == UI_SCREEN_BUTTON_SHORTCUTS) {
         const char *label, *val;
         int x = UI_TEXT_ROW_TEXT_X;
@@ -1461,47 +1440,41 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
         } else if (f->screen == UI_SCREEN_BUTTON_SHORTCUTS) {
             label = k_button_labels[idx];
             val = shortcuts[sh->settings.shortcuts.action[idx]].label;
-        } else if (f->screen == UI_SCREEN_APPEARANCE) {
-            label = k_appearance_items[idx];
-            val = appearance_value_text(&sh->settings.appearance, idx);
         } else {
             label = k_settings_items[idx];
             val = settings_value_text(sh, idx);
-            x = draw_menu_icon(fb, setting_icons[idx], row_y, c);
+            x = draw_menu_icon(fb, setting_icons[idx], center, ink.accent);
         }
         label = ui_tr(label);
         int available = UI_TEXT_ROW_VAL_RX - x;
         if (*val) {
-            int swatch = f->screen == UI_SCREEN_APPEARANCE && idx == UI_APPEARANCE_ACCENT;
             int label_w = ui_font_measure(UI_FONT_16, label);
-            available -= swatch ? 26 : 10;
+            available -= 10;
             int budget = available - (label_w < 104 ? label_w : 104);
             int val_w = ui_font_draw_right(fb, UI_FONT_16, UI_TEXT_ROW_VAL_RX, ty, budget,
-                                           c->secondary, ui_tr(val));
+                                           ink.secondary, ui_tr(val));
             available -= val_w;
-            if (swatch)
-                ui_fill_rrect(fb, UI_TEXT_ROW_VAL_RX - val_w - 16, row_y + 8, 10, 10, 5, c->accent);
         }
-        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, available, c->primary, label);
+        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, available, ink.primary, label);
     } else if (tracks.count) {
         const ui_track_t *tr = &sh->lib->tracks[index_at(tracks, idx)];
         if (f->screen == UI_SCREEN_ALBUM_TRACKS) {
             char numbuf[8];
             fmt_track_num(numbuf, tr->track_num);
             int num_w = ui_font_draw(fb, UI_FONT_16, UI_TRACK_NUM_X, ty,
-                                     c->secondary, numbuf);
+                                     ink.secondary, numbuf);
             int title_x = UI_TRACK_NUM_X + num_w + 6;
             if (title_x < UI_TRACK_TITLE_X) title_x = UI_TRACK_TITLE_X;
             ui_font_draw_ellipsis(fb, UI_FONT_16, title_x, ty, UI_TEXT_ROW_VAL_RX - title_x,
-                                  c->primary, tr->title);
+                                  ink.primary, tr->title);
         } else {
             /* Match the 16px title baseline. A short artist leaves more
              * room for the song; a long one cannot crowd out its title. */
             int artist_w = ui_font_draw_name(fb, UI_FONT_14, UI_TEXT_ROW_VAL_RX, ty + 2,
-                                             96, c->secondary, tr->artist);
+                                             96, ink.secondary, tr->artist);
             ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X, ty,
                                   artist_w ? width - artist_w - 10 : width,
-                                  c->primary, tr->title);
+                                  ink.primary, tr->title);
         }
     } else {
         const char *label = "";
@@ -1510,10 +1483,10 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             int music = f->screen == UI_SCREEN_MUSIC;
             int row = menu_row(sh->settings.menus.hidden[music], idx);
             label = ui_tr(menus[music][row].label);
-            x = draw_menu_icon(fb, menus[music][row].icon, row_y, c);
+            x = draw_menu_icon(fb, menus[music][row].icon, center, ink.accent);
         } else if (f->screen == UI_SCREEN_EXPLORE) {
             label = ui_tr(explore[idx].label);
-            x = draw_menu_icon(fb, explore[idx].icon, row_y, c);
+            x = draw_menu_icon(fb, explore[idx].icon, center, ink.accent);
         } else if (f->screen == UI_SCREEN_ARTISTS) label = sh->lib->artists[idx];
         else if (f->screen == UI_SCREEN_ALBUM_ARTISTS) label = sh->lib->album_artists[idx];
         else if (f->screen == UI_SCREEN_GENRES) label = sh->lib->genres[idx].name;
@@ -1522,7 +1495,7 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             label = playlist->path ? playlist->name : ui_tr(playlist->name);
         }
 
-        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, c->primary, label);
+        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, ink.primary, label);
     }
 }
 
@@ -1542,49 +1515,51 @@ static void render_text_list(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_f
         return;
     }
     ui_index_t tracks = track_list(sh->lib, f);
-    int vis = screen_visible_rows(f->screen);
+    const list_layout_t *layout = list_layout(sh, f->screen);
+    int vis = layout->text_rows;
     draw_scrollbar(fb, count, vis, f->scroll, c);
 
     for (int i = 0; i < vis; ++i) {
         int idx = f->scroll + i;
         if (idx >= count) break;
-        int row_y = UI_LIST_TOP + i * UI_TEXT_ROW_PITCH;
-        if (row_y + UI_TEXT_ROW_H > UI_FB_H) break;
-        draw_text_row(sh, f, fb, tracks, idx, row_y, count > vis, c);
+        int row_y = UI_LIST_TOP + i * layout->text_pitch;
+        draw_text_row(sh, f, fb, tracks, idx, row_y, layout->text_h, count > vis, c);
     }
 }
 
-static int row_top(const ui_nav_frame_t *f, int row) {
+static int row_top(const ui_nav_frame_t *f, const list_layout_t *layout, int row) {
     if (f->screen != UI_SCREEN_ALBUMS)
-        return UI_LIST_TOP + (row - f->scroll) * UI_TEXT_ROW_PITCH;
-    int y = UI_LIST_TOP + (row - f->scroll) * UI_ALBUM_ROW_PITCH;
-    if (!f->scroll && row) y -= UI_ALBUM_ROW_PITCH - UI_TEXT_ROW_PITCH;
+        return UI_LIST_TOP + (row - f->scroll) * layout->text_pitch;
+    int y = UI_LIST_TOP + (row - f->scroll) * layout->album_pitch;
+    if (!f->scroll && row) y -= layout->album_pitch - layout->text_pitch;
     return y;
 }
 
 static void draw_album_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t *fb,
-                           ui_index_t albums, int nth, int row_y, const palette_t *c) {
-    int scrollbar = albums.count + 1 > screen_visible_rows(UI_SCREEN_ALBUMS);
+                           ui_index_t albums, int nth, int row_y, const list_layout_t *layout,
+                           const palette_t *c) {
+    int scrollbar = albums.count + 1 > layout->album_rows;
     if (!nth) {
-        draw_text_row(sh, f, fb, (ui_index_t){0}, nth, row_y, scrollbar, c);
+        draw_text_row(sh, f, fb, (ui_index_t){0}, nth, row_y, layout->text_h, scrollbar, c);
         return;
     }
-    if (nth == f->selected) draw_selection(fb, row_y, UI_ALBUM_ROW_H, scrollbar, c);
+    row_ink_t ink = draw_selection(fb, row_y, layout->album_h, scrollbar, nth == f->selected, c);
     const ui_album_t *alb = &sh->lib->albums[index_at(albums, nth - 1)];
+    int art_y = row_y + layout->art_y;
+    int size = layout->art_size;
     if (alb->art_pixels) {
-        ui_blit_rrect_rgb565(fb, UI_ALBUM_ART_X, row_y + UI_ALBUM_ART_Y_OFF,
-                             UI_ALBUM_ART_SIZE, UI_ALBUM_ART_SIZE, UI_ALBUM_ART_R,
+        ui_blit_rrect_rgb565(fb, UI_ALBUM_ART_X, art_y, size, size, UI_ALBUM_ART_R,
                              alb->art_pixels, alb->art_w, alb->art_h);
     } else {
-        draw_placeholder_cover(fb, UI_ALBUM_ART_X, row_y + UI_ALBUM_ART_Y_OFF,
-                               UI_ALBUM_ART_SIZE, UI_ALBUM_ART_R, c);
+        draw_placeholder_cover(fb, UI_ALBUM_ART_X, art_y, size, UI_ALBUM_ART_R, c);
     }
 
-    int text_max_w = UI_TEXT_ROW_VAL_RX - UI_ALBUM_TEXT_X;
-    ui_font_draw_ellipsis(fb, UI_FONT_16, UI_ALBUM_TEXT_X, row_y + UI_ALBUM_TITLE_Y_OFF,
-                          text_max_w, c->primary, alb->title);
-    ui_font_draw_ellipsis(fb, UI_FONT_14, UI_ALBUM_TEXT_X, row_y + UI_ALBUM_SUB_Y_OFF,
-                          text_max_w, c->secondary, alb->album_artist);
+    int x = UI_ALBUM_TEXT_X - (UI_ALBUM_ART_SIZE - size);
+    int text_max_w = UI_TEXT_ROW_VAL_RX - x;
+    ui_font_draw_ellipsis(fb, UI_FONT_16, x, row_y + layout->title_y,
+                          text_max_w, ink.primary, alb->title);
+    ui_font_draw_ellipsis(fb, UI_FONT_14, x, row_y + layout->sub_y,
+                          text_max_w, ink.secondary, alb->album_artist);
 }
 
 static void render_albums_list(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t *fb,
@@ -1598,15 +1573,15 @@ static void render_albums_list(const ui_shell_t *sh, const ui_nav_frame_t *f, ui
         return;
     }
     int count = albums.count + 1;
-    int vis = screen_visible_rows(UI_SCREEN_ALBUMS);
+    const list_layout_t *layout = list_layout(sh, f->screen);
+    int vis = layout->album_rows;
     draw_scrollbar(fb, count, vis, f->scroll, c);
 
     for (int i = 0; i < vis; ++i) {
         int nth = f->scroll + i;
         if (nth >= count) break;
-        int row_y = row_top(f, nth);
-        if (row_y + UI_ALBUM_ROW_H > UI_FB_H) break;
-        draw_album_row(sh, f, fb, albums, nth, row_y, c);
+        int row_y = row_top(f, layout, nth);
+        draw_album_row(sh, f, fb, albums, nth, row_y, layout, c);
     }
 }
 
@@ -1622,59 +1597,175 @@ static const ui_track_t *playing_track(const ui_shell_t *sh) {
            ? &sh->lib->tracks[i] : NULL;
 }
 
-static const ui_album_t *playing_art(const ui_shell_t *sh, const ui_track_t *tr) {
+static const ui_album_t *playing_album(const ui_shell_t *sh, const ui_track_t *tr) {
     if (!tr || (tr->album_index >= sh->lib->album_count && tr->album_index >= sh->lib->total_albums))
         return NULL;
-    const ui_album_t *alb = &sh->lib->albums[tr->album_index];
-    return alb->art_pixels ? alb : NULL;
+    return &sh->lib->albums[tr->album_index];
+}
+
+/* Reserve at most two lines each for the book and chapter, even with a narrow
+ * cover-side column. A NULL framebuffer measures just the first line break. */
+static int book_title(ui_fb_t *fb, ui_font_id_t face, int x, int y, int w,
+                      uint16_t color, const char *title) {
+    if (!title || !*title) return 0;
+    int step = ui_font_line_height(face) - 1;
+    const char *second = ui_font_flow_line(fb, face, x, y, w, color, title);
+    if (!second) return step;
+    if (fb) ui_font_draw_ellipsis(fb, face, x, y + step, w, color, second);
+    return 2 * step;
+}
+
+static void draw_chapter_label(ui_fb_t *fb, const palette_t *c, int x, int y, int w,
+                               const ui_book_status_t *book) {
+    /* Keep the numbers visible even when the translated label is wide. */
+    char position[22];
+    int p = fmt_u32(position, book->number);
+    position[p++] = '/';
+    fmt_u32(position + p, book->count);
+    int room = w - ui_font_measure(UI_FONT_14, position) - 5;
+    int label = ui_font_draw_ellipsis(fb, UI_FONT_14, x, y, room, c->accent, ui_tr("Chapter"));
+    ui_font_draw(fb, UI_FONT_14, x + label + 5, y, c->accent, position);
+}
+
+typedef struct {
+    const ui_track_t *track;
+    const ui_album_t *album;
+    const uint16_t *art;
+    const ui_theme_options_t *options;
+    int sample, backdrop;
+} player_media_t;
+
+/* The adapter binds the first music track's art for an idle preview. Without
+ * a cover, use Studio's sample and its Solar Flare thumbnail instead. */
+static void player_media(const ui_shell_t *sh, player_media_t *m) {
+    static const ui_track_t sample = {
+        .title = "Slow Motion", .artist = "Velvet Coast", .duration_sec = 268
+    };
+    m->options = ui_current_options(sh);
+    m->track = playing_track(sh);
+    m->sample = ui_shell_screen(sh) == UI_SCREEN_APPEARANCE && sh->themes.preview &&
+                sh->playback.track_index < 0;
+    if (m->sample && sh->lib && sh->lib->track_count) m->track = sh->lib->tracks;
+    m->album = playing_album(sh, m->track);
+    m->art = m->album ? m->album->art_pixels : NULL;
+    if (m->sample && !m->art) {
+        m->track = &sample;
+        m->album = NULL;
+        if (sh->themes.thumbs)
+            m->art = sh->themes.thumbs + 14 * UI_THEME_THUMB;
+    }
+    m->backdrop = sh->themes.scenery || (m->art && m->options->blur);
+}
+
+/* One RGB565 pass, directly from the landscape or in place over blurred art.
+ * Leave the middle of a poster open, but bring the veil up behind the actual
+ * first line: long titles and chapter information reach higher than usual. */
+static void player_veil(ui_fb_t *fb, const uint16_t *src, const palette_t *c, int poster_top) {
+    int stride = src == fb->pixels ? fb->w : UI_FB_W;
+    int fade = poster_top ? poster_top : 110;
+    int step = (6 << 16) / (UI_PROGRESS_TOP - fade);
+    for (int y = 0; y < fb->h; ++y) {
+        int alpha = 20;
+        if (y >= UI_PROGRESS_TOP) {
+            alpha = 26 + 4 * (y - UI_PROGRESS_TOP) / (UI_FB_H - UI_PROGRESS_TOP - 1);
+        } else if (y >= fade) {
+            alpha += (y - fade) * step >> 16;
+        } else if (poster_top && y > 20) {
+            int clear = y - 20;
+            if (clear > fade - y) clear = fade - y;
+            alpha -= clear >= 40 ? 19 : 19 * clear / 40;
+        }
+        if (c->contrast && alpha < 28) alpha = 28;
+        uint16_t *row = fb->pixels + y * fb->w;
+        for (int x = 0; x < fb->w; ++x)
+            row[x] = ui_blend565_32(src[x], c->background, alpha);
+        src += stride;
+    }
 }
 
 static void draw_progress(const ui_shell_t *sh, ui_fb_t *fb, const palette_t *c,
-                          const ui_track_t *tr, int blur);
+                          const player_media_t *m);
 
 static void render_now_playing(const ui_shell_t *sh, ui_fb_t *fb, const palette_t *c) {
-    const ui_track_t *tr = playing_track(sh);
-    const ui_album_t *alb = playing_art(sh, tr);
-    int blur = alb && !sh->settings.appearance.solid;
-    if (blur) {
-        ui_draw_blurred_backdrop(fb, alb->art_pixels, alb->art_w, alb->art_h, c->background,
-                                 c->contrast ? UI_NP_ART_WEIGHT_HC : UI_NP_ART_WEIGHT, 1);
+    player_media_t m;
+    player_media(sh, &m);
+    const ui_track_t *tr = m.track;
+    const ui_book_status_t *book = &sh->playback.book;
+    int reading = !m.sample && book->active;
+    int chapters = reading && sh->settings.books.chapter_info && book->number;
+    int poster = tr && m.options->poster;
+    int cover = m.art || !(reading && sh->settings.books.hide_placeholder);
+    int size = poster ? UI_ALBUM_ART_SIZE : UI_NP_ART_SIZE;
+    int radius = poster ? 5 : UI_NP_ART_R;
+    int x = poster ? UI_NP_ART_X + size + 10 : UI_NP_TEXT_X;
+    if (!cover) x = UI_NP_ART_X;
+    int w = UI_NP_TEXT_X + UI_NP_TEXT_W - x;
+    ui_font_id_t heading = poster ? UI_FONT_16 : UI_FONT_20;
+    ui_font_id_t credit = poster ? UI_FONT_14 : UI_FONT_16;
+    int gap = poster || chapters ? 3 : 6;
+    int title_h = 0, artist_h = 0, h = 0;
+    const char *title = tr ? tr->title : NULL;
+    if (tr && chapters) {
+        /* In a multi-file book the track itself can be the chapter. */
+        if (m.album && m.album->track_count > 1) title = m.album->title;
+        title_h = book_title(NULL, heading, x, 0, w, 0, title);
+        artist_h = ui_font_line_height(credit);
+        h = 10 + ui_font_line_height(UI_FONT_14) + 2 + book_title(NULL, credit, x, 0, w, 0, book->title);
+    } else if (tr) {
+        title_h = ui_font_wrap_lines(heading, w, title) * (ui_font_line_height(heading) - 1);
+        artist_h = ui_font_wrap_lines(credit, w, tr->artist) * (ui_font_line_height(credit) - 1);
+    }
+    h += title_h + gap + artist_h;
+    if (tr && tr->lossless && (poster || chapters)) h += 5 + ui_font_line_height(UI_FONT_12);
+    /* A missing artist can make the credits shorter than the poster cover.
+     * Anchor the taller of the two above the independently refreshed strip. */
+    int block = poster && cover && h < size ? size : h;
+    int y = poster ? UI_PROGRESS_TOP - 6 - block :
+            chapters ? (UI_STATUS_H + UI_PROGRESS_TOP - h) / 2 : 100 - h / 2;
+
+    int art_w = m.album ? m.album->art_w : UI_THEME_THUMB_W;
+    int art_h = m.album ? m.album->art_h : UI_THEME_THUMB_H;
+    if (sh->themes.scenery) {
+        player_veil(fb, sh->themes.scenery, c, poster ? y : 0);
+    } else if (m.backdrop) {
+        unsigned weight = c->contrast ? UI_NP_ART_WEIGHT_HC : UI_NP_ART_WEIGHT;
+        ui_draw_blurred_backdrop(fb, m.art, art_w, art_h, c->background, poster ? 32 : weight, !poster);
+        if (poster) player_veil(fb, fb->pixels, c, y);
     } else {
         ui_fb_clear(fb, c->background);
     }
-
     draw_status_bar(sh, fb, c);
 
     if (!tr) {
         draw_empty(fb, c, "Not Playing");
-        draw_notice(sh, fb, c);
-        return;
-    }
-    int art_y = UI_NP_ART_Y;
-
-    if (alb) {
-        ui_blit_rrect_rgb565(fb, UI_NP_ART_X, art_y, UI_NP_ART_SIZE, UI_NP_ART_SIZE,
-                             UI_NP_ART_R, alb->art_pixels, alb->art_w, alb->art_h);
     } else {
-        draw_placeholder_cover(fb, UI_NP_ART_X, art_y, UI_NP_ART_SIZE, UI_NP_ART_R, c);
-    }
+        int art_y = poster ? y + (block - size) / 2 : UI_NP_ART_Y;
+        y += (block - h) / 2;
+        if (m.art)
+            ui_blit_rrect_rgb565(fb, UI_NP_ART_X, art_y, size, size, radius, m.art, art_w, art_h);
+        else if (cover)
+            draw_placeholder_cover(fb, UI_NP_ART_X, art_y, size, radius, c);
 
-    /* Center the whole credit block. Six lines still leave the badge above
-     * the independently refreshed transport strip. */
-    int title_lines = ui_font_wrap_lines(UI_FONT_20, UI_NP_TEXT_W, tr->title);
-    int artist_lines = ui_font_wrap_lines(UI_FONT_16, UI_NP_TEXT_W, tr->artist);
-    int title_h = title_lines * (ui_font_line_height(UI_FONT_20) - 1);
-    int artist_h = artist_lines * (ui_font_line_height(UI_FONT_16) - 1);
-    int y = 100 - (title_h + artist_h + 6) / 2;
-    ui_font_draw_wrapped(fb, UI_FONT_20, UI_NP_TEXT_X, y, UI_NP_TEXT_W, -1,
-                         c->primary, tr->title);
-    y += title_h + 6;
-    uint16_t sub_col = blur ? c->on_blur : c->secondary;
-    ui_font_draw_wrapped(fb, UI_FONT_16, UI_NP_TEXT_X, y, UI_NP_TEXT_W, -1, sub_col, tr->artist);
-    if (tr->lossless) {
-        int badge_y = y + artist_h + 5;
-        if (badge_y < UI_NP_LOSSLESS_Y) badge_y = UI_NP_LOSSLESS_Y;
-        draw_lossless_badge(fb, UI_NP_LOSSLESS_X, badge_y, sub_col);
+        uint16_t sub = m.backdrop ? c->on_blur : c->secondary;
+        if (chapters) {
+            book_title(fb, heading, x, y, w, c->primary, title);
+            y += title_h + gap;
+            ui_font_draw_ellipsis(fb, credit, x, y, w, sub, tr->artist);
+            y += artist_h + 10;
+            draw_chapter_label(fb, c, x, y, w, book);
+            y += ui_font_line_height(UI_FONT_14) + 2;
+            y += book_title(fb, credit, x, y, w, c->primary, book->title);
+        } else {
+            ui_font_draw_wrapped(fb, heading, x, y, w, -1, c->primary, title);
+            y += title_h + gap;
+            ui_font_draw_wrapped(fb, credit, x, y, w, -1, sub, tr->artist);
+            y += artist_h;
+        }
+        if (tr->lossless) {
+            y += 5;
+            if (!poster && !chapters && y < UI_NP_LOSSLESS_Y) y = UI_NP_LOSSLESS_Y;
+            draw_lossless_badge(fb, x, y, sub);
+        }
     }
 
     if (sh->progress_bg && fb->w == UI_FB_W && fb->h == UI_FB_H) {
@@ -1682,18 +1773,53 @@ static void render_now_playing(const ui_shell_t *sh, ui_fb_t *fb, const palette_
         __builtin_memcpy(sh->progress_bg, src,
                          (UI_FB_H - UI_PROGRESS_TOP) * UI_FB_W * sizeof(*src));
     }
-    draw_progress(sh, fb, c, tr, blur);
+    draw_progress(sh, fb, c, &m);
 }
 
 void ui_draw_progress(const ui_shell_t *sh, ui_fb_t *fb) {
     palette_t colors = palette(sh);
-    const ui_track_t *tr = playing_track(sh);
-    if (!tr) {
-        draw_notice(sh, fb, &colors);
-        return;
+    player_media_t m;
+    player_media(sh, &m);
+    draw_progress(sh, fb, &colors, &m);
+}
+
+void ui_shell_load_books(ui_shell_t *sh, const uint8_t *blob, unsigned bytes) {
+    ui_book_prefs_t prefs = {.version = 1, .completion = 1, .chapter_progress = 1,
+                             .chapter_info = 1, .hide_placeholder = 1, .hold_chapters = 1};
+    if (bytes == sizeof prefs && blob[0] == prefs.version) {
+        unsigned i = 1;
+        while (i < bytes && blob[i] <= 1) ++i;
+        if (i == bytes) __builtin_memcpy(&prefs, blob, bytes);
     }
-    int blur = !sh->settings.appearance.solid && playing_art(sh, tr);
-    draw_progress(sh, fb, &colors, tr, blur);
+    sh->settings.books = prefs;
+}
+
+int ui_book_panel(struct rv_panel *p, int event, int arg, ui_book_prefs_t *prefs) {
+    static const char *const rows[][3] = {
+        {"Browse By", "Author", "All Books"},
+        {"Show Completion", "Off", "On"},
+        {"Progress Bar", "Book", "Chapter"},
+        {"Chapter Info", "Off", "On"},
+        {"Missing Cover", "Placeholder", "Hide"},
+        {"Hold Center", "Queue", "Chapters"}
+    };
+    uint8_t *values[] = {&prefs->flat, &prefs->completion, &prefs->chapter_progress,
+                         &prefs->chapter_info, &prefs->hide_placeholder, &prefs->hold_chapters};
+    enum { count = sizeof rows / sizeof *rows };
+    _Static_assert(count == sizeof values / sizeof *values, "audiobook settings");
+    if (event == RV_PANEL_OPEN) {
+        *p = (struct rv_panel){.count = count, .meter = -1};
+    } else if (event == RV_PANEL_BACK) {
+        return RV_PANEL_CLOSE;
+    } else if (event == RV_PANEL_ROW || event == RV_PANEL_SELECT) {
+        if ((unsigned)arg >= count) return RV_PANEL_UNAVAILABLE;
+        if (event == RV_PANEL_SELECT) *values[arg] ^= 1;
+        else {
+            p->label = ui_tr(rows[arg][0]);
+            p->value = ui_tr(rows[arg][1 + *values[arg]]);
+        }
+    }
+    return RV_PANEL_OK;
 }
 
 const char *ui_rate_label(unsigned quarters) {
@@ -1717,27 +1843,38 @@ int ui_speed_panel(struct rv_panel *p, int event, int arg, uint8_t *quarters) {
 }
 
 static void draw_progress(const ui_shell_t *sh, ui_fb_t *fb, const palette_t *c,
-                          const ui_track_t *tr, int blur) {
-    /* Progress bar 288x4 r=2 at (16, 198) */
-    uint16_t prog_bg = blur ? c->progress_blur : c->progress;
+                          const player_media_t *m) {
+    if (!m->track) {
+        draw_notice(sh, fb, c);
+        return;
+    }
+    uint16_t prog_bg = m->backdrop ? c->progress_blur : c->progress;
     ui_fill_rrect(fb, UI_NP_PROG_X, UI_NP_PROG_Y, UI_NP_PROG_W, UI_NP_PROG_H,
                   UI_NP_PROG_R, prog_bg);
 
     int volume = sh->playback.overlay == UI_OVERLAY_VOLUME;
-    uint32_t dur = volume ? 100u : tr->duration_sec;
-    uint32_t elap = volume ? sh->playback.volume_pct : sh->playback.elapsed_sec;
+    const ui_book_status_t *book = &sh->playback.book;
+    uint32_t dur = m->track->duration_sec, elap = sh->playback.elapsed_sec;
+    if (volume) {
+        dur = 100;
+        elap = sh->playback.volume_pct;
+    } else if (m->sample) {
+        elap = (uint64_t)dur * 38 / 100;
+    } else if (book->active && book->duration_sec) {
+        dur = book->duration_sec;
+        elap = book->elapsed_sec;
+    }
     if (dur && elap > dur) elap = dur;
-    int fill_w = dur ? (int)((elap * (uint32_t)UI_NP_PROG_W) / dur) : 0;
-    if (fill_w > 0) {
-        if (fill_w < 4) fill_w = 4;
+    int fill_w = dur ? (int)((uint64_t)elap * UI_NP_PROG_W / dur) : 0;
+    if (fill_w >= UI_NP_PROG_H)
         ui_fill_rrect(fb, UI_NP_PROG_X, UI_NP_PROG_Y, fill_w, UI_NP_PROG_H,
                       UI_NP_PROG_R, c->accent);
-    }
+    ui_fill_rrect(fb, UI_NP_PROG_X + fill_w - 4, UI_NP_PROG_Y - 2, 8, 8, 4, c->accent);
 
     /* Timestamps at y=209: elapsed left at x=17, remaining right at x=303 */
     char t_elap[16];
     char t_rem[16];
-    uint16_t time_col = blur ? c->on_blur : c->secondary;
+    uint16_t time_col = m->backdrop ? c->on_blur : c->secondary;
     if (volume) {
         int p = fmt_u32(t_rem, elap);
         t_rem[p++] = '%';
@@ -1747,9 +1884,8 @@ static void draw_progress(const ui_shell_t *sh, ui_fb_t *fb, const palette_t *c,
         fmt_time(t_elap, elap, 0);
         ui_font_draw(fb, UI_FONT_12, UI_NP_TIME_LX, UI_NP_TIME_Y, time_col, t_elap);
         if (sh->playback.overlay == UI_OVERLAY_SEEK) {
-            ui_fill_rrect(fb, UI_NP_PROG_X + fill_w - 4, UI_NP_PROG_Y - 2, 8, 8, 4, c->accent);
             ui_font_draw_center(fb, UI_FONT_12, UI_FB_W / 2, UI_NP_TIME_Y, 128, c->primary, ui_tr("Seek"));
-        } else if (sh->playback.track_index >= sh->lib->track_count) {
+        } else if (!m->sample && sh->playback.track_index >= sh->lib->track_count) {
             ui_font_draw_center(fb, UI_FONT_12, UI_FB_W / 2, UI_NP_TIME_Y, 128, c->primary,
                                 ui_rate_label(sh->settings.spoken_quarters));
         }
@@ -1885,19 +2021,24 @@ static void render_cover_flow(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_
 int ui_shell_redraw_selection(const ui_shell_t *sh, ui_fb_t *fb, int old,
                               int old_scroll, int *y, int *height) {
     const ui_nav_frame_t *f = &sh->stack[sh->depth - 1];
-    int albums = f->screen == UI_SCREEN_ALBUMS;
-    int visible = screen_visible_rows(f->screen);
-    int shift = f->scroll - old_scroll;
     if (sh->notice || f->screen == UI_SCREEN_PANEL || f->screen == UI_SCREEN_COVER_FLOW ||
-        f->screen == UI_SCREEN_QUEUE ||
-        f->screen == UI_SCREEN_ACTIONS || f->screen == UI_SCREEN_INSERT ||
-        (albums && shift && (!old_scroll || !f->scroll)) ||
+        f->screen == UI_SCREEN_APPEARANCE || f->screen == UI_SCREEN_QUEUE ||
+        f->screen == UI_SCREEN_ACTIONS || f->screen == UI_SCREEN_INSERT)
+        return 0;
+    const list_layout_t *layout = list_layout(sh, f->screen);
+    int albums = f->screen == UI_SCREEN_ALBUMS;
+    int visible = albums ? layout->album_rows : layout->text_rows;
+    int shift = f->scroll - old_scroll;
+    /* A coalesced reversal can expose a row other than the new selection. */
+    if ((albums && shift && (!old_scroll || !f->scroll)) ||
+        (shift > 0 && f->selected != f->scroll + visible - 1) ||
+        (shift < 0 && f->selected != f->scroll) ||
         shift < -1 || shift > 1 || old < f->scroll || old >= f->scroll + visible)
         return 0;
     palette_t colors = palette(sh);
     int count = screen_item_count(sh, f);
-    int pitch = albums ? UI_ALBUM_ROW_PITCH : UI_TEXT_ROW_PITCH;
-    int h = albums ? UI_ALBUM_ROW_H : UI_TEXT_ROW_H;
+    int pitch = albums ? layout->album_pitch : layout->text_pitch;
+    int h = albums ? layout->album_h : layout->text_h;
     int low = old < f->selected ? old : f->selected;
     int high = old > f->selected ? old : f->selected;
     if (shift) {
@@ -1912,17 +2053,17 @@ int ui_shell_redraw_selection(const ui_shell_t *sh, ui_fb_t *fb, int old,
         ui_fill_rect(fb, UI_SCROLL_X, *y, UI_SCROLL_W, *height, colors.background);
         draw_scrollbar(fb, count, visible, f->scroll, &colors);
     } else {
-        *y = row_top(f, low);
-        *height = row_top(f, high) + h - *y;
+        *y = row_top(f, layout, low);
+        *height = row_top(f, layout, high) + (albums && !high ? layout->text_h : h) - *y;
     }
     ui_index_t items = albums ? album_list(sh->lib, f) : track_list(sh->lib, f);
     for (int i = 0; i < 2; i++) {
         int idx = i ? f->selected : old;
-        int top = row_top(f, idx);
+        int top = row_top(f, layout, idx);
         ui_fill_rect(fb, 0, top, count > visible ? UI_SCROLL_X : UI_FB_W,
-                     albums && !idx ? UI_TEXT_ROW_H : h, colors.background);
-        if (albums) draw_album_row(sh, f, fb, items, idx, top, &colors);
-        else draw_text_row(sh, f, fb, items, idx, top, count > visible, &colors);
+                     albums && !idx ? layout->text_h : h, colors.background);
+        if (albums) draw_album_row(sh, f, fb, items, idx, top, layout, &colors);
+        else draw_text_row(sh, f, fb, items, idx, top, h, count > visible, &colors);
     }
     return 1;
 }
@@ -1996,12 +2137,13 @@ static void render_queue(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t 
         draw_empty(fb, c, "Queue Empty");
         return;
     }
-    int visible = screen_visible_rows(f->screen);
+    const list_layout_t *layout = list_layout(sh, f->screen);
+    int visible = layout->text_rows;
     draw_scrollbar(fb, count, visible, f->scroll, c);
-    int offset = (UI_TEXT_ROW_H - ui_font_line_height(UI_FONT_16)) / 2;
+    int offset = (layout->text_h - ui_font_line_height(UI_FONT_16)) / 2;
     for (int i = f->scroll; i < count && i < f->scroll + visible; ++i) {
-        int y = UI_LIST_TOP + (i - f->scroll) * UI_TEXT_ROW_PITCH;
-        if (i == f->selected) draw_selection(fb, y, UI_TEXT_ROW_H, count > visible, c);
+        int y = UI_LIST_TOP + (i - f->scroll) * layout->text_pitch;
+        row_ink_t ink = draw_selection(fb, y, layout->text_h, count > visible, i == f->selected, c);
         if (viewing) {
             int id = index_at(sh->queue, i);
             const char *title = id >= 0 && (id < sh->lib->track_count || id < sh->lib->total_tracks) ?
@@ -2009,12 +2151,12 @@ static void render_queue(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t 
             char n[12];
             fmt_u32(n, (unsigned)i + 1);
             if ((unsigned)i == sh->current)
-                draw_symbol(fb, &sf_dot, 21, y + 10, c->accent);
-            ui_font_draw_right(fb, UI_FONT_12, 66, y + offset + 2, 38, c->secondary, n);
-            ui_font_draw_ellipsis(fb, UI_FONT_16, 74, y + offset, 202, c->primary, title);
+                draw_symbol(fb, &sf_dot, 21, y + layout->text_h / 2 - (int)sf_dot.h / 2, ink.accent);
+            ui_font_draw_right(fb, UI_FONT_12, 66, y + offset + 2, 38, ink.secondary, n);
+            ui_font_draw_ellipsis(fb, UI_FONT_16, 74, y + offset, 202, ink.primary, title);
         } else {
             ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X, y + offset,
-                                  UI_TEXT_ROW_VAL_RX - UI_TEXT_ROW_TEXT_X, c->primary, ui_tr(labels[i]));
+                                  UI_TEXT_ROW_VAL_RX - UI_TEXT_ROW_TEXT_X, ink.primary, ui_tr(labels[i]));
         }
     }
 }
@@ -2040,7 +2182,6 @@ void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb) {
         case UI_SCREEN_MENU_EDITOR:
         case UI_SCREEN_MENU_RESET:
         case UI_SCREEN_SETTINGS:
-        case UI_SCREEN_APPEARANCE:
         case UI_SCREEN_CLICK_WHEEL:
         case UI_SCREEN_BUTTON_SHORTCUTS:
         case UI_SCREEN_CHOICE:
@@ -2062,6 +2203,20 @@ void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb) {
 
         case UI_SCREEN_ALBUMS:
             render_albums_list(sh, top, fb, &colors);
+            break;
+
+        case UI_SCREEN_APPEARANCE:
+            if (ui_theme_preview_menu(sh)) {
+                ui_nav_frame_t home = {.screen = UI_SCREEN_HOME};
+                render_text_list(sh, &home, fb, &colors);
+            } else if (sh->themes.preview) {
+                render_now_playing(sh, fb, &colors);
+                return;
+            } else {
+                ui_fb_clear(fb, colors.background);
+                draw_status_bar(sh, fb, &colors);
+                ui_picker_draw(sh, fb, colors.background, colors.primary, colors.accent);
+            }
             break;
 
         case UI_SCREEN_NOW_PLAYING:

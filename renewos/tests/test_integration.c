@@ -205,6 +205,32 @@ static void test_playback_speed(void)
     assert(!ui_rate_label(1) && !ui_rate_label(9));
 }
 
+static void test_book_settings(void)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, NULL);
+    struct rv_panel panel;
+    ui_book_prefs_t *prefs = &sh.settings.books;
+    assert(ui_book_panel(&panel, RV_PANEL_OPEN, 0, prefs) == RV_PANEL_OK);
+    for (int i = 0; i < panel.count; ++i) {
+        assert(ui_book_panel(&panel, RV_PANEL_ROW, i, prefs) == RV_PANEL_OK);
+        const char *before = panel.value;
+        assert(ui_book_panel(&panel, RV_PANEL_SELECT, i, prefs) == RV_PANEL_OK);
+        assert(ui_book_panel(&panel, RV_PANEL_ROW, i, prefs) == RV_PANEL_OK);
+        assert(strcmp(before, panel.value));
+    }
+    assert(ui_book_panel(&panel, RV_PANEL_BACK, 0, prefs) == RV_PANEL_CLOSE);
+    uint8_t saved[sizeof *prefs];
+    memcpy(saved, prefs, sizeof saved);
+    ui_shell_init(&sh, NULL);
+    ui_shell_load_books(&sh, saved, sizeof saved);
+    assert(prefs->flat && !prefs->completion && !prefs->chapter_info && !prefs->chapter_progress);
+    assert(!prefs->hide_placeholder && !prefs->hold_chapters);
+    saved[sizeof saved - 1] = 2;
+    ui_shell_load_books(&sh, saved, sizeof saved);
+    assert(!prefs->flat && prefs->chapter_info && prefs->hold_chapters);
+}
+
 static void test_button_shortcuts(ui_library_t *lib)
 {
     ui_shell_t sh;
@@ -1067,7 +1093,8 @@ static void test_progress(ui_shell_t *sh, ui_fb_t *fb, uint16_t accent)
     ui_shell_render(sh, fb);
     assert(!memcmp(incremental, fb->pixels, sizeof incremental));
     sh->playback.overlay = UI_OVERLAY_SEEK;
-    sh->playback.elapsed_sec = 0;
+    if (sh->playback.book.active) sh->playback.book.elapsed_sec = 0;
+    else sh->playback.elapsed_sec = 0;
     memcpy(strip, clean, sizeof clean);
     ui_draw_progress(sh, fb);
     assert(fb->pixels[(UI_NP_PROG_Y - 1) * UI_FB_W + UI_NP_PROG_X] == accent);
@@ -1085,8 +1112,27 @@ static void test_progress(ui_shell_t *sh, ui_fb_t *fb, uint16_t accent)
 
 static void choose_appearance(ui_shell_t *sh, int row)
 {
+    if (!sh->themes.custom) ui_shell_handle_key(sh, UI_KEY_PLAY);
     ui_shell_adjust(sh, row - ui_shell_selected(sh));
     ui_shell_handle_key(sh, UI_KEY_SELECT);
+}
+
+static void check_accent_cycle(ui_shell_t *sh)
+{
+    const ui_theme_t *theme = ui_theme_get(&sh->themes, sh->themes.candidate);
+    const ui_theme_options_t *o = ui_current_options(sh);
+    ui_theme_options_t before = *o;
+    for (int light = 0; light <= 1; ++light) {
+        int row = light ? UI_THEME_DAY : UI_THEME_NIGHT;
+        choose_appearance(sh, row);
+        assert(ui_theme_accent(theme, o, light) != theme->accent[light]);
+        for (int i = 0; i < UI_THEME_SWATCHES && ui_theme_accent(theme, o, light) != theme->accent[light]; ++i)
+            choose_appearance(sh, row);
+        assert(!strcmp(ui_theme_accent_name(theme, o, light), theme->accent_name[light]));
+        assert(ui_theme_accent(theme, o, light) == theme->accent[light]);
+        assert(!memcmp(&before, o, sizeof before));
+    }
+    ui_shell_handle_key(sh, UI_KEY_MENU);
 }
 
 static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
@@ -1102,36 +1148,75 @@ static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     ui_shell_render(&sh, fb);
     assert(fb->pixels[0] == UI_COL_BLACK);
-    choose_appearance(&sh, UI_APPEARANCE_PRESET);
-    ui_shell_render(&sh, fb);
-    uint16_t ocean = fb->pixels[0];
-    assert(ocean != UI_COL_BLACK && sh.settings.appearance.preset == UI_PRESET_OCEAN);
-    choose_appearance(&sh, UI_APPEARANCE_PRESET);
-    ui_shell_render(&sh, fb);
-    assert(fb->pixels[0] != ocean && sh.settings.appearance.light && sh.settings.appearance.solid);
-    uint16_t surfaces[UI_PRESET_COUNT] = {UI_COL_BLACK, ocean, fb->pixels[0]};
-    for (int i = UI_PRESET_PAPER + 1; i < UI_PRESET_COUNT; ++i) {
-        choose_appearance(&sh, UI_APPEARANCE_PRESET);
-        ui_appearance_t stored = sh.settings.appearance;
-        choose_appearance(&sh, UI_APPEARANCE_RESET);
-        ui_shell_load_appearance(&sh, (const uint8_t *)&stored, sizeof stored);
-        ui_shell_render(&sh, fb);
-        surfaces[i] = fb->pixels[0];
-        for (int j = 0; j < i; ++j) assert(surfaces[i] != surfaces[j]);
+    for (unsigned i = 0; i < UI_THEME_COUNT; ++i) {
+        ui_shell_adjust(&sh, (int)i - ui_shell_selected(&sh));
+        unsigned id = sh.themes.candidate;
+        assert(ui_theme_index(id) == i && sh.themes.active == UI_PRESET_ORIGINAL);
+        const ui_theme_t *p = ui_theme_get(&sh.themes, id);
+        const ui_theme_options_t *o = ui_current_options(&sh);
+        for (int light = 0; light <= 1; ++light) {
+            ui_shell_handle_key(&sh, light ? UI_KEY_PREVIOUS : UI_KEY_NEXT);
+            ui_shell_render(&sh, fb);
+            assert(fb->pixels[0] == p->background[light]);
+            assert(o->menu_light == light && o->player_light == (p->image < 0 && light));
+            assert(*ui_theme_accent_name(p, o, light) != '#');
+        }
+        check_accent_cycle(&sh);
     }
-    choose_appearance(&sh, UI_APPEARANCE_PRESET);
-    assert(!memcmp(&original, &sh.settings.appearance, sizeof original));
-    choose_appearance(&sh, UI_APPEARANCE_MODE);
-    choose_appearance(&sh, UI_APPEARANCE_ACCENT);
-    choose_appearance(&sh, UI_APPEARANCE_NOW_PLAYING);
-    choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
-    ui_appearance_t custom = sh.settings.appearance;
-    assert(custom.light && custom.accent == UI_ACCENT_BLUE && custom.solid && custom.high_contrast);
-    choose_appearance(&sh, UI_APPEARANCE_PRESET);
-    assert(sh.settings.appearance.high_contrast);
-    choose_appearance(&sh, UI_APPEARANCE_RESET);
-    assert(!memcmp(&original, &sh.settings.appearance, sizeof original) && ui_shell_is_classic(&sh));
+    ui_shell_adjust(&sh, 4 - ui_shell_selected(&sh)); /* Two Lights */
+    /* Wheel browsing must not reuse the previous theme's player frame. */
+    static uint16_t thumbs[UI_THEME_THUMB * UI_THEME_IMAGES], previous[UI_THEME_PIXELS];
+    for (int i = 0; i < UI_THEME_THUMB; ++i) thumbs[4 * UI_THEME_THUMB + i] = 0x1234;
+    sh.themes.thumbs = thumbs;
+    sh.themes.scenery = previous;
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[120 * UI_FB_W + 160] == 0x1234);
+    sh.themes.scenery = NULL;
+    choose_appearance(&sh, UI_THEME_NIGHT);
+    choose_appearance(&sh, UI_THEME_COMPACT);
+    ui_shell_handle_key(&sh, UI_KEY_PLAY);
+    assert(ui_theme_preview_menu(&sh));
+    ui_shell_render(&sh, fb);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    choose_appearance(&sh, UI_THEME_PICKER);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(sh.themes.layout == 1 && !sh.themes.custom);
+    ui_shell_render(&sh, fb);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS && !strcmp(ui_theme_get(&sh.themes, sh.themes.active)->name, "Two Lights"));
+    ui_theme_record_t record;
+    ui_theme_store(&sh, &record);
+    ui_theme_defaults(&sh);
+    assert(ui_theme_restore(&sh, &record));
+    const ui_theme_options_t *o = ui_current_options(&sh);
+    assert(o->menu_light && !o->player_light && o->compact && o->night && !o->day);
+    assert(!sh.themes.options[UI_PRESET_ORIGINAL].compact && ui_shell_is_classic(&sh));
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[0] == UI_RGB565(255,248,230));
+    ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[0] == UI_RGB565(25,34,48));
+    record.options[sh.themes.active].night = 255;
+    assert(!ui_theme_restore(&sh, &record));
+    ui_theme_install_t file = {.token=1, .base=UI_PRESET_ORIGINAL, .flags=64|4|2,
+        .name="Sunset", .night_name="Honey", .day_name="Ink", .night=0xfff0, .light=0xffff};
+    ui_theme_t custom_theme;
+    assert(ui_theme_install(&sh, &file, &custom_theme));
+    assert(ui_theme_count(&sh.themes) == 28 && sh.themes.active == UI_THEME_CUSTOM);
+    assert(custom_theme.image == UI_THEME_IMAGES && !strcmp(custom_theme.accent_name[0], "Honey"));
+    ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+    assert(sh.themes.candidate == UI_THEME_CUSTOM);
+    check_accent_cycle(&sh);
+    choose_appearance(&sh, UI_THEME_LAYOUT);
+    choose_appearance(&sh, UI_THEME_DAY);
+    choose_appearance(&sh, UI_THEME_RESET);
+    assert(!memcmp(ui_current_options(&sh), &sh.themes.installed_defaults, sizeof(ui_theme_options_t)));
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+    file.flags |= 8; /* Uploaded images cannot double as Blur. */
+    assert(!ui_theme_install(&sh, &file, &custom_theme));
 
+    ui_appearance_t custom = {1, UI_PRESET_ORIGINAL, 1, UI_ACCENT_BLUE, 1, 1};
     uint8_t bytes[sizeof custom + 1] = {0};
     memcpy(bytes, &custom, sizeof custom);
     ui_shell_load_appearance(&sh, bytes, sizeof custom);
@@ -1228,10 +1313,10 @@ static void test_blur_contrast(ui_fb_t *fb)
         ui_shell_init(&sh, &lib);
         sh.playback.track_index = 0;
         ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        if (light) choose_appearance(&sh, UI_THEME_MODE);
         int previous = 0;
         for (int contrast = 0; contrast <= 1; ++contrast) {
-            if (contrast) choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
+            if (contrast) choose_appearance(&sh, UI_THEME_CONTRAST);
             ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
             ui_shell_render(&sh, fb);
             /* Invert Light so that larger values always indicate more ink. */
@@ -1261,15 +1346,91 @@ static int contains_color(ui_fb_t *fb, int x, int y, int w, int h, uint16_t colo
     return 0;
 }
 
+static void test_book_now_playing(ui_fb_t *fb)
+{
+    static uint16_t full[UI_FB_W * UI_FB_H];
+    ui_fb_t expected = {full, UI_FB_W, UI_FB_H};
+    ui_track_t track = {.title = "A Long Voyage", .artist = "Author", .duration_sec = 600};
+    ui_album_t album = {.title = track.title, .track_count = 1, .art_w = 1, .art_h = 1};
+    ui_library_t lib = {.tracks = &track, .total_tracks = 1, .albums = &album, .total_albums = 1};
+    ui_shell_t sh;
+    ui_shell_init(&sh, &lib);
+    ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
+    sh.playback = (ui_playback_t){.track_index = 0, .elapsed_sec = 150};
+    ui_shell_render(&sh, &expected); /* Podcast with no artwork. */
+    assert(full[60 * UI_FB_W + 30] == UI_COL_PLACEHOLDER);
+
+    /* With chapter info off, the complete strip (including both clocks)
+     * should match a track with the same duration and elapsed time. */
+    sh.settings.books.chapter_info = 0;
+    sh.settings.books.hide_placeholder = 0;
+    sh.playback.book = (ui_book_status_t){.active = 1, .number = 2, .count = 7,
+        .title = "First Light", .elapsed_sec = 150, .duration_sec = 600};
+    track.duration_sec = 10800;
+    sh.playback.elapsed_sec = 8100;
+    ui_shell_render(&sh, fb);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+    sh.settings.books.chapter_info = 1;
+    sh.playback.book.number = 0;
+    ui_shell_render(&sh, fb);
+    assert(!memcmp(full, fb->pixels, sizeof full));
+
+    sh.settings.books.hide_placeholder = 1;
+    sh.playback.book.number = 2;
+    sh.playback.book.title = NULL;
+    ui_shell_render(&sh, &expected);
+    assert(full[60 * UI_FB_W + 30] == UI_COL_BLACK);
+    assert(contains_color(&expected, UI_NP_ART_X, UI_NP_ART_Y, UI_NP_ART_SIZE,
+                          UI_NP_ART_SIZE, UI_COL_TEXT_PRIMARY));
+    sh.playback.book.number = 3;
+    ui_shell_render(&sh, fb);
+    assert(memcmp(full, fb->pixels, sizeof full));
+    sh.playback.book.number = 2;
+    sh.playback.book.count = 8;
+    ui_shell_render(&sh, fb);
+    assert(memcmp(full, fb->pixels, sizeof full));
+    sh.playback.book.title = "First Light";
+    ui_shell_render(&sh, &expected);
+    sh.playback.book.title = "Second Wind";
+    ui_shell_render(&sh, fb);
+    assert(memcmp(full, fb->pixels, sizeof full));
+
+    int mid = (UI_NP_PROG_Y + 1) * UI_FB_W + UI_FB_W / 2;
+    assert(fb->pixels[mid] == UI_COL_PROG_BG_DARK);
+    sh.playback.book.duration_sec = 0;
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[mid] == UI_COL_PROG_FILL); /* Fall back to the track. */
+    sh.playback.book.duration_sec = 24000000;
+    sh.playback.book.elapsed_sec = 18000000;
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[mid] == UI_COL_PROG_FILL); /* Multi-file product exceeds 32 bits. */
+
+    /* An arriving cover reclaims the artwork column. The longest credits
+     * and badge must stay clear of the independently restored strip. */
+    const uint16_t cover = 0x07e0;
+    album.art_pixels = &cover;
+    track.lossless = 1;
+    track.title = "An Unexpected Journey Across the Northern Passage";
+    track.artist = "An Author with an Exceptionally Long Name";
+    sh.playback.book.title = "The Sudden Disappearance of the Aurora Borealis";
+    sh.playback.book.elapsed_sec = 150;
+    sh.playback.book.duration_sec = 600;
+    ui_shell_render(&sh, fb);
+    assert(fb->pixels[60 * UI_FB_W + 30] == cover);
+    test_progress(&sh, fb, UI_COL_PROG_FILL);
+    for (int i = 0; i < UI_FB_W * (UI_FB_H - UI_PROGRESS_TOP); ++i)
+        assert(sh.progress_bg[i] == sh.progress_bg[0]);
+}
+
 static void test_neutral_light(ui_fb_t *fb)
 {
     ui_track_t track = {.title = "Title", .artist = "Artist", .duration_sec = 200};
     ui_library_t lib = {.tracks = &track, .track_count = 1};
     ui_shell_t sh;
     ui_shell_init(&sh, &lib);
-    sh.settings.appearance.light = 1;
+    sh.themes.options[0].menu_light = sh.themes.options[0].player_light = 1;
     sh.playback.track_index = 0;
-    const ui_screen_t screens[] = {UI_SCREEN_SETTINGS, UI_SCREEN_APPEARANCE, UI_SCREEN_NOW_PLAYING};
+    const ui_screen_t screens[] = {UI_SCREEN_SETTINGS, UI_SCREEN_NOW_PLAYING};
     uint16_t normal = 0;
     for (int contrast = 0; contrast <= 1; ++contrast) {
         sh.settings.appearance.high_contrast = contrast;
@@ -1282,7 +1443,7 @@ static void test_neutral_light(ui_fb_t *fb)
                 uint16_t pixel = fb->pixels[j];
                 assert((pixel >> 11) == (pixel & 31));
             }
-            if (screens[i] == UI_SCREEN_APPEARANCE) {
+            if (screens[i] == UI_SCREEN_SETTINGS) {
                 uint16_t pill = fb->pixels[(UI_LIST_TOP + 2) * fb->w + fb->w / 2];
                 assert(pill != UI_COL_WHITE && pill != UI_COL_BLACK);
                 if (contrast) assert(pill < normal);
@@ -1298,12 +1459,12 @@ static void test_accent_surfaces(ui_library_t *lib, ui_fb_t *fb)
     ui_shell_init(&sh, lib);
     sh.status.battery_pct = 100;
     for (int light = 0; light < 2; ++light) {
-        sh.settings.appearance.light = light;
+        sh.themes.options[0].menu_light = sh.themes.options[0].player_light = light;
         uint16_t rail[UI_ACCENT_COUNT], thumb[UI_ACCENT_COUNT], unfilled[UI_ACCENT_COUNT];
         uint16_t numbers[UI_ACCENT_COUNT][UI_TEXT_ROW_H * 24];
         for (int i = 0; i < UI_ACCENT_COUNT; ++i) {
-            sh.settings.appearance.accent = i;
-            sh.settings.appearance.solid = 1;
+            sh.themes.options[0].night = sh.themes.options[0].day = UI_THEME_SWATCHES + 1 + i;
+            sh.themes.options[0].blur = 0;
             ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
             sh.playback = (ui_playback_t){.track_index = 0, .elapsed_sec = 5, .volume_pct = 33};
             ui_shell_render(&sh, fb);
@@ -1342,29 +1503,35 @@ static void test_appearance_pixels(ui_library_t *lib, ui_fb_t *fb)
     static uint16_t full[UI_FB_W * UI_FB_H];
     ui_fb_t expected = {full, UI_FB_W, UI_FB_H};
     ui_shell_t sh;
-    ui_shell_init(&sh, lib);
     for (int light = 0; light <= 1; ++light) {
+        ui_shell_init(&sh, lib);
         ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-        choose_appearance(&sh, UI_APPEARANCE_RESET);
-        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        choose_appearance(&sh, UI_THEME_RESET);
+        if (light) choose_appearance(&sh, UI_THEME_MODE);
         uint16_t accents[UI_ACCENT_COUNT];
         for (int i = 0; i < UI_ACCENT_COUNT; ++i) {
+            sh.themes.options[0].night = sh.themes.options[0].day = UI_THEME_SWATCHES + 1 + i;
             ui_shell_goto(&sh, UI_SCREEN_NOW_PLAYING, -1);
             sh.playback = (ui_playback_t){.track_index = 0, .elapsed_sec = 60};
             ui_shell_render(&sh, fb);
             accents[i] = fb->pixels[(UI_NP_PROG_Y + 1) * UI_FB_W + UI_NP_PROG_X + 8];
             for (int j = 0; j < i; ++j) assert(accents[i] != accents[j]);
-            ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-            choose_appearance(&sh, UI_APPEARANCE_ACCENT);
         }
         assert(accents[UI_ACCENT_NEUTRAL] == (light ? UI_COL_BLACK : UI_COL_WHITE));
 
-        choose_appearance(&sh, UI_APPEARANCE_PRESET); /* Ocean */
-        if (light) choose_appearance(&sh, UI_APPEARANCE_MODE);
+        ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        ui_shell_adjust(&sh, ui_theme_index(UI_PRESET_OCEAN) - ui_shell_selected(&sh));
+        ui_shell_handle_key(&sh, UI_KEY_SELECT);
+        ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
+        choose_appearance(&sh, UI_THEME_RESET);
+        choose_appearance(&sh, UI_THEME_BACKDROP);
+        if (light) choose_appearance(&sh, UI_THEME_MODE);
         for (int contrast = 0; contrast <= 1; ++contrast) {
             ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-            if (contrast) choose_appearance(&sh, UI_APPEARANCE_CONTRAST);
-            const ui_screen_t lists[] = {UI_SCREEN_SETTINGS, UI_SCREEN_APPEARANCE,
+            if (contrast) choose_appearance(&sh, UI_THEME_CONTRAST);
+            sh.themes.options[UI_PRESET_OCEAN].compact = contrast;
+            sh.themes.options[UI_PRESET_OCEAN].fill = contrast;
+            const ui_screen_t lists[] = {UI_SCREEN_SETTINGS, UI_SCREEN_HOME,
                                          UI_SCREEN_BUTTON_SHORTCUTS, UI_SCREEN_ALBUMS};
             for (unsigned i = 0; i < sizeof lists / sizeof *lists; ++i) {
                 ui_shell_goto(&sh, lists[i], -1);
@@ -1394,7 +1561,7 @@ static void test_appearance_pixels(ui_library_t *lib, ui_fb_t *fb)
                 assert(fb->pixels[(UI_NP_ART_Y + 50) * UI_FB_W + UI_NP_ART_X + 50] != background);
                 test_progress(&sh, fb, accents[UI_ACCENT_TEAL]);
                 ui_shell_goto(&sh, UI_SCREEN_APPEARANCE, -1);
-                choose_appearance(&sh, UI_APPEARANCE_NOW_PLAYING);
+                choose_appearance(&sh, UI_THEME_BACKDROP);
             }
         }
     }
@@ -1739,6 +1906,7 @@ int main(void)
             non_black++;
     assert(non_black > 40000);
     test_progress(&shell, &fb, UI_COL_PROG_FILL);
+    test_book_now_playing(&fb);
     test_appearance_preferences(&lib, &fb);
     test_appearance_pixels(&lib, &fb);
     test_neutral_light(&fb);
@@ -1757,6 +1925,7 @@ int main(void)
     test_locale_switch(&fb);
     test_motion(&lib, &fb, &db);
     test_playback_speed();
+    test_book_settings();
     test_library_sorting(&lib, &fb);
     browse_close();
 
