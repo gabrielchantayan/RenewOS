@@ -48,7 +48,8 @@ static void activate(int enable)
     shell_active = enable;
     owned = 0;
     if (!player) return;
-    struct MediaTrack *track = RV_FIELD(player, MediaPlayer_current_track, struct MediaTrack *);
+    struct MediaTrack *track;
+    __builtin_memcpy(&track, (const uint8_t *)player + MediaPlayer_current_track, sizeof track);
     if (track && MediaTrack_IsReady(track) && spoken_track(track))
         MediaTrack_ApplyAudiobookSpeed(track);
     rv_player_unlock(player);
