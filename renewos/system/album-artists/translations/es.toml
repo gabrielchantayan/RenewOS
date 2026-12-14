@@ -1,0 +1,7 @@
+album_artists = "Artistas del álbum"
+album_artists_in_music = "Artistas del álbum en Música"
+album_artists_in_main_menu = "Artistas del álbum en el menú principal"
+
+["@manifest"]
+name = "Artistas del álbum"
+description = "Explora la biblioteca desde Música o el menú principal por artista del álbum o, si falta ese dato, por artista."

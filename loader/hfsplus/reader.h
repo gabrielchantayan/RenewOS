@@ -54,7 +54,7 @@ enum hfs_result hfs_find_record(const struct hfs_volume *volume, const uint8_t *
                                 const uint8_t **record, uint8_t *node,
                                 size_t scratch_bytes);
 
-/* Find the data fork of a file by absolute ASCII path ("/Reprise/Firmware/x").
+/* Find the data fork of a file by absolute ASCII path ("/RenewOS/Firmware/x").
  * scratch holds one catalog node. */
 enum hfs_result hfs_find_file(const struct hfs_volume *volume, const char *path,
                               uint8_t fork[80], void *scratch, size_t scratch_bytes);

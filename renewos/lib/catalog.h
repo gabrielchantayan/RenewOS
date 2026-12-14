@@ -4,16 +4,17 @@
 #include "art_worker.h"
 #include "renew_db.h"
 #include "rv_api.h"
+#include "../hal/renewos/renew_system.h"
 
 /* UI task, after the native music load. Only *blob is owned by the caller;
  * release it with rv_free(self, *blob) after all DB views have been dropped.
  * shared_bytes counts live audio not already included in Apple capacity. */
-int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
+int renew_catalog_load(renew_owner self, struct rdb *db, uint8_t **blob,
                        uint64_t *shared_bytes);
 
 /* Live audiobook and audio podcast records only; same ownership as above.
  * Success with no records leaves the view zeroed and *blob NULL. */
-int renew_spoken_load(rv_extension_handle self, struct rdb *db, uint8_t **blob);
+int renew_spoken_load(renew_owner self, struct rdb *db, uint8_t **blob);
 
 /* A live slide contains this header followed by independently checked
  * thumbnail and full-size pixels. It is not a host-exported raw .565. */
@@ -57,7 +58,7 @@ struct art_locator {
 /* Only the UI task decodes. The file is closed between slices; buffered
  * input, bit state and the unpublished canvas belong to a single request. */
 struct art_stream {
-    rv_extension_handle self;
+    renew_owner self;
     void *file, *codec;
     uint32_t base, len, pos, buf_start, buf_len, next;
     uint32_t album, time, bytes;
@@ -83,7 +84,7 @@ struct catalog_art_cache {
     uint32_t serial[ART_NP_SLOTS];
     uint32_t dirty, invalidation, clock, database;
     struct catalog_art_probe probes[ART_QUEUE_CAP];
-    rv_extension_handle session_owner;
+    renew_owner session_owner;
     uint32_t *session, session_count;
     uint16_t reserved_writes;
     bool write_disabled, preparing;
@@ -100,22 +101,22 @@ struct catalog_art_cache {
 void renew_catalog_art_reset(struct catalog_art_cache *cache);
 
 /* True only for a new visible publication; cache->published_album names it. */
-bool renew_catalog_art_step(rv_extension_handle self, const struct rdb *db,
+bool renew_catalog_art_step(renew_owner self, const struct rdb *db,
                             struct art_worker *worker, struct catalog_art_cache *cache);
 
 /* When quiet, drain one deferred slide before advancing the idle cursor. */
 bool renew_catalog_art_pending(const struct catalog_art_cache *cache);
-void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker,
+void renew_catalog_art_flush(renew_owner self, struct art_worker *worker,
                              struct catalog_art_cache *cache);
 
 /* One sequential background turn, after foreground requests and pending
  * writeback. Stops itself on completion or a read-only/full volume. */
-void renew_catalog_art_scan(rv_extension_handle self, const struct rdb *db,
+void renew_catalog_art_scan(renew_owner self, const struct rdb *db,
                             struct art_worker *worker, struct catalog_art_cache *cache);
 
 /* One idle turn; repeat the same album only on ART_DECODE_MORE. This
  * never enqueues foreground requests or evicts the displayed working set. */
-enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const struct rdb *db,
+enum art_decode_result renew_catalog_art_warm(renew_owner self, const struct rdb *db,
                                               struct art_worker *worker,
                                               struct catalog_art_cache *cache,
                                               uint32_t album_id);

@@ -1,0 +1,11 @@
+title = "Volymområde för EU"
+range = "Efter omstart"
+stock = "Apples gräns"
+extend = "Höj taket utan EU-gräns"
+warning = "Risk för hörselskador"
+risk = "Hög volym skadar hörseln."
+user_limit = "Din egen gräns gäller fortfarande."
+
+["@manifest"]
+name = "EU:s volymgräns"
+description = "Apples volymregler gäller som standard. När EU-gränsen är avstängd kan du höja volymtaket efter omstart. Egna gränser, varningar och skydd mot ljudexponering påverkas inte."

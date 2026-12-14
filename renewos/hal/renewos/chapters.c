@@ -31,7 +31,7 @@ static struct {
 
 void release_chapters(void)
 {
-    if (chapters.rows) rv_free(g_self, chapters.rows);
+    if (chapters.rows) rv_free(renew_shell->owner, chapters.rows);
     memset(&chapters, 0, sizeof chapters);
 }
 
@@ -39,14 +39,14 @@ static int reserve(unsigned count)
 {
     if (count <= chapters.capacity) return 1;
     /* Bound even a file consisting entirely of tiny CHAP frames. */
-    struct chapter *rows = count <= 1024 ? rv_alloc(g_self, count * sizeof *rows) : NULL;
+    struct chapter *rows = count <= 1024 ? rv_alloc(renew_shell->owner, count * sizeof *rows) : NULL;
     if (!rows) {
         chapters.failed = 1;
         return 0;
     }
     if (chapters.rows) {
         memcpy(rows, chapters.rows, chapters.count * sizeof *rows);
-        rv_free(g_self, chapters.rows);
+        rv_free(renew_shell->owner, chapters.rows);
     }
     chapters.rows = rows;
     chapters.capacity = count;

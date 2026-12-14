@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Ogg Vorbis и Opus"
+description = "Воспроизведение моно и стерео в форматах Vorbis и Opus из файлов Ogg с перемоткой."

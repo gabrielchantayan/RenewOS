@@ -1,0 +1,11 @@
+title = "EU 音量範圍"
+range = "重新啟動後"
+stock = "Apple 上限"
+extend = "提高關閉 EU 限制時的上限"
+warning = "聽力受損風險"
+risk = "高音量會損害聽力。"
+user_limit = "你設定的音量上限仍然有效。"
+
+["@manifest"]
+name = "EU 音量限制"
+description = "預設沿用 Apple 的音量規範。可選擇在重新啟動後提高關閉 EU 限制時的音量上限，不影響個人音量限制、警告或噪音暴露防護。"

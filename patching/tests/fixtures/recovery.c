@@ -110,7 +110,7 @@ static void fake_store_set(uint32_t key, const void *data, uint32_t size)
 static int fake_directory(const char *path, uint32_t volume)
 {
     assert(owned);
-    assert(!strcmp(path, "/Reprise/Crashes") && !volume);
+    assert(!strcmp(path, "/RenewOS/Crashes") && !volume);
     return fail_directory ? -1 : 0;
 }
 
@@ -352,10 +352,10 @@ int main(void)
     /* Written at the next boot, kept until a later boot reads it back. */
     cfw_recovery_prepare();
     assert(writes == 1 && cfw_recovery_valid() && retained.written);
-    assert(!strncmp(report_file()->data, "RepriseOS crash report v1\n", 26));
+    assert(strstr(report_file()->data, "RenewOS crash report v1\n") == report_file()->data);
     assert(strstr(report_file()->data, "DFAR: DEADBEEF\n"));
     assert(strstr(report_file()->data, "Backlight (1=on): 00000001\n"));
-    assert(strstr(report_file()->data, "Issue: https://github.com/RepriseOS/repriseos/issues\n"));
+    assert(strstr(report_file()->data, "Issue: https://github.com/gabrielchantayan/RenewOS/issues\n"));
     assert(report_id != retained.report_id);
     uint32_t id = retained.report_id;
     fail_read = 1;
@@ -431,6 +431,17 @@ int main(void)
     fail_directory = 0;
     cfw_recovery_prepare();
     assert(writes == before + 1);
+
+    const struct cfw_crash_owner service = {
+        0, 8192, 0x1234, "renewos", "RenewOS", "system.rsi", "https://example.org/upstream"};
+    capture_owner(&service);
+    cfw_recovery_prepare();
+    assert(!marks() && retained.written);
+    assert(strstr(report_file()->data, "System service: RenewOS\nService ID: renewos\n"));
+    assert(strstr(report_file()->data, "Issue: https://github.com/gabrielchantayan/RenewOS/issues\n"));
+    assert(!strstr(report_file()->data, "Extension") && !strstr(report_file()->data, "upstream"));
+    cfw_recovery_prepare();
+    assert(!cfw_recovery_valid());
 
     quarantine();
     retry_missing_id();

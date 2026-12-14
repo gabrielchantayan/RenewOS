@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Ogg Vorbis 和 Opus"
+description = "播放 Ogg 文件中的单声道和立体声 Vorbis 和 Opus 音频，可跳转到指定位置。"

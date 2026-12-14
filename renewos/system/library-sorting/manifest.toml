@@ -1,0 +1,19 @@
+id = "library-sorting"
+name = "Library Sorting"
+description = "Sort albums, songs, audiobooks, movies and music videos by name, artist, year or date added."
+version = "0.2.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+category = "media"
+
+[[module]]
+name = "main"
+trigger = "always"
+
+[[asset]]
+name = "settings-sorting"
+file = "assets/settings-sorting.png"
+kind = "icon"

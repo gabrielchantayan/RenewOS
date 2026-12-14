@@ -1,4 +1,4 @@
-"""From osos-lab, run python3.11 loader/hfsplus/tests/run_probe.py DISK.img."""
+"""From RenewOS, run python3.11 loader/hfsplus/tests/run_probe.py DISK.img."""
 
 import argparse
 import struct
@@ -85,11 +85,12 @@ def verify(disk):
                     ):
                         raise RuntimeError("ATA probe did not finish")
                     results = struct.unpack("<4I", gdb.read(symbols["result"], 16))
+                firmware = ROOT / "build/renew-ui/RenewOS/Firmware"
                 with QMP(run) as qmp:
                     for i, (name, addr) in enumerate(
-                        [("reprise.bin", 0x0B000000), ("loader.bin", 0x0BC00000)]
+                        [("renewos.bin", 0x0B000000), ("loader.bin", 0x0BC00000)]
                     ):
-                        expected = (ROOT / "build" / name).read_bytes()
+                        expected = (firmware / name).read_bytes()
                         rc, size = results[2 * i : 2 * i + 2]
                         if rc or size != len(expected):
                             raise RuntimeError(f"{name}: read result {rc}, size {size}")

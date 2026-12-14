@@ -3,7 +3,7 @@
 /* The texts behind rv_text_id (rvx-sdk/rv_text.h). A package holds the pool of
  * the iPod's language from its start, read from its file (struct rvx_texts).
  * The runtime's own pools follow its bitmaps in the asset trailer of
- * reprise.bin. A switch to a language the holder has no pool for reads one
+ * renewos.bin. A switch to a language the holder has no pool for reads one
  * and keeps the old ones: a package keeps its main module until the iPod
  * restarts, so every text handed out stays valid until then. */
 

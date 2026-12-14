@@ -14,9 +14,7 @@ import zipfile
 from pathlib import Path
 
 from build_renew_ui import PRIVATE
-from build_renew_ui import build as build_ui
-from export_bundle import PUBLIC_RENEW_UI, RENEW_MINIMUM_INSTALLER_VERSION
-from renew_sources import ROOT, publish, stage
+from renew_sources import ROOT, publish
 
 RELEASE = ROOT / "build/renew-installer-release"
 PUBLIC_RESOURCE = "resources/renewos.zip"
@@ -39,21 +37,18 @@ def stage_resources(source, package, private):
         ).hexdigest()
     for variable in PRIVATE_RESOURCES.values():
         env.pop(variable, None)
-    flags = []
+    # Windows embeds the ZIP in the executable, including for portable installs.
+    resources = [] if sys.platform == "win32" else [PUBLIC_RESOURCE]
     if private:
-        resources = [PUBLIC_RESOURCE]
         directory = tauri / "resources/private"
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         for name, variable in PRIVATE_RESOURCES.items():
             path = directory / name
-            shutil.copyfile(PRIVATE / "Reprise/Themes" / name, path)
+            shutil.copyfile(PRIVATE / "RenewOS/Themes" / name, path)
             with path.open("rb") as stream:
                 env[variable] = hashlib.file_digest(stream, "sha256").hexdigest()
             resources.append(f"resources/private/{name}")
-        config = tauri / "renew-private.conf.json"
-        config.write_text(json.dumps({"bundle": {"resources": resources}}) + "\n")
-        flags.extend(("--config", str(config)))
-    return env, flags
+    return env, ["--config", json.dumps({"bundle": {"resources": resources}})]
 
 
 def publish_app(bundles, destination, mac):
@@ -78,17 +73,13 @@ def build(prefix, private, *, tag=None, evidence=None):
     if tag and private:
         raise ValueError("Tagged installers require public assets")
     name = "renew-installer-private" if private else "renew-installer"
-    build_ui(prefix, private)
     subprocess.run(
         [
             sys.executable,
             ROOT / "tools/release.py",
             "--cross-prefix",
             prefix,
-            "--renew-ui-dir",
-            PUBLIC_RENEW_UI,
-            "--minimum-installer-version",
-            RENEW_MINIMUM_INSTALLER_VERSION,
+            *(["--private-apple-assets"] if private else []),
             "--out",
             RELEASE,
             *(["--tag", tag] if tag else []),
@@ -97,16 +88,19 @@ def build(prefix, private, *, tag=None, evidence=None):
         cwd=ROOT,
         check=True,
     )
-    source = stage("installer", ROOT / ".build" / name)
+    source = ROOT / "installer"
     env, flags = stage_resources(source, RELEASE / "classic/renewos.zip", private)
-    target = source / "target"
+    target = ROOT / ".build" / name / "target"
     env["CARGO_TARGET_DIR"] = str(target)
     env.pop("CARGO_BUILD_TARGET", None)
     mac = sys.platform == "darwin"
     if mac:
         flags.extend(("--bundles", "app"))
     subprocess.run(
-        ["pnpm", "install", "--frozen-lockfile"], cwd=source, env=env, check=True
+        ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"],
+        cwd=source,
+        env=env,
+        check=True,
     )
     subprocess.run(
         ["pnpm", "tauri", "build", *flags, "--", "--locked"],

@@ -4,12 +4,12 @@
 #include "ui_font_data.h"
 #include "ui_font_cjk.h"
 
-#ifdef RENEW_RVX
-/* Module order in hal/renewos/manifest.toml. Never page from a draw hook. */
+#ifdef RENEW_DEVICE_SHELL
+/* Module order in hal/renewos/system.toml. Never page from a draw hook. */
 enum { CJK_MODULE = 1 };
 static const struct ui_cjk_atlas *cjk;
 
-int ui_font_open(rv_extension_handle self) {
+int ui_font_open(renew_owner self) {
     if (rv_module_load(self, CJK_MODULE) != RV_OK) return 0;
     const struct ui_cjk_atlas *atlas = rv_module_service(self, CJK_MODULE);
     if (atlas && atlas->lookup && atlas->halves && atlas->left && atlas->right) {
@@ -20,7 +20,7 @@ int ui_font_open(rv_extension_handle self) {
     return 0;
 }
 
-void ui_font_close(rv_extension_handle self) {
+void ui_font_close(renew_owner self) {
     if (cjk) {
         cjk = NULL;
         rv_module_unload(self, CJK_MODULE);

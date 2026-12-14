@@ -5,11 +5,10 @@
 #include "rv_libc.h"
 #include "osos_veneers.h"
 #include "prefs.h"
+#include "renew_system.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
 #include "../../../payload/usb_mode.h"
-
-extern rv_extension_handle g_self;
 
 /* One open panel on the UI task. The model and all its strings are borrowed. */
 static void *model;
@@ -39,28 +38,42 @@ static const char *row_label(unsigned property, unsigned index)
     return (const char *)label;
 }
 
-/* The shell owns an RVX locale only while displaying Armenian. Leave the
- * iPod's preference and any added rows from the Languages extension intact.
- * A language change in Classic supersedes our saved override. */
-static int owns_locale, armenian_row;
-static const char armenian_name[] = "Հայերեն";
+/* Shell-only choices keep the iPod's native language as their base. A
+ * subsequent language change in Classic supersedes the saved override. */
+enum { VIETNAMESE_FLAG = 1u << 16 };
+static const char *owns_locale;
+static struct {
+    const char *tag, *name;
+    int row;
+} extra_languages[UI_LANGUAGE_COUNT] = {
+    [UI_ARMENIAN] = {"hy_AM", UI_ARMENIAN_NAME, -1},
+    [UI_VIETNAMESE] = {"vi_VN", UI_VIETNAMESE_NAME, -1}
+};
+
+static enum ui_language language_at(int row)
+{
+    for (int i = 1; i < UI_LANGUAGE_COUNT; ++i)
+        if (extra_languages[i].row == row) return i;
+    return UI_STOCK;
+}
 
 void renew_language_close(void)
 {
-    if (owns_locale && rv_language_set(g_self, NULL) == RV_OK) {
-        owns_locale = 0;
+    if (owns_locale && rv_language_set(renew_shell->owner, NULL) == RV_OK) {
+        owns_locale = NULL;
         ui_locale_set(rv_text_locale());
     }
 }
 
 void renew_language_open(void)
 {
-    uint32_t base = rv_setting_get_int(g_self, KEY_ARMENIAN_BASE);
-    if (base && base == Preferences_GetLanguage()) {
-        owns_locale = rv_language_set(g_self, "hy_AM") == RV_OK;
+    uint32_t base = rv_setting_get_int(renew_shell->owner, KEY_ARMENIAN_BASE);
+    if (base && (base & ~VIETNAMESE_FLAG) == Preferences_GetLanguage()) {
+        const char *tag = extra_languages[base & VIETNAMESE_FLAG ? UI_VIETNAMESE : UI_ARMENIAN].tag;
+        if (rv_language_set(renew_shell->owner, tag) == RV_OK) owns_locale = tag;
     } else {
         renew_language_close();
-        if (base && rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, 0) == RV_OK)
+        if (base && rv_setting_set_int(renew_shell->owner, KEY_ARMENIAN_BASE, 0) == RV_OK)
             rv_setting_flush();
     }
     ui_locale_set(rv_text_locale());
@@ -70,14 +83,14 @@ void renew_language_open(void)
  * previous integer fits the record already allocated for the new one. */
 static int save_base(uint32_t next)
 {
-    uint32_t before = rv_setting_get_int(g_self, KEY_ARMENIAN_BASE);
+    uint32_t before = rv_setting_get_int(renew_shell->owner, KEY_ARMENIAN_BASE);
     if (before == next)
         return 1;
-    if (rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, next) != RV_OK)
+    if (rv_setting_set_int(renew_shell->owner, KEY_ARMENIAN_BASE, next) != RV_OK)
         return 0;
-    if (rv_setting_commit(g_self) == RV_OK)
+    if (rv_setting_commit(renew_shell->owner) == RV_OK)
         return 1;
-    rv_setting_set_int(g_self, KEY_ARMENIAN_BASE, before);
+    rv_setting_set_int(renew_shell->owner, KEY_ARMENIAN_BASE, before);
     rv_setting_flush();
     return 0;
 }
@@ -89,8 +102,9 @@ static int select_language(int index)
 {
     if (!cfw_disk_idle())
         return RV_PANEL_UNAVAILABLE;
-    int armenian = index == armenian_row;
-    int stock = !armenian && index < STOCK_LANGUAGES;
+    enum ui_language choice = language_at(index);
+    const char *override = extra_languages[choice].tag;
+    int stock = index < STOCK_LANGUAGES;
     char tag[] = "en_US";
     if (stock) {
         const uint8_t *row = Settings_LanguageTable + index * SettingsLanguage_bytes;
@@ -103,24 +117,25 @@ static int select_language(int index)
         }
     }
     int switched = 0;
-    if (armenian || stock || owns_locale) {
-        int result = rv_language_set(g_self, armenian ? "hy_AM" : stock ? tag : NULL);
+    if (override || stock || owns_locale) {
+        int result = rv_language_set(renew_shell->owner, stock ? tag : override);
         /* An active Languages override releases its own tag on a stock row. */
         if (result != RV_OK && !(stock && result == RV_CONFLICT))
             return RV_PANEL_UNAVAILABLE;
         switched = result == RV_OK;
     }
-    if (!save_base(armenian ? Preferences_GetLanguage() : 0)) {
-        if (switched)
-            rv_language_set(g_self, owns_locale ? "hy_AM" : NULL);
+    uint32_t base = override ? Preferences_GetLanguage() : 0;
+    if (choice == UI_VIETNAMESE) base |= VIETNAMESE_FLAG;
+    if (!save_base(base)) {
+        if (switched) rv_language_set(renew_shell->owner, owns_locale);
         return RV_PANEL_UNAVAILABLE;
     }
-    owns_locale = armenian;
-    if (!armenian) {
+    owns_locale = override;
+    if (!override) {
         osos_veneer_SettingsModel_SetLanguage(model, index);
         if (stock && switched)
-            rv_language_set(g_self, NULL);
-        /* rv_setting_flush only saves RVX settings. Use the same Preferences
+            rv_language_set(renew_shell->owner, NULL);
+        /* rv_setting_flush only saves RenewOS settings. Use the same Preferences
          * file as MediaDatabase_FlushPersistentState, not the UI service. */
         void *browser = RV_FIELD(App, App_browser, void *);
         Preferences_FlushIfDirty(RV_FIELD(browser, MediaBrowser_preferences, void *));
@@ -144,7 +159,8 @@ static int language_index(void)
 
 const char *ui_locale_name(void)
 {
-    if (ui_locale_armenian()) return armenian_name;
+    enum ui_language language = ui_locale_custom();
+    if (language) return extra_languages[language].name;
     const uint8_t *row = Settings_LanguageTable;
     row += language_index() * SettingsLanguage_bytes;
     return ResourceService_GetString(UI_GetResourceService(),
@@ -166,18 +182,23 @@ int panel_basics(struct rv_panel *p, int event, int arg)
         case UI_SETTING_LANGUAGE: {
             uintptr_t count = 0;
             SettingsModel_GetProperty(model, Property_Count, LANGUAGE_ROWS, &count);
-            armenian_row = count;
             current = language_index();
-            for (int i = STOCK_LANGUAGES; i < (int)count; ++i) {
-                const char *name = row_label(LANGUAGE_ROWS, i);
-                if (name && !strcmp(name, armenian_name)) {
-                    armenian_row = -1;
-                    if (ui_locale_armenian()) current = i;
-                    break;
+            p->count = count;
+            enum ui_language active = ui_locale_custom();
+            /* Don't duplicate or intercept a Languages extension row. */
+            for (enum ui_language lang = UI_ARMENIAN; lang < UI_LANGUAGE_COUNT; ++lang) {
+                int row = STOCK_LANGUAGES;
+                for (; row < (int)count; ++row) {
+                    const char *name = row_label(LANGUAGE_ROWS, row);
+                    if (name && !strcmp(name, extra_languages[lang].name)) break;
                 }
+                if (row < (int)count) {
+                    extra_languages[lang].row = -1;
+                } else {
+                    extra_languages[lang].row = row = p->count++;
+                }
+                if (lang == active) current = row;
             }
-            p->count = count + (armenian_row >= 0);
-            if (armenian_row >= 0 && ui_locale_armenian()) current = armenian_row;
             p->selected = current;
             break;
         }
@@ -202,7 +223,8 @@ int panel_basics(struct rv_panel *p, int event, int arg)
             return RV_PANEL_CLOSE;
         }
     } else if (event == RV_PANEL_ROW) {
-        p->label = arg == armenian_row ? armenian_name : row_label(LANGUAGE_ROWS, arg);
+        enum ui_language lang = language_at(arg);
+        p->label = lang ? extra_languages[lang].name : row_label(LANGUAGE_ROWS, arg);
         if (arg == current) p->value = check;
     } else if (event == RV_PANEL_SELECT) {
         return select_language(arg);

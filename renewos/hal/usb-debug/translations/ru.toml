@@ -1,0 +1,15 @@
+usb_debug = "Отладка по USB"
+debugging = "Отладка"
+disk_mode = "Режим диска"
+
+[caption]
+answers_debug_requests = "Отвечает на запросы отладки"
+ignores_debug_requests = "Игнорирует запросы отладки"
+enters_disk_mode_on_usb = "Переходит в режим диска по USB"
+never_enters_disk_mode = "Никогда не переходит в режим диска"
+debugging_with_disk_mode = "Отладка с режимом диска"
+debugging_without_disk_mode = "Отладка без режима диска"
+
+["@manifest"]
+name = "Отладка по USB"
+description = "Инструмент для разработчиков. Позволяет с компьютера проверять состояние iPod и управлять им по USB во время воспроизведения музыки. Включите отладку в меню «Настройки» этого инструмента."

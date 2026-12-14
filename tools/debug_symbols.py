@@ -55,7 +55,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     output = (
         Path(__file__).resolve().parents[1]
-        / "host/crates/reprise-device/src/debug/symbols.rs"
+        / "host/crates/renewos-device/src/debug/symbols.rs"
     )
     generated = generate(args.header.read_text())
     if args.check:

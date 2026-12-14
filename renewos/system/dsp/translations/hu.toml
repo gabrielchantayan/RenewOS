@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "A hangeffektusok közös jelfeldolgozási elemei: az előretekintő csúcshatároló, a szűrőtervek, a sorba kapcsolt másodrendű szűrők és a mögöttük álló matematikai eljárások."

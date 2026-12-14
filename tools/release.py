@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the Classic release bundle without Apple firmware inputs."""
+"""Build the complete RenewOS release bundle without Apple firmware inputs."""
 
 import argparse
+import gzip
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
+import build_renew_ui
 import bundle
 import export_bundle
 import setup
 from renew_acceptance import candidate_identity, verify_device_evidence
-from version import bundle_version, identity, valid_version
+from version import RENEW_VERSION, bundle_version, identity
 
 import build
 import firmware
@@ -64,10 +67,10 @@ def publish(output, destination):
             raise
 
 
-def build_package(
-    config, output, rockbox, info, minimum, extension_dir=None, *, renew_ui_dir=None
-):
+def build_package(config, output, rockbox, info, minimum, *, private=False):
     output.mkdir()
+    # The resident recipe binds the image table, so it must be built second.
+    build_renew_ui.build(config.prefix, private_apple_assets=private)
     build.build_osos(config, output, None, recipe_only=True, info=info)
     build.build_apple(config, output, None, recipe_only=True)
     build.build_rockbox(config, output, rockbox)
@@ -96,10 +99,8 @@ def build_package(
         bundle_version(info["version"]),
         minimum,
         output / "package",
-        extension_dir=extension_dir,
-        renew_ui_dir=renew_ui_dir,
     )
-    archive = output / ("renewos.zip" if renew_ui_dir else "repriseos.zip")
+    archive = output / "renewos.zip"
     bundle.pack(output / "package", archive)
     return archive.name
 
@@ -109,11 +110,51 @@ def sdk_name():
     api = re.search(r"^RV_API := (\d+\.\d+)$", config, re.MULTILINE)
     if not api:
         raise ValueError("Missing RVX SDK API version")
-    return f"repriseos-rvx-sdk-{api[1]}.0"
+    return f"renewos-rvx-sdk-{api[1]}.0"
 
 
 def archive_sdk(output, revision):
     name = sdk_name()
+    if revision is None:
+        # A local candidate must ship the headers and tools it actually used,
+        # including new sources not yet committed, but never generated outputs.
+        sdk = ROOT / "rvx-sdk"
+        files = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                sdk,
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--exclude=build/",
+                "--exclude=*.rvx",
+                "--exclude=*.rsm",
+            ]
+        )
+
+        def source_metadata(entry):
+            entry.uid = entry.gid = entry.mtime = 0
+            entry.uname = entry.gname = ""
+            return entry
+
+        with (
+            (output / f"{name}.tar.gz").open("wb") as destination,
+            gzip.GzipFile("", "wb", fileobj=destination, mtime=0) as compressed,
+            tarfile.open(mode="w|", fileobj=compressed) as archive,
+        ):
+            for relative in sorted(os.fsdecode(files).split("\0")):
+                path = sdk / relative
+                if path.is_file() and not path.is_symlink():
+                    archive.add(
+                        path,
+                        f"{name}/{relative}",
+                        recursive=False,
+                        filter=source_metadata,
+                    )
+        return
     commit_time = subprocess.check_output(
         ["git", "-C", ROOT, "log", "-1", "--format=%cI", revision], text=True
     ).strip()
@@ -131,7 +172,7 @@ def archive_sdk(output, revision):
 
 def archive_sources(output, tag, rockbox, dependencies):
     for repo, revision, name in (
-        (ROOT, tag, "osos-lab"),
+        (ROOT, tag, "renewos"),
         (rockbox, dependencies["rockbox"]["commit"], "rockbox"),
     ):
         run(
@@ -157,46 +198,42 @@ def renew_candidate(built, ui, package, tag, info=None):
     ).strip()
     if not commit.startswith(current["revision"].removesuffix("-dirty")):
         raise ValueError("HEAD changed during the RenewOS build")
-    if tag is None and not current["version"].startswith("0.0.0-dev+"):
+    if tag is None and RENEW_VERSION.fullmatch(current["version"]):
         tag = "v" + current["version"]
     return candidate_identity(built, ui, package, tag, commit)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--extension-dir", type=Path, help="Local copies of the pinned RVX packages"
-    )
     parser.add_argument("--tag", help="Require a clean release tag at HEAD")
     parser.add_argument(
         "--cross-prefix", default=os.environ.get("CROSS_COMPILE", "arm-elf-eabi-")
     )
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=8)
     parser.add_argument(
-        "--renew-ui-dir", type=Path, help="Public build/renew-ui/Reprise directory"
+        "--private-apple-assets",
+        action="store_true",
+        help="Also generate separate local-only installer resources (untagged only)",
     )
     parser.add_argument(
         "--renew-device-evidence",
         type=Path,
         help="Schema 2 device evidence for this tagged RenewOS candidate",
     )
-    parser.add_argument("--minimum-installer-version")
+    parser.add_argument(
+        "--minimum-installer-version", default=bundle.MINIMUM_INSTALLER_VERSION
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args()
-    if args.renew_device_evidence and not args.renew_ui_dir:
-        parser.error("--renew-device-evidence requires --renew-ui-dir")
     if args.renew_device_evidence and not args.tag:
         parser.error("--renew-device-evidence requires --tag")
-    minimum = export_bundle.minimum_installer_version(
-        args.minimum_installer_version, args.renew_ui_dir
-    )
-    if not valid_version(minimum):
-        parser.error("Minimum installer version must be SemVer")
     try:
-        renew_ui_dir = (
-            export_bundle.public_ui_dir(args.renew_ui_dir)
-            if args.renew_ui_dir
-            else None
+        if args.tag is not None:
+            export_bundle.release_version(args.tag)
+            if args.private_apple_assets:
+                parser.error("Tagged installers require public assets")
+        minimum = export_bundle.minimum_installer_version(
+            args.minimum_installer_version
         )
     except ValueError as error:
         parser.error(str(error))
@@ -212,43 +249,37 @@ def main():
         output = staging / "output"
         output.mkdir()
         config = build.BuildConfig(staging / "compile", prefix, args.jobs)
+        built = output / "classic"
         archive_name = build_package(
-            config,
-            output / "classic",
-            rockbox,
-            info,
-            minimum,
-            args.extension_dir,
-            renew_ui_dir=renew_ui_dir,
+            config, built, rockbox, info, minimum, private=args.private_apple_assets
         )
-        if renew_ui_dir:
-            built = output / "classic"
-            try:
-                candidate = renew_candidate(
-                    built, renew_ui_dir, built / "package", args.tag, info
-                )
-                (built / "candidate.json").write_text(
-                    json.dumps(candidate, indent=2) + "\n"
-                )
-                # A local candidate may auto-resolve a tag at HEAD, but only an
-                # explicit tagged build may issue a signing receipt.
-                if args.tag:
-                    receipt = {"tag": args.tag}
-                    if args.renew_device_evidence:
-                        receipt["evidence_sha256"] = verify_device_evidence(
-                            args.renew_device_evidence, candidate
-                        )
-                    (built / "accepted.json").write_text(json.dumps(receipt) + "\n")
-            except (OSError, ValueError) as error:
-                parser.error(str(error))
-        archive_sdk(output, args.tag or "HEAD")
+        try:
+            candidate = renew_candidate(
+                built, export_bundle.PUBLIC_RENEW_UI, built / "package", args.tag, info
+            )
+            (built / "candidate.json").write_text(
+                json.dumps(candidate, indent=2) + "\n"
+            )
+            # A local candidate can identify a tag but cannot authorize signing.
+            if args.tag:
+                receipt = {"candidate": candidate}
+                if args.renew_device_evidence:
+                    receipt["evidence_sha256"] = verify_device_evidence(
+                        args.renew_device_evidence, candidate
+                    )
+                (built / "accepted.json").write_text(json.dumps(receipt) + "\n")
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        archive_sdk(output, args.tag)
         if args.tag:
             archive_sources(output, args.tag, rockbox, dependencies)
         destination = args.out.absolute()
         publish(output, destination)
     print(f"Built {info['version']}: {destination / 'classic' / archive_name}")
-    if renew_ui_dir and not args.renew_device_evidence:
-        print("RenewOS build published without device evidence.")
+    if not args.tag:
+        print("Unsigned candidate only; promotion requires an explicit clean --tag.")
+    elif not args.renew_device_evidence:
+        print("Tagged RenewOS build without device evidence.")
 
 
 if __name__ == "__main__":

@@ -889,7 +889,7 @@ int (rv_asset_open)(rv_extension_handle self, const char *name, struct rv_file *
  * or releasing it decodes the bitmaps on screen again. */
 int (rv_asset_set_provider)(rv_extension_handle self, const struct rv_asset_provider *provider);
 
-/* Files in the extension's data folder, /Reprise/Data/Extensions/<id>/.
+/* Files in the extension's data folder, /RenewOS/Data/Extensions/<id>/.
  * `name` is a path inside it ("presets/rock.bin") without "..". rv_file_open
  * with RV_FILE_WRITE creates the folders above it and a missing file; to
  * replace a file, delete it first. rv_file_read sets *got, short at the end.
@@ -909,7 +909,7 @@ void (rv_file_close)(rv_extension_handle self, struct rv_file *file);
 int (rv_file_delete)(rv_extension_handle self, const char *name);
 int (rv_folder_list)(rv_extension_handle self, const char *name,
                      void (*each)(const char *entry, int is_folder, void *arg), void *arg);
-/* Files of the content folders the manifest names under /Reprise/
+/* Files of the content folders the manifest names under /RenewOS/
  * (`content = "Themes"`): what a listener copies onto the iPod for the
  * extension to find. `name` starts with the folder ("Themes/example.rvt");
  * rv_content_open opens for reading, and rv_file_read, rv_file_seek and
@@ -921,7 +921,7 @@ int (rv_folder_list)(rv_extension_handle self, const char *name,
 int (rv_content_open)(rv_extension_handle self, const char *name, struct rv_file **file);
 int (rv_content_list)(rv_extension_handle self, const char *name,
                       void (*each)(const char *entry, int is_folder, void *arg), void *arg);
-/* The booted firmware image, /Reprise/Firmware/reprise.bin, open for reading
+/* The booted firmware image, /RenewOS/Firmware/renewos.bin, open for reading
  * as a handle for rv_file_read, rv_file_seek and rv_file_close, closed on
  * unload like a data file: where a theme reads the stock artwork from.
  * RV_NOT_FOUND when the file layer refuses. */

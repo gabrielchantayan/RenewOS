@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "ui_picker.h"
 #include "ui_font.h"
+#include "ui_locale.h"
 
 enum { MARGIN = 14, RIGHT = UI_FB_W - MARGIN, CENTER = UI_STATUS_CLOCK_CX,
        HEADER = UI_STATUS_H + 10, FOOTER = 223, ROW_TOP = 56 };
@@ -16,6 +17,12 @@ typedef struct {
 
 static const char *mode(int light) { return light ? "Light" : "Dark"; }
 static const char *toggle(int on) { return on ? "On" : "Off"; }
+
+/* Original palettes have localized names. Leave artwork titles and the
+ * installed theme's name alone, even if a title matches a UI key. */
+static const char *theme_name(const picker_t *p, const ui_theme_t *theme) {
+    return theme->image < 0 && theme != p->themes->installed ? ui_tr(theme->name) : theme->name;
+}
 
 static int line_y(ui_font_id_t font, int cy) {
     return cy - ui_font_line_height(font) / 2;
@@ -54,20 +61,26 @@ static void header(const picker_t *p, int index, int total) {
     ui_fb_t *fb = p->fb;
     int y = line_y(UI_FONT_12, HEADER);
     uint16_t secondary = p->contrast ? p->primary : ui_blend565_32(p->primary, p->accent, 20);
-    ui_font_draw(fb, UI_FONT_16, MARGIN, line_y(UI_FONT_16, HEADER), p->primary,
-                 p->themes->custom ? "Customize" : "Themes");
     if (p->themes->custom) {
-        ui_font_draw_right(fb, UI_FONT_12, RIGHT, y, 140, secondary, p->theme->name);
+        int width = ui_font_draw_right(fb, UI_FONT_12, RIGHT, y, 140, secondary, theme_name(p, p->theme));
+        ui_font_draw_ellipsis(fb, UI_FONT_16, MARGIN, line_y(UI_FONT_16, HEADER),
+                              RIGHT - width - MARGIN - 8, p->primary, ui_tr("Customize"));
         return;
     }
 
     int light = p->options->menu_light;
-    ui_fill_rrect(fb, CENTER - 32, HEADER - 10, 64, 20, 10, p->tint);
+    const char *label = ui_tr(mode(light));
+    int half = (ui_font_measure(UI_FONT_12, label) + 27) / 2;
+    if (half < 32) half = 32;
+    if (half > 62) half = 62;
+    ui_font_draw_ellipsis(fb, UI_FONT_16, MARGIN, line_y(UI_FONT_16, HEADER),
+                          CENTER - half - MARGIN - 8, p->primary, ui_tr("Themes"));
+    ui_fill_rrect(fb, CENTER - half, HEADER - 10, 2 * half, 20, 10, p->tint);
     const uint8_t *icon = mode_icon[light];
     for (int j = 0; j < 12; ++j)
         for (int i = 0; i < 12; ++i, ++icon)
-            if (*icon) ui_blend_pixel(fb, CENTER - 24 + i, HEADER - 6 + j, p->accent, *icon);
-    ui_font_draw_center(fb, UI_FONT_12, CENTER + 8, y, 38, p->accent, mode(light));
+            if (*icon) ui_blend_pixel(fb, CENTER - half + 8 + i, HEADER - 6 + j, p->accent, *icon);
+    ui_font_draw_center(fb, UI_FONT_12, CENTER + 8, y, 2 * half - 26, p->accent, label);
 
     /* Both gallery counts fit two digits, including an installed theme. */
     int n = index + 1;
@@ -95,12 +108,12 @@ static void triangle(const picker_t *p, int x, int width, int half_height) {
 static void footer(const picker_t *p) {
     int y = line_y(UI_FONT_12, FOOTER);
     triangle(p, MARGIN, 10, 6);
-    ui_font_draw(p->fb, UI_FONT_12, MARGIN + 16, y, p->accent,
-                 p->themes->custom ? "Preview" : "Customize");
     int next = p->options->menu_light;
     const char *target = p->theme->image < 0 ? mode(!next) : next ? "Dark menus" : "Light menus";
-    int w = ui_font_draw_right(p->fb, UI_FONT_12, RIGHT, y, 128, p->accent, target);
+    int w = ui_font_draw_right(p->fb, UI_FONT_12, RIGHT, y, 128, p->accent, ui_tr(target));
     int x = RIGHT - w - 21;
+    ui_font_draw_ellipsis(p->fb, UI_FONT_12, MARGIN + 16, y, x - MARGIN - 24, p->accent,
+                          ui_tr(p->themes->custom ? "Preview" : "Customize"));
     ui_fill_rect(p->fb, x + (next ? 14 : 0), FOOTER - 5, 2, 10, p->accent);
     triangle(p, x + (next ? 0 : 15), next ? 7 : -7, 5);
     triangle(p, x + (next ? 7 : 8), next ? 7 : -7, 5);
@@ -210,7 +223,7 @@ static void card(const picker_t *p, card_t b, const print_t *print, enum card_st
                 dst[x] = ui_blend565_32(dst[x], UI_COL_BLACK, (30 - i) * coverage(b, x, y) >> 5);
         }
         ui_font_draw_center(fb, UI_FONT_12, b.x + b.w / 2, line_y(UI_FONT_12, b.y + b.h - 11),
-                            b.w - 6, UI_COL_WHITE, print->theme->name);
+                            b.w - 6, UI_COL_WHITE, theme_name(p, print->theme));
     }
 }
 
@@ -224,11 +237,12 @@ static void carousel(const picker_t *p, int index, int total) {
     outline(p, main);
     card(p, main, &current, FEATURED);
 
-    int width = ui_font_measure(UI_FONT_16, current.theme->name);
+    const char *name = theme_name(p, current.theme);
+    int width = ui_font_measure(UI_FONT_16, name);
     if (width > 248) width = 248;
     int x = CENTER - (width + 42) / 2;
     ui_font_draw_ellipsis(p->fb, UI_FONT_16, x, line_y(UI_FONT_16, 201), width,
-                          p->primary, current.theme->name);
+                          p->primary, name);
     dots(p, &current, x + width + 10, 201, 10);
 }
 
@@ -264,7 +278,7 @@ static void list(const picker_t *p, int index, int total) {
         if (first + i == index) selection(p, MARGIN, y, RIGHT - MARGIN, pitch);
         int h = compact ? 20 : 23;
         card(p, (card_t){25, cy - h / 2, 35, h, 4}, &print, MINI);
-        ui_font_draw_ellipsis(p->fb, font, 70, line_y(font, cy), 173, p->primary, print.theme->name);
+        ui_font_draw_ellipsis(p->fb, font, 70, line_y(font, cy), 173, p->primary, theme_name(p, print.theme));
         dots(p, &print, 251, cy, 16);
     }
 }
@@ -276,7 +290,7 @@ static void customize(const picker_t *p) {
     const char *labels[UI_THEME_ROWS] = {
         "Layout", landscape ? "Player mode" : "Backdrop", landscape ? "Menu mode" : "Mode",
         "Light accent", "Dark accent", "Highlight", "Compact rows", "Picker layout",
-        "High contrast", "Reset theme"
+        "High Contrast", "Reset theme"
     };
     const char *values[UI_THEME_ROWS] = {
         o->poster ? "Poster" : "Split", landscape ? mode(o->player_light) : o->blur ? "Blur" : "Solid",
@@ -290,17 +304,21 @@ static void customize(const picker_t *p) {
         int row = first + i, y = ROW_TOP + i * pitch, cy = y + pitch / 2;
         int selected = row == p->themes->row;
         if (selected) selection(p, 10, y, 287, pitch);
-        ui_font_draw(p->fb, font, 19, line_y(font, cy), p->primary, labels[row]);
-        if (!values[row]) continue;
-        int w = ui_font_draw_right(p->fb, UI_FONT_12, 290, line_y(UI_FONT_12, cy), 133,
-                                   selected && p->contrast ? p->primary : p->accent, values[row]);
-        if (row == UI_THEME_DAY || row == UI_THEME_NIGHT) {
-            uint16_t color = ui_theme_accent(p->theme, o, row == UI_THEME_DAY);
-            swatch(p->fb, 290 - w - 17, cy, color, ui_blend565_32(p->background, p->primary, 13));
-            if (!(row == UI_THEME_DAY ? o->day : o->night))
-                ui_font_draw_right(p->fb, UI_FONT_12, 290 - w - 26, line_y(UI_FONT_12, cy),
-                                   40, p->primary, "Theme");
+        int right = 290;
+        if (values[row]) {
+            right -= ui_font_draw_right(p->fb, UI_FONT_12, right, line_y(UI_FONT_12, cy), 133,
+                                        selected && p->contrast ? p->primary : p->accent, ui_tr(values[row]));
+            if (row == UI_THEME_DAY || row == UI_THEME_NIGHT) {
+                uint16_t color = ui_theme_accent(p->theme, o, row == UI_THEME_DAY);
+                swatch(p->fb, right - 17, cy, color, ui_blend565_32(p->background, p->primary, 13));
+                right -= 26;
+                if (!(row == UI_THEME_DAY ? o->day : o->night))
+                    right -= ui_font_draw_right(p->fb, UI_FONT_12, right, line_y(UI_FONT_12, cy),
+                                                64, p->primary, ui_tr("Theme"));
+            }
+            right -= 8;
         }
+        ui_font_draw_ellipsis(p->fb, font, 19, line_y(font, cy), right - 19, p->primary, ui_tr(labels[row]));
     }
     int h = visible * pitch - 8, thumb = h * visible / UI_THEME_ROWS;
     int offset = first * (h - thumb) / (UI_THEME_ROWS - visible);

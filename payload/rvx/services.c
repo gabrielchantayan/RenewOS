@@ -45,11 +45,14 @@ void rvx_count_free(Pkg *p, u32 bytes)
     cfw_rvx_unlock(irq);
 }
 
-/* The runtime image's block, 7 bytes over its size for gate.c to align it,
- * and the heap of the runtime's own screens. */
+/* The runtime image (with gate.c's alignment headroom), core screens and
+ * built-in services. Optional extensions report their own usage. */
 u32 rvx_core_bytes(void)
 {
-    return heap_cost(rvx_trailer.memory + 7) + core_bytes;
+    u32 bytes = heap_cost(rvx_trailer.memory + 7) + core_bytes;
+    for (const Pkg *p = rvx_packages; p && p->system; p = p->next)
+        bytes += p->live;
+    return bytes;
 }
 
 void *rvx_alloc(Pkg *p, u32 bytes)
@@ -702,12 +705,11 @@ int rv_media_library_reload_offer(rv_extension_handle self, const char *title,
     return rvx_library_reload_offer(PKG, title, detail, later, arg);
 }
 
-/* The record's `file` is the package id, which a package's file name
- * matches for every first-party extension. Rejected packages are on their
- * own list and absent here. */
+/* The record's `file` is the package id. The debugger enumerates only
+ * optional extensions; rejected files have their own list. */
 static struct rv_debug_info debug = {
     CFW_BUILD_ID,
-    &rvx_packages,
+    &renew_optional_packages,
     offsetof(struct rvx_package, next),
     offsetof(struct rvx_package, owner),
     offsetof(struct rvx_package, id),
@@ -724,7 +726,7 @@ const struct rv_debug_info *rv_debug_info(void)
     return &debug;
 }
 
-/* RepriseOS turns extensions on and off only at boot. */
+/* RenewOS selects optional extensions only at boot. */
 int rv_debug_set_enabled(const char *file, int enabled)
 {
     (void)file;

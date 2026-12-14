@@ -155,7 +155,7 @@ static int prepare(struct chain *c, const struct site *s, unsigned slot, u32 fn)
             0xea000000 | ((((u32)rvx_insert_vector - s->address - 8) >> 2) & 0xffffff);
         break;
     case WORD:
-        /* Named word slots may overlay Reprise's version of the same table
+        /* Named word slots may overlay the firmware's version of the same table
          * entry or constant. A two-word firmware jump must stay intact. */
         if (ours) {
             for (const u32 *r = __rvx_reserved_start; r < __rvx_reserved_end; r++)

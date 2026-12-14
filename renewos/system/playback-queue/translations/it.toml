@@ -1,0 +1,23 @@
+up_next = "In coda"
+play_next = "Riproduci dopo"
+play_last = "Riproduci per ultimo"
+clear_up_next = "Svuota coda"
+no_upcoming_items = "Nessun elemento in coda"
+remove = "Rimuovi"
+file_info = "Info sul file"
+up_next_in_music = "In coda in Musica"
+up_next_in_main_menu = "In coda nel menu principale"
+
+[clear]
+label = "Svuota"
+question = "Svuotare la coda?"
+detail = "Gli elementi successivi a quello in riproduzione verranno rimossi dalla coda."
+
+[browse]
+album = "Vai all'album"
+artist = "Vai all'artista"
+compilation = "Vai alla compilation"
+
+["@manifest"]
+name = "Coda di riproduzione"
+description = "Aggiungi brani, album, artisti o episodi di podcast alla coda con “Riproduci dopo” o “Riproduci per ultimo”. Puoi consultare e modificare la coda in qualsiasi momento."

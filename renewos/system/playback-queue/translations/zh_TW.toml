@@ -1,0 +1,23 @@
+up_next = "接著播放"
+play_next = "下一首播放"
+play_last = "最後播放"
+clear_up_next = "清除「接著播放」"
+no_upcoming_items = "沒有待播項目"
+remove = "移除"
+file_info = "檔案資訊"
+up_next_in_music = "在「音樂」中顯示「接著播放」"
+up_next_in_main_menu = "在主選單中顯示「接著播放」"
+
+[clear]
+label = "清除"
+question = "清除「接著播放」？"
+detail = "將從播放佇列中移除目前播放項目之後的所有項目。"
+
+[browse]
+album = "瀏覽專輯"
+artist = "瀏覽藝人"
+compilation = "瀏覽合輯"
+
+["@manifest"]
+name = "播放佇列"
+description = "使用「下一首播放」或「最後播放」將歌曲、專輯、藝人或 Podcast 單集加入播放佇列。你可以隨時查看和編輯佇列中的項目。"

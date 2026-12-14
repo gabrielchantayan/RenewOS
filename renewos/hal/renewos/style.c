@@ -83,7 +83,7 @@ static int valid_name(int kind, const char *s)
 static int read_exact(struct rv_file *f, void *out, unsigned size)
 {
     uint32_t got;
-    return rv_file_read(g_self, f, out, size, &got) == RV_OK && got == size;
+    return rv_file_read(renew_shell->owner, f, out, size, &got) == RV_OK && got == size;
 }
 
 static int load(struct assets *next, int kind, const char *name)
@@ -91,25 +91,25 @@ static int load(struct assets *next, int kind, const char *name)
     char path[sizeof "Styles/" + sizeof(filename)];
     rv_format(path, sizeof path, "Styles/%s", name);
     struct rv_file *f;
-    if (rv_file_open(g_self, path, RV_FILE_READ, &f) != RV_OK) return 0;
+    if (rv_file_open(renew_shell->owner, path, RV_FILE_READ, &f) != RV_OK) return 0;
     struct { char magic[4]; uint32_t bytes, crc; } h;
     void *body = NULL;
     if (read_exact(f, &h, sizeof h)) {
         if (kind == PALETTE && !memcmp(h.magic, "RNP1", 4) && h.bytes == sizeof next->mode)
             body = next->mode;
         if (kind == FONT && !memcmp(h.magic, "RNF1", 4) && h.bytes && h.bytes <= MAX_FONT)
-            body = rv_alloc(g_self, h.bytes);
+            body = rv_alloc(renew_shell->owner, h.bytes);
     }
     uint32_t got;
     uint8_t extra;
     int ok = body && read_exact(f, body, h.bytes) &&
-             rv_file_read(g_self, f, &extra, 1, &got) == RV_OK && !got;
-    rv_file_close(g_self, f);
+             rv_file_read(renew_shell->owner, f, &extra, 1, &got) == RV_OK && !got;
+    rv_file_close(renew_shell->owner, f);
     ok = ok && rdb_crc32(body, h.bytes) == h.crc;
     if (kind == PALETTE)
         return ok && readable(next->mode[0], 0) && readable(next->mode[1], 1);
     if (!ok || !ui_font_set_custom(body, h.bytes)) {
-        rv_free(g_self, body);
+        rv_free(renew_shell->owner, body);
         return 0;
     }
     next->font = body;
@@ -122,7 +122,7 @@ void style_open(void)
     selected.version = 1;
     if (!cfw_disk_idle()) return;
     struct { struct choices value; uint8_t excess; } saved;
-    if (rv_setting_read(g_self, KEY_STYLE, &saved, sizeof saved) != sizeof saved.value ||
+    if (rv_setting_read(renew_shell->owner, KEY_STYLE, &saved, sizeof saved) != sizeof saved.value ||
         saved.value.version != selected.version) return;
     for (int i = PALETTE; i <= FONT; ++i) {
         const char *name = saved.value.file[i];
@@ -133,7 +133,7 @@ void style_open(void)
 
 static void release_list(void)
 {
-    if (list) rv_free(g_self, list);
+    if (list) rv_free(renew_shell->owner, list);
     list = NULL;
     count = 0;
 }
@@ -142,7 +142,7 @@ static void release_assets(void)
 {
     if (active.font) {
         ui_font_set_custom(NULL, 0);
-        rv_free(g_self, active.font);
+        rv_free(renew_shell->owner, active.font);
     }
     active = (struct assets){0};
 }
@@ -156,7 +156,7 @@ void style_close(void)
 
 static int save(const struct choices *next)
 {
-    if (rv_setting_write(g_self, KEY_STYLE, RV_SETTING_TYPE_BLOB, next, sizeof *next) != RV_OK)
+    if (rv_setting_write(renew_shell->owner, KEY_STYLE, RV_SETTING_TYPE_BLOB, next, sizeof *next) != RV_OK)
         return 0;
     selected = *next;
     return 1;
@@ -180,11 +180,11 @@ static int choose(int kind, const char *name)
     if (!save(&prefs)) {
         if (kind == FONT) {
             ui_font_set_custom(active.font, active.bytes);
-            rv_free(g_self, next.font);
+            rv_free(renew_shell->owner, next.font);
         }
         return 0;
     }
-    if (kind == FONT) rv_free(g_self, active.font);
+    if (kind == FONT) rv_free(renew_shell->owner, active.font);
     active = next;
     return 1;
 }
@@ -234,7 +234,7 @@ int panel_style(struct rv_panel *p, int event, int arg)
     static const char *const help[] = {
         "Create palettes (.rnp) and fonts (.rnf) with tools/build_renew_style.py.",
         "Copy up to 32 of each to this folder on your iPod, then eject:",
-        "/Reprise/Data/Extensions/renewos/Styles/",
+        "/RenewOS/Data/Styles/",
         "High Contrast uses built-in colors. Choosing a preset or accent replaces your custom palette."
     };
     if (event == RV_PANEL_OPEN) {
@@ -262,10 +262,10 @@ int panel_style(struct rv_panel *p, int event, int arg)
             *p = (struct rv_panel){.count = sizeof help / sizeof *help, .flags = RV_PANEL_TEXT, .meter = -1};
         } else {
             if (!cfw_disk_idle()) return RV_PANEL_UNAVAILABLE;
-            list = rv_alloc(g_self, MAX_FILES * sizeof(filename));
+            list = rv_alloc(renew_shell->owner, MAX_FILES * sizeof(filename));
             if (!list) return RV_PANEL_UNAVAILABLE;
             page = arg;
-            if (rv_folder_list(g_self, "Styles", collect, NULL) != RV_OK) {
+            if (rv_folder_list(renew_shell->owner, "Styles", collect, NULL) != RV_OK) {
                 root(p, arg);
                 return RV_PANEL_UNAVAILABLE;
             }

@@ -1,0 +1,15 @@
+usb_debug = "Debug USB"
+debugging = "Debug"
+disk_mode = "Modalità disco"
+
+[caption]
+answers_debug_requests = "Risponde alle richieste di debug"
+ignores_debug_requests = "Ignora le richieste di debug"
+enters_disk_mode_on_usb = "Attiva la modalità disco via USB"
+never_enters_disk_mode = "Non attiva mai la modalità disco"
+debugging_with_disk_mode = "Debug con modalità disco"
+debugging_without_disk_mode = "Debug senza modalità disco"
+
+["@manifest"]
+name = "Debug USB"
+description = "Strumento per sviluppatori. Consente di esaminare e controllare l'iPod da un computer via USB mentre la musica è in riproduzione. Attiva Debug nel menu Impostazioni dello strumento."

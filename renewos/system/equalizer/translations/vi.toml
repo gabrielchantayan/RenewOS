@@ -1,0 +1,23 @@
+custom_eq = "EQ tùy chỉnh"
+edit_eq = "Chỉnh EQ"
+profile = "Cấu hình EQ"
+earbuds = "Tai nghe nhét tai"
+in_ear = "Tai nghe trong tai"
+over_ear = "Tai nghe trùm tai"
+active = "Đang dùng"
+adjust_your_sound = "Điều chỉnh âm thanh"
+gain = "Độ khuếch đại"
+frequency = "Tần số"
+q = "Q"
+auto_precut = "Tự giảm âm đầu vào"
+eq_response = "Đáp tuyến EQ"
+
+[type]
+label = "Loại"
+peaking = "Lọc đỉnh"
+low_shelf = "Lọc kệ thấp"
+high_shelf = "Lọc kệ cao"
+
+["@manifest"]
+name = "Bộ cân bằng âm thanh"
+description = "Ngăn méo tiếng khi dùng các cấu hình EQ có sẵn và thêm cấu hình Tùy chỉnh với năm dải tần tự điều chỉnh."

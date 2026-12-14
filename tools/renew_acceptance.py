@@ -6,9 +6,14 @@ observed, file and sha256. Screens reference native PNGs; other files are JSON
 reports containing manifest_sha256, core_build (the debug integer), source
 ({file, sha256} for the raw log/capture) and checks (check ID -> measured facts).
 Related checks may share a report. Performance uses the JSON output of
-`reprise debug library-timing` as its source, with a cached boot and USB reload.
+`renewos debug library-timing` as its source, with a cached boot and USB reload.
 Rollback must document a clean eject, restart and return to the prior home
 screen, including the observed panic count even if no crash report survived.
+Fresh install and native playback are measured with an empty Extensions folder.
+Record separate Rockbox-only and combined-library inventories; SHA-256 of empty
+input denotes an absent Apple index or legacy root. Rollback's backup covers the
+firmware, personalized loader, activation marker, system and theme. Its restored
+readback also covers optional packages left in place during the upgrade.
 Paths are relative to device.json. Keep all supporting material private;
 the verifier cannot establish the truth of a human observation.
 """
@@ -22,8 +27,12 @@ from pathlib import Path
 from statistics import median
 
 import bundle
-import core_extensions
-from version import bundle_version, release_tag
+from export_bundle import (
+    COMPONENTS,
+    component_path,
+    minimum_installer_version,
+    release_version,
+)
 
 SCREENS = (
     "home",
@@ -127,15 +136,26 @@ CASES = {
         "multidisc",
     ),
     "storage": ("hdd", "flash", "fat32", "hfs_plus"),
-    "failure_recovery": ("allocation_failure", "interrupted_write", "corrupt_snapshot"),
+    "failure_recovery": (
+        "allocation_failure",
+        "interrupted_write",
+        "corrupt_snapshot",
+        "incompatible_extension",
+        "quarantined_extension",
+        "missing_system",
+        "corrupt_settings",
+    ),
 }
-CODECS = ("flac", "mp3", "aac", "alac")
-if "ogg" in core_extensions.RENEW_EXTRAS:
-    CODECS += ("vorbis", "opus")
+CODECS = ("flac", "mp3", "aac", "alac", "vorbis", "opus")
+EMPTY_INVENTORY = hashlib.sha256(b"").hexdigest()
 CHECKS = (
     *SEQUENCES,
     *CASES,
     "automatic_rockbox_library",
+    "combined_library",
+    "zero_extensions",
+    "legacy_migration",
+    "interrupted_upgrade",
     *(f"native_{codec}" for codec in CODECS),
     "cold_boot",
     "debug_restart",
@@ -179,53 +199,27 @@ def _number(value, minimum=0):
     return type(value) is int and value >= minimum
 
 
-def _extensions():
-    return {
-        name.replace("-", "_")
-        for name in json.loads(core_extensions.PINS.read_text())
-        if name != "appearance"
-    }
-
-
-def _extras():
-    return {name.replace("-", "_") for name in core_extensions.RENEW_EXTRAS}
-
-
-def candidate_identity(built, ui, package, tag, commit):
-    """Identify the actual manifest and blobs, independent of ZIP metadata/signing."""
-    raw = bundle.read(package / "manifest.json", 256 * 1024)
-    manifest = json.loads(raw, object_pairs_hook=_unique)
+def release_artifacts(manifest, tag):
+    """Require the same complete inventory for installers, evidence and signing."""
     _require(
         manifest.get("schema") == 2
         and manifest.get("purpose") == "release"
         and manifest.get("compatibility", {}).get("target") == "classic"
-        and (
-            tag is None
-            or (release_tag(tag) and manifest.get("version") == bundle_version(tag[1:]))
-        ),
-        "Expected a matching Classic release manifest",
+        and (tag is None or manifest.get("version") == release_version(tag)),
+        "Expected the tagged RenewOS release manifest",
     )
-    core, extras = _extensions(), _extras()
-    layout = {
-        "osos": ("reprise-osos-recipe-v2", {"recipe", "data"}),
-        "companion": ("reprise-companion-recipe-v2", {"recipe", "data"}),
-        "nor": ("reprise-nor-template-v1", {"image", "descriptor", "uninstaller"}),
-        "usb_helper": ("reprise-upload-v3", {"image", "descriptor"}),
-        "extensions": ("renewos-core-extensions", core),
-        "renewos_assets": ("renewos-assets", extras | {"theme"}),
-    }
-    components = manifest["components"]
-    _require(components.keys() == layout.keys(), "Unknown RenewOS evidence target")
-    if (
-        "appearance" in components["extensions"]["files"]
-        or (ui / "Extensions/appearance.rvx").exists()
-    ):
-        raise ValueError("Appearance must be disabled for RenewOS")
+    minimum_installer_version(manifest.get("minimum_installer_version"))
+    components = manifest.get("components")
+    _require(
+        isinstance(components, dict) and components.keys() == COMPONENTS.keys(),
+        "Unknown RenewOS evidence target",
+    )
     artifacts = {}
-    for group, (format_name, keys) in layout.items():
+    for group, (format_name, paths) in COMPONENTS.items():
         component = components[group]
         _require(
-            component["format"] == format_name and component["files"].keys() == keys,
+            component.get("format") == format_name
+            and component.get("files", {}).keys() == paths.keys(),
             f"Unknown RenewOS evidence target: {group}",
         )
         for key, digest in component["files"].items():
@@ -239,6 +233,14 @@ def candidate_identity(built, ui, package, tag, commit):
     _require(
         set(artifacts.values()) == manifest["assets"].keys(), "Unexpected bundle assets"
     )
+    return artifacts
+
+
+def candidate_identity(built, ui, package, tag, commit):
+    """Identify the actual manifest and blobs, independent of ZIP metadata/signing."""
+    raw = bundle.read(package / "manifest.json", 256 * 1024)
+    manifest = json.loads(raw, object_pairs_hook=_unique)
+    artifacts = release_artifacts(manifest, tag)
     for digest, asset in manifest["assets"].items():
         blob = package / f"{digest}.blob"
         _require(
@@ -248,26 +250,14 @@ def candidate_identity(built, ui, package, tag, commit):
             and sha256(blob) == digest,
             f"Corrupt packaged artifact: {digest}",
         )
-    paths = {
-        "osos_recipe": built / "osos.json",
-        "osos_data": built / "osos.data",
-        "companion_recipe": built / "companion.json",
-        "companion_data": built / "companion.data",
-        "nor_image": built / "install-rockbox-cfw.dfu",
-        "nor_uninstaller": built / "uninstall-rockbox-cfw.dfu",
-        "usb_helper_image": built / "helper/upload.dfu",
-        "usb_helper_descriptor": built / "helper/manifest.json",
-        "theme": core_extensions.public_asset(ui, "Themes/renew-dark.rvt"),
-    }
-    for name in core | extras:
-        paths[name] = core_extensions.public_asset(
-            ui, f"Extensions/{name.replace('_', '-')}.rvx"
-        )
-    for name, path in paths.items():
-        _require(sha256(path) == artifacts[name], f"Different bytes: {name}")
-    artifacts["appearance"] = sha256(
-        core_extensions.public_asset(ui, "Extensions.disabled/appearance.rvx")
-    )
+    for group, (_, paths) in COMPONENTS.items():
+        for key, relative in paths.items():
+            path = component_path(group, relative, built, built / "helper", ui)
+            digest = manifest["components"][group]["files"][key]
+            _require(
+                not path.is_symlink() and path.is_file() and sha256(path) == digest,
+                f"Different bytes: {group}.{key}",
+            )
     artifacts["manifest"] = hashlib.sha256(raw).hexdigest()
     return {"schema": 2, "tag": tag, "commit": commit, "artifacts": artifacts}
 
@@ -387,7 +377,8 @@ def _reports(record, root, candidate):
         _require(isinstance(facts[name], dict), f"Missing structured proof: {name}")
         sources[name] = report["source"]["sha256"]
     for group in (
-        ("fresh_install", "upgrade"),
+        ("fresh_install", "upgrade", "legacy_migration"),
+        ("automatic_rockbox_library", "combined_library"),
         ("cold_boot", "debug_restart"),
     ):
         _require(
@@ -430,17 +421,39 @@ def _library(facts):
         "originals",
     )
     _require(
-        originals["music"] == library.get("library_sha256"),
+        originals["apple_index"] == EMPTY_INVENTORY
+        and originals["music"] == library.get("library_sha256"),
         "Preservation hash does not match tested Rockbox library",
     )
     _require(
         len({originals[key] for key in CODECS}) == len(CODECS),
         "Expected distinct original tracks",
     )
+    mixed = facts["combined_library"]
+    inventory = _paired(
+        mixed, {"music", "apple_index", "rockbox", "markers", "playlists"}, "combined"
+    )
+    _require(
+        inventory["apple_index"] != originals["apple_index"]
+        and inventory["music"] == mixed.get("library_sha256")
+        and _number(mixed.get("apple_tracks"), 1)
+        and _number(mixed.get("shared_tracks"), 1)
+        and _number(mixed.get("visible_tracks"))
+        and mixed.get("visible_tracks")
+        == mixed["apple_tracks"] + mixed["shared_tracks"]
+        and mixed.get("automatic") is True
+        and mixed.get("roots_and_markers_honored") is True
+        and all(
+            _number(mixed.get(key)) and mixed[key] == 0
+            for key in ("copied_tracks", "transcoded_tracks")
+        ),
+        "Missing automatic combined Apple and Rockbox library or changed Apple index",
+    )
     for codec in CODECS:
         data = facts[f"native_{codec}"]
         _require(
             data.get("player") == "apple"
+            and data.get("installed_extensions") == []
             and data.get("probed_codec") == codec
             and data.get("source_sha256") == originals[codec]
             and data.get("audio_heard") is True
@@ -460,8 +473,8 @@ def _library(facts):
 
 def _installations(facts, candidate):
     artifacts = candidate["artifacts"]
-    managed = _extras() | {"album_artists", "playback_queue"}
-    packages = managed | _extensions()
+    optional = COMPONENTS["extensions"][1].keys()
+    required = {"osos", "loader", "system", "theme", "active"}
     for name in ("fresh_install", "upgrade"):
         install = facts[name]
         before, after, running = (
@@ -477,28 +490,26 @@ def _installations(facts, candidate):
         )
         if name == "fresh_install":
             _require(not before, "Fresh install must start without RenewOS")
-            expected = {key: artifacts[key] for key in packages}
         else:
             _require(
-                {"osos", "loader", "theme", "renewos"}
-                <= before.keys()
-                <= packages | {"osos", "loader", "theme"}
+                required <= before.keys() <= required | optional
                 and all(map(_digest, before.values()))
                 and before["osos"] != install.get("assembled_osos"),
                 "Missing bootable prior upgrade inventory",
             )
-            # Migrated devices retain user choices; optional RVXs aren't reinstalled.
-            expected = {key: before[key] for key in packages & before.keys()}
-            expected.update({key: artifacts[key] for key in managed})
+        # Optional extensions are absent on a fresh install; preserve user choices.
+        expected = {key: before[key] for key in optional & before.keys()}
         _require(
             running.keys() == expected.keys()
             and all(_number(code) and code == 0 for code in running.values()),
-            f"Missing or failing running extensions: {name}",
+            f"Unexpected or failing optional extensions: {name}",
         )
         expected.update(
+            system=artifacts["system"],
             theme=artifacts["theme"],
             osos=install.get("assembled_osos"),
             loader=install.get("personalized_loader"),
+            active=install.get("activation_marker"),
         )
         _require(
             all(map(_digest, expected.values())) and after == expected,
@@ -508,11 +519,51 @@ def _installations(facts, candidate):
             install.get("native_hearing_protection") is True,
             f"Hearing protection: {name}",
         )
+    empty = facts["zero_extensions"]
+    _require(
+        empty.get("installed_extensions") == []
+        and empty.get("readback") == facts["fresh_install"]["readback"]
+        and empty.get("events")
+        == [
+            "cold_boot",
+            "renewos_home",
+            "browse",
+            "play",
+            "settings",
+            "artwork",
+            "cover_flow",
+            "change_theme",
+            "classic",
+            "renewos",
+        ],
+        "Missing zero-extension system boot and core functions",
+    )
+    legacy = facts["legacy_migration"]
+    saved = _paired(
+        legacy, {"reprise", "revola", "settings", "playlists", "themes"}, "migration"
+    )
+    _require(
+        any(saved[root] != EMPTY_INVENTORY for root in ("reprise", "revola"))
+        and legacy.get("migrated")
+        == {key: saved[key] for key in ("settings", "playlists", "themes")}
+        and legacy.get("readback_system") == artifacts["system"]
+        and legacy.get("booted_home") is True,
+        "Legacy migration did not preserve data and boot the candidate",
+    )
     baseline = facts["upgrade"]["before"]
+    interrupted = facts["interrupted_upgrade"]
+    _require(
+        interrupted.get("staged_system") == artifacts["system"]
+        and interrupted.get("recovered_readback") == baseline
+        and interrupted.get("events")
+        == ["stage", "interrupt", "restart", "recover", "prior_home"],
+        "Interrupted upgrade lost the prior installation",
+    )
     rollback = facts["rollback"]
     _require(
         rollback.get("from_osos") == facts["upgrade"]["readback"]["osos"]
-        and rollback.get("backup") == rollback.get("restored_readback") == baseline
+        and rollback.get("backup") == {key: baseline[key] for key in required}
+        and rollback.get("restored_readback") == baseline
         and _number(rollback.get("prior_core"), 1)
         and _number(rollback.get("restored_core"), 1)
         and rollback["prior_core"]
@@ -528,6 +579,8 @@ def _installations(facts, candidate):
     cold = facts["cold_boot"]
     _require(
         cold.get("events") == ["power_off", "physical_power_on", "renewos_home"]
+        and cold.get("installed_extensions") == []
+        and cold.get("readback_system") == artifacts["system"]
         and cold.get("readback_osos")
         == facts["upgrade"]["readback"]["osos"]
         == facts["fresh_install"]["readback"]["osos"],
@@ -699,6 +752,7 @@ def verify_device_evidence(record_path, candidate):
         and record.get("commit") == candidate["commit"],
         "Device evidence requires the same clean release tag and commit",
     )
+    release_version(candidate["tag"])
     _require(
         record.get("artifacts") == candidate["artifacts"],
         "Device evidence is for different bytes or artifact set",

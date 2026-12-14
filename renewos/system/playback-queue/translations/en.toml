@@ -1,0 +1,19 @@
+up_next = "Up Next"
+play_next = "Play Next"
+play_last = "Play Last"
+clear_up_next = "Clear Up Next"
+no_upcoming_items = "No Upcoming Items"
+remove = "Remove"
+file_info = "File Info"
+up_next_in_music = "Up Next in Music"
+up_next_in_main_menu = "Up Next in Main Menu"
+
+[clear]
+label = "Clear"
+question = "Clear Up Next?"
+detail = "The items after the current one are removed from the queue."
+
+[browse]
+album = "Browse Album"
+artist = "Browse Artist"
+compilation = "Browse Compilation"

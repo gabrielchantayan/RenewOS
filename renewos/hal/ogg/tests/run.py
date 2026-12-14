@@ -10,7 +10,7 @@ from array import array
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-CODEC = HERE.parents[2] / "build/renew-ui/Native-FLAC-Source/extensions/codec"
+CODEC = HERE.parents[1] / "system/codec"
 
 
 def ffmpeg(*args):

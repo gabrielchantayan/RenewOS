@@ -1,0 +1,3 @@
+["@manifest"]
+name = "iAP認証をスキップ"
+description = "Appleの認証チップがないアクセサリでも、認証が必要なiAPコマンドを使えるようにします。"

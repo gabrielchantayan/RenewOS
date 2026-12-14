@@ -21,7 +21,9 @@
 
 1. Back up your music. Use a standard iPod disk layout with FAT32 or clean, case-insensitive HFS+.
 2. Download the [RenewOS Installer](https://github.com/gabrielchantayan/RenewOS/releases). Select Apple’s `iPod_38.2.0.5.ipsw` for any supported model. Never use firmware built for another iPod.
-3. Follow the prompts to install or upgrade. Coming from RepriseOS? Leave the standalone Appearance extension disabled.
+3. Follow the prompts to install or upgrade. Use the installer for the first upgrade from RepriseOS or an older RenewOS build: the firmware, bootloader and required system image must change together. Keep your backup until you've tested a cold boot and playback.
+
+RenewOS includes the interface, codecs, library, audio controls and USB tools. You can remove every optional extension and still use the player. Don't install the old RenewOS or Appearance extension.
 
 RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces. Select **Use RenewOS** to return.
 
@@ -29,7 +31,8 @@ RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch 
 | --- | --- |
 | Menu or the Hold switch | Original Apple firmware |
 | Play/Pause | Rockbox, if installed |
-| Previous | [Recovery without extensions](docs/boot.md) |
+| Previous | [RenewOS without optional extensions](docs/boot.md) |
+| Previous + Next | Minimal recovery without the system image or extensions |
 
 ## Features
 
@@ -84,7 +87,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 
 - **Appearance:** Browse [18 landscapes and nine originals](showcase/themes/README.md). Center applies a theme. Press Play to customize, Center to change a setting, Play to preview, and Menu to go back. Landscapes can use different light and dark modes for menus and Now Playing. You can also create a theme with your own artwork in the installer.
 - **Menus:** Customize or reset Home and Music separately. Settings stays on Home. Music keeps at least one item.
-- **Language:** Set both interfaces together. Armenian (Հայերեն) changes only RenewOS.
+- **Language:** Set both interfaces together. Armenian (Հայերեն) and Vietnamese (Tiếng Việt) change only RenewOS.
 - **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
 - **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
 - **Fast browsing:** Hold **Previous** or **Next** in Cover Flow or a music list to jump by letter, year or date, depending on sort order. Keep holding to accelerate. Custom button shortcuts take priority. Tap to move one album in Cover Flow.
@@ -94,11 +97,11 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 ### Sound and device
 
 - **Volume:** Keep the native curve or use Perceptual for finer control at low levels.
-- **Volume Limit:** Set a cap, lock it with a combination or use the EU limit. A 0% cap mutes with RenewOS. Without the extension, the minimum is about 10%.
-- **EQ:** Choose a preset or tune five bands live with the Equalizer extension. Save different profiles for up to four pairs of headphones.
+- **Volume Limit:** Set a cap, lock it with a combination or use the EU limit. A 0% cap mutes playback.
+- **EQ:** Choose a preset or tune five bands live. Save different profiles for up to four pairs of headphones.
 - **Audio Processing:** ReplayGain is off by default. Choose Track or Album to use gain tags when available.
 - **Playback settings:** Sound Check, audiobook and podcast speed, and radio region.
-- **About:** Library and media counts, storage by category, device and accessory details. **CFW Info** shows firmware details.
+- **About:** Library and media counts, storage by category, device and accessory details. **RenewOS Info** shows firmware details and system status.
 
 ### Logging, USB and extensions
 
@@ -106,7 +109,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 - **Playback Log:** Include podcasts or audiobooks. Choose Scrobbler format or a detailed log with custom columns and ordering.
 - **USB Mode:** Choose **Charge Only** to keep listening or **Mass Storage** to transfer files. Hold any wheel button while connecting to override the mode once.
 - **USB Debug:** File transfers, screenshots, remote controls and restarts.
-- **Classic extensions:** File details, editable Up Next, homebrew apps and games, and [accessories without Apple’s authentication chip](docs/iap-auth.md).
+- **Classic:** File details and editable Up Next are built in. Optional extensions add homebrew apps and games and [accessories without Apple’s authentication chip](docs/iap-auth.md).
 
 ## Development
 
@@ -114,11 +117,11 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 
 Use `python3.11 tools/renew_release.py --plan` to select a version. From a clean checkout with the dated changelog, run `python3.11 tools/renew_release.py VERSION.HOTFIX` on macOS to tag and build a local candidate. It does not push the tag or publish a release. Tag CI checks the RenewOS bundle; it does not sign or promote it.
 
-`python3.11 tools/renew_release.py VERSION.HOTFIX --publish` tags, signs and publishes. Device evidence is optional: copy `build/renew-installer-release/classic/candidate.json` to a private `device.json`, add the [device observations](tools/renew_acceptance.py) for that exact build and pass `--evidence /path/to/device.json` to check them first. Use a Rockbox-only library and verify that music, playlists, scan markers, Rockbox files and the Apple index inventory are unchanged. No separate Apple-only or mixed-library test is required. Review the actual screens, playback, cold boot, recovery and timings. Keep captures and logs out of public uploads.
+`python3.11 tools/renew_release.py VERSION.HOTFIX --publish` tags, signs and publishes. To check device evidence, copy `build/renew-installer-release/classic/candidate.json` to a private `device.json`, add the [device observations](tools/renew_acceptance.py) for that exact build and pass `--evidence /path/to/device.json`. Test without optional extensions and with both Rockbox-only and mixed Apple/Rockbox libraries. Verify that music, playlists, scan markers, Rockbox files and the Apple index inventory are unchanged. Review the actual screens, playback, cold boot, recovery and timings. Keep captures and logs out of public uploads.
 
 ## Credits
 
 RenewOS is a fork of [RepriseOS](https://github.com/RepriseOS/repriseos). [Support the original team on Ko-fi](https://ko-fi.com/lgreitis).
 
 - [Rockbox](https://github.com/Rockbox/rockbox): bootloader, dual-boot installer and uninstaller, and USB helper drivers.
-- [wInd3x](https://github.com/freemyipod/wInd3x) by Serge “q3k” Bazanski: BootROM exploit, DFU protocol and payload assembler ported to Rust in `reprise-device`.
+- [wInd3x](https://github.com/freemyipod/wInd3x) by Serge “q3k” Bazanski: BootROM exploit, DFU protocol and payload assembler ported to Rust in `renewos-device`.

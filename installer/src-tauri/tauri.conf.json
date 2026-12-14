@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RenewOS Installer",
+  "version": "0.4.0",
+  "identifier": "com.gabrielchantayan.renewos.installer",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "RenewOS Installer",
+        "theme": "Light",
+        "width": 900,
+        "height": 660,
+        "minWidth": 800,
+        "minHeight": 640,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Install RenewOS on your iPod Classic",
+    "longDescription": "Validate Apple firmware, back up boot firmware, and install RenewOS on supported iPod Classic devices.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/udev/rules.d/70-renewos.rules": "linux/70-renewos.rules"
+        },
+        "postInstallScript": "linux/reload-udev.sh",
+        "postRemoveScript": "linux/reload-udev.sh"
+      },
+      "rpm": {
+        "depends": ["webkit2gtk4.1", "gtk3"],
+        "files": {
+          "/usr/lib/udev/rules.d/70-renewos.rules": "linux/70-renewos.rules"
+        },
+        "postInstallScript": "linux/reload-udev.sh",
+        "postRemoveScript": "linux/reload-udev.sh"
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Builds one extension into OUT/<id>.rvx from its manifest.toml: every module in
+# Builds an optional .rvx or a firmware-owned .rsm link unit: every module in
 # the manifest's order (main first), the core and the libraries it lists, and
 # its assets.
 # A Makefile names each module's sources and includes this file:
@@ -24,7 +24,9 @@ SDK_OBJECTS := $(patsubst %.c,$(OUT)/%.o,$(SDK_SOURCES))
 
 # The id, modules, libraries and assets, as the manifest says; not
 # read for `make clean`, which must work whatever the manifest holds.
-$(OUT)/manifest.mk: manifest.toml $(SDK)/manifest.py | $(OUT)
+SPEC := $(if $(filter renew_system_entry,$(SYSTEM_ENTRY)),system.toml,manifest.toml)
+SUFFIX := $(if $(filter 1,$(SYSTEM)),rsm,rvx)
+$(OUT)/manifest.mk: $(SPEC) $(SDK)/manifest.py | $(OUT)
 	$(PYTHON) $(SDK)/manifest.py makefile $< > $@
 ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),all)),)
 include $(OUT)/manifest.mk
@@ -71,7 +73,7 @@ CFLAGS := -mcpu=arm926ej-s -mthumb -mthumb-interwork -mlong-calls -Os -std=c11 \
 # nothing.
 OPTIONAL_HEADER := $(OUT)/optional.h
 CFLAGS += -include $(OPTIONAL_HEADER)
-$(OPTIONAL_HEADER): manifest.toml $(CORE_MANIFEST) $(OPTIONAL_MANIFESTS) $(SDK)/manifest.py \
+$(OPTIONAL_HEADER): $(SPEC) $(CORE_MANIFEST) $(OPTIONAL_MANIFESTS) $(SDK)/manifest.py \
     $(OUT)/translations.other | $(OUT)
 	$(PYTHON) $(SDK)/manifest.py optional $< $(CORE_MANIFEST) $(OPTIONAL_MANIFESTS) > $@.new
 	$(if $(TRANSLATED),echo '#define RV_FORMAT_POSITIONAL' >> $@.new)
@@ -88,14 +90,17 @@ $(TEXT_HEADER): $(wildcard translations/en.toml) $(OUT)/translations.english \
 ARM_CFLAGS := $(filter-out -mthumb,$(CFLAGS)) -marm -fno-optimize-sibling-calls
 LDFLAGS := -nostdlib -Wl,-T,$(SDK)/rvx.lds -Wl,--emit-relocs -Wl,--gc-sections \
     -Wl,--just-symbols=$(SDK)/$(RV_FIRMWARE_LD) -lgcc
+ifneq ($(SYSTEM_ENTRY),)
+LDFLAGS += -Wl,-e,$(SYSTEM_ENTRY)
+endif
 
 # A library's own exports stay through --gc-sections; the exports of the core
 # and of the listed libraries link as 0, and rvx-pack turns the words that
 # name them into imports the loader fills in.
 SCRIPTS := $(OUT)/exports.ld $(OUT)/imports.ld
-$(OUT)/exports.ld: manifest.toml | $(OUT)
+$(OUT)/exports.ld: $(SPEC) | $(OUT)
 	$(PYTHON) $(SDK)/manifest.py exports $< > $@
-$(OUT)/imports.ld: manifest.toml $(CORE_MANIFEST) $(LIBRARY_MANIFESTS) | $(OUT)
+$(OUT)/imports.ld: $(SPEC) $(CORE_MANIFEST) $(LIBRARY_MANIFESTS) | $(OUT)
 	$(PYTHON) $(SDK)/manifest.py imports $(CORE_MANIFEST) $(LIBRARY_MANIFESTS) > $@
 comma := ,
 LDFLAGS += $(addprefix -Wl$(comma)-T$(comma),$(SCRIPTS))
@@ -126,10 +131,10 @@ $(OUT)/$(1).o: $(SDK)/$(1).c $(OPTIONAL_HEADER) $(TEXT_HEADER) | $(OUT)
 endef
 $(foreach source,$(SDK_SOURCES),$(eval $(call sdk_rules,$(basename $(source)))))
 
-all: $(OUT)/$(ID).rvx
+all: $(OUT)/$(ID).$(SUFFIX)
 
 ELVES := $(addprefix $(OUT)/,$(addsuffix .elf,$(MODULES)))
-$(OUT)/$(ID).rvx: manifest.toml $(ELVES) $(ASSETS) $(TRANSLATIONS) $(OUT)/translations.list \
+$(OUT)/$(ID).$(SUFFIX): $(SPEC) $(ELVES) $(ASSETS) $(TRANSLATIONS) $(OUT)/translations.list \
     $(CORE_MANIFEST) $(LIBRARY_MANIFESTS)
 	$(PYTHON) $(SDK)/rvx-pack $@ $< $(ELVES) --prefix $(CROSS_COMPILE) \
 	    --api $(RV_API) --firmware $(RV_FIRMWARE_ID) \

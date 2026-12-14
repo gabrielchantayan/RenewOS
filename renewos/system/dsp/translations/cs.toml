@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Zpracování signálu společné pro zvukové efekty: omezovač s předstihem, návrhy filtrů, kaskáda filtrů druhého řádu a související výpočty."

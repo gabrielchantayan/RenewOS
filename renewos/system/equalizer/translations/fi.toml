@@ -1,0 +1,23 @@
+custom_eq = "Oma EQ"
+edit_eq = "Muokkaa EQ:ta"
+profile = "EQ-profiili"
+earbuds = "Nappikuulokkeet"
+in_ear = "Korvakäytäväkuulokkeet"
+over_ear = "Korvan peittävät kuulokkeet"
+active = "Käytössä"
+adjust_your_sound = "Säädä ääntä"
+gain = "Vahvistus"
+frequency = "Taajuus"
+q = "Q"
+auto_precut = "Automaattinen esivaimennus"
+eq_response = "EQ:n taajuusvaste"
+
+[type]
+label = "Tyyppi"
+peaking = "Kellosuodin"
+low_shelf = "Alahylly"
+high_shelf = "Ylähylly"
+
+["@manifest"]
+name = "Taajuuskorjain"
+description = "Estä EQ-esiasetusten aiheuttama särö ja lisää oma esiasetus, jossa voit säätää viittä taajuuskaistaa."

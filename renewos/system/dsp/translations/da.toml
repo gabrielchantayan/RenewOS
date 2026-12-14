@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Lydeffekternes fælles signalbehandling: spidsbegrænser med forudblik, filtertyper, kaskade af biquad-filtre og matematikken bag dem."

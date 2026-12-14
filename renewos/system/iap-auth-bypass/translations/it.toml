@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Salta autenticazione iAP"
+description = "Consenti agli accessori privi di chip di autenticazione Apple di usare i comandi iAP che richiedono l'autenticazione."

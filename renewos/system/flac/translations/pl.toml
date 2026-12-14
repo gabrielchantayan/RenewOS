@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "Odtwarzaj bezstratne pliki FLAC mono i stereo do 32 bitów przy 192 kHz z możliwością przewijania."

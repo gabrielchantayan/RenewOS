@@ -1,0 +1,11 @@
+title = "Plage de volume UE"
+range = "Après redémarrage"
+stock = "Limite Apple"
+extend = "Relever le plafond si limite UE désactivée"
+warning = "Risque de perte auditive"
+risk = "Un volume élevé endommage l’audition."
+user_limit = "Votre limite reste en vigueur."
+
+["@manifest"]
+name = "Limite de volume UE"
+description = "Conserve par défaut les réglages de volume d’Apple. Si la limite UE est désactivée, le plafond peut être relevé après redémarrage sans modifier vos limites, les avertissements ni la protection contre l’exposition sonore."

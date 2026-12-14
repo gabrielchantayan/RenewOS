@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Napsautusäänen asetukset"
+description = "Valitse, kuuluuko valintapyörän napsautus iPodin kaiuttimesta, kuulokkeista vai molemmista. Voit myös poistaa äänen käytöstä."

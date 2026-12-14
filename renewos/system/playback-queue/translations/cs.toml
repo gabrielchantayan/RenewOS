@@ -1,0 +1,23 @@
+up_next = "Následuje"
+play_next = "Přehrát jako další"
+play_last = "Přehrát jako poslední"
+clear_up_next = "Vymazat frontu"
+no_upcoming_items = "Ve frontě nic dalšího není"
+remove = "Odstranit"
+file_info = "Informace o souboru"
+up_next_in_music = "Následuje v nabídce Hudba"
+up_next_in_main_menu = "Následuje v hlavní nabídce"
+
+[clear]
+label = "Vymazat"
+question = "Vymazat frontu?"
+detail = "Z fronty se odstraní všechny položky za právě přehrávanou položkou."
+
+[browse]
+album = "Zobrazit album"
+artist = "Zobrazit interpreta"
+compilation = "Zobrazit kompilaci"
+
+["@manifest"]
+name = "Fronta přehrávání"
+description = "Volbou Přehrát jako další nebo Přehrát jako poslední přidáte do fronty skladby, alba, interprety nebo epizody podcastů. Frontu můžete kdykoli zobrazit a upravit."

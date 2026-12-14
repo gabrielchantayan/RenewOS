@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "Spela FLAC-filer förlustfritt i mono och stereo med upp till 32 bitar vid 192 kHz och stöd för spolning."

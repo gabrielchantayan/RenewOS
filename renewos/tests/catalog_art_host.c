@@ -19,7 +19,7 @@ uint32_t Clock_GetMicroseconds(void)
 static int fail_alloc, fail_media, fail_cache, fail_open, fail_stat, short_media;
 static char last_live[40];
 static struct art_worker *clear_during_thumb;
-void *rv_alloc(rv_extension_handle self, uint32_t bytes)
+void *rv_alloc(renew_owner self, uint32_t bytes)
 {
     (void)self;
     if (fail_alloc)
@@ -28,7 +28,7 @@ void *rv_alloc(rv_extension_handle self, uint32_t bytes)
     active++;
     return calloc(1, bytes);
 }
-void rv_free(rv_extension_handle self, void *p)
+void rv_free(renew_owner self, void *p)
 {
     (void)self;
     assert(p && active);
@@ -111,7 +111,7 @@ static bool writable_cache(const char *name)
     size_t digits = strspn(name + 9, "0123456789");
     return digits && !strcmp(name + 9 + digits, ".bin");
 }
-int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode mode,
+int rv_file_open(renew_owner self, const char *name, enum rv_file_mode mode,
                  struct rv_file **out)
 {
     (void)self;
@@ -127,14 +127,14 @@ int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode m
         open_cache++;
     return *out ? RV_OK : RV_NOT_FOUND;
 }
-void rv_file_close(rv_extension_handle self, struct rv_file *file)
+void rv_file_close(renew_owner self, struct rv_file *file)
 {
     (void)self;
     assert(open_cache);
     open_cache--;
     fclose((FILE *)file);
 }
-int rv_file_read(rv_extension_handle self, struct rv_file *f, void *out, uint32_t n, uint32_t *got)
+int rv_file_read(renew_owner self, struct rv_file *f, void *out, uint32_t n, uint32_t *got)
 {
     (void)self;
     /* Even a successful cache read may be short. */
@@ -148,19 +148,19 @@ int rv_file_read(rv_extension_handle self, struct rv_file *f, void *out, uint32_
     read_bytes += *got;
     return ferror((FILE *)f);
 }
-int rv_file_seek(rv_extension_handle self, struct rv_file *f, uint32_t offset)
+int rv_file_seek(renew_owner self, struct rv_file *f, uint32_t offset)
 {
     (void)self;
     return fseek((FILE *)f, offset, SEEK_SET) ? RV_NOT_FOUND : RV_OK;
 }
-int rv_file_write(rv_extension_handle self, struct rv_file *f, const void *data, uint32_t n)
+int rv_file_write(renew_owner self, struct rv_file *f, const void *data, uint32_t n)
 {
     (void)self;
     if (fail_write && n > sizeof(struct catalog_art_header))
         return RV_NOT_FOUND;
     return fwrite(data, 1, n, (FILE *)f) == n ? RV_OK : RV_NOT_FOUND;
 }
-int rv_file_delete(rv_extension_handle self, const char *name)
+int rv_file_delete(renew_owner self, const char *name)
 {
     (void)self;
     assert(writable_cache(name));

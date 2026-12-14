@@ -1,0 +1,11 @@
+title = "EU:n äänenvoimakkuusalue"
+range = "Uudelleenkäynnistyksen jälkeen"
+stock = "Applen raja"
+extend = "Nosta ylärajaa ilman EU-rajoitusta"
+warning = "Kuulovaurion vaara"
+risk = "Suuri äänenvoimakkuus vahingoittaa kuuloa."
+user_limit = "Oma rajasi on edelleen voimassa."
+
+["@manifest"]
+name = "EU:n äänenvoimakkuusraja"
+description = "Oletuksena käytetään Applen äänenvoimakkuusrajoja. Jos EU-rajoitus on pois käytöstä, voit nostaa ylärajaa uudelleenkäynnistyksen jälkeen. Omat rajat, varoitukset ja suojaus melualtistukselta säilyvät ennallaan."

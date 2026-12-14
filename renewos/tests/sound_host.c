@@ -14,7 +14,7 @@ static int idle = 1;
 #include "../hal/renewos/rate.c"
 
 /* A single read-only media handle, and the native stream which owns it. */
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 uint32_t Audio_CurrentStreamId;
 uint8_t MeCCAPlayer_state[32];
 static ui_shell_t shell;
@@ -102,14 +102,14 @@ int player_track_shared(unsigned id) { return id == 0; }
 const char *ui_tr(const char *s) { return s; }
 uint32_t rv_irq_save(void) { assert(!irq); return irq++; }
 void rv_irq_restore(uint32_t state) { assert(!state && irq); irq = 0; }
-void *rv_alloc(rv_extension_handle h, uint32_t n)
+void *rv_alloc(renew_owner h, uint32_t n)
 {
     (void)h;
     assert(!irq);
     ++allocations;
     return calloc(1, n);
 }
-void rv_free(rv_extension_handle h, void *p) { (void)h; --allocations; free(p); }
+void rv_free(renew_owner h, void *p) { (void)h; --allocations; free(p); }
 int LegacyMediaPath_Expand(const void *key, void *out)
 {
     struct legacy_path *p = out;
@@ -149,14 +149,14 @@ int File_ReadLegacyHandle(void *f, void *dst, uint32_t n, uint32_t flags, uint32
     *got = n;
     return 0;
 }
-uint32_t rv_setting_read(rv_extension_handle h, uint16_t key, void *out, uint32_t n)
+uint32_t rv_setting_read(renew_owner h, uint16_t key, void *out, uint32_t n)
 {
     (void)h;
     assert(key == KEY_AUDIO && n);
     *(uint8_t *)out = saved;
     return 1;
 }
-int rv_setting_write(rv_extension_handle h, uint16_t key, uint8_t type, const void *data, uint32_t n)
+int rv_setting_write(renew_owner h, uint16_t key, uint8_t type, const void *data, uint32_t n)
 {
     (void)h;
     assert(key == KEY_AUDIO && type == RV_SETTING_TYPE_BLOB && n == 1);
@@ -359,7 +359,7 @@ static void playback(void)
     assert(audio_output(0x100000, 512, 0x200000, context) == 0x55aa);
     audio_close();
 
-    /* RVX activation during playback, before an observed stream open. */
+    /* Shell activation during playback, before an observed stream open. */
     saved = ALBUM;
     Audio_CurrentStreamId = 8;
     shell.playback.track_index = 1;

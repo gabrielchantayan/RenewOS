@@ -1,0 +1,10 @@
+apps = "App"
+app_count_one = "%d app"
+app_count = "%d app"
+never_opened = "Mai aperta"
+opened_once = "Aperta una volta"
+opened_times = "Aperta %d volte"
+
+["@manifest"]
+name = "App indipendenti"
+description = "Avvia da Extra le app e i giochi di /RenewOS/Apps e /RenewOS/Games senza firma Apple."

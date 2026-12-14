@@ -4,7 +4,7 @@
 #include "rv_libc.h"
 #include "catalog_decode.inc"
 
-static int read_all(rv_extension_handle self, struct rv_file *f, void *dest, uint32_t bytes)
+static int read_all(renew_owner self, struct rv_file *f, void *dest, uint32_t bytes)
 {
     uint8_t *p = dest;
     /* Do not turn a pathological series of short reads into thousands
@@ -73,7 +73,7 @@ static int source_current(struct catalog_art_header *h)
     return !File_GetStat(&h->source, stat, NULL) && stat[2] == h->time && stat[6] == h->bytes;
 }
 
-static int exported(rv_extension_handle self, uint32_t id, enum art_slot_kind kind,
+static int exported(renew_owner self, uint32_t id, enum art_slot_kind kind,
                     uint16_t *out, bool idle)
 {
     char name[40];
@@ -139,7 +139,7 @@ static void remember_preview(struct catalog_art_cache *cache, uint32_t id,
     page->dirty = true;
 }
 
-static int write_live(rv_extension_handle self, struct catalog_art_cache *cache,
+static int write_live(renew_owner self, struct catalog_art_cache *cache,
                       struct catalog_art_header *h, const uint16_t *thumb, const uint16_t *full)
 {
     if (!reserve_write(cache, sizeof *h + THUMB_BYTES + FULL_BYTES))
@@ -163,7 +163,7 @@ static int write_live(rv_extension_handle self, struct catalog_art_cache *cache,
 }
 
 struct art_turn {
-    rv_extension_handle self;
+    renew_owner self;
     const struct rdb *db;
     struct art_worker *worker;
     struct catalog_art_cache *cache;
@@ -461,7 +461,7 @@ static enum art_decode_result verify_source(struct art_turn *turn, const struct 
 /* One zeroed word per album: unknown, a confirmed miss, or the checksum
  * of the exact slide header verified this session. Reserved checksums
  * take the ordinary verification path. Allocation failure costs only I/O. */
-static void start_session(rv_extension_handle self, struct catalog_art_cache *cache,
+static void start_session(renew_owner self, struct catalog_art_cache *cache,
                           const struct rdb *db)
 {
     if (!cache->session_count && db->album_count) {
@@ -496,7 +496,7 @@ static enum art_decode_result read_live(struct art_turn *turn, const struct rdb_
     char name[40];
     live_path(name, &key);
     struct rv_file *f;
-    rv_extension_handle self = turn->self;
+    renew_owner self = turn->self;
     int status = rv_file_open(self, name, RV_FILE_READ, &f);
     if (status != RV_OK)
         return status == RV_NOT_FOUND ? ART_DECODE_NO_ART : ART_DECODE_IO_ERROR;
@@ -609,7 +609,7 @@ static bool read_preview(struct art_turn *turn, const struct rdb_album *al, uint
     char name[40];
     page_path(name, turn->album);
     struct rv_file *f;
-    rv_extension_handle self = turn->self;
+    renew_owner self = turn->self;
     if (rv_file_open(self, name, RV_FILE_READ, &f) != RV_OK)
         return false;
     uint32_t offset = (turn->album % PAGE_ALBUMS) * sizeof(struct preview_record);
@@ -799,7 +799,7 @@ static enum art_decode_result decode_request(void *ctx, uint32_t album, enum art
     return load(turn, album, kind, out, worker->decode_scratch);
 }
 
-bool renew_catalog_art_step(rv_extension_handle self, const struct rdb *db,
+bool renew_catalog_art_step(renew_owner self, const struct rdb *db,
                             struct art_worker *worker, struct catalog_art_cache *cache)
 {
     sync_probes(cache, worker, db);
@@ -836,7 +836,7 @@ bool renew_catalog_art_pending(const struct catalog_art_cache *cache)
     return cache->dirty != 0;
 }
 
-void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker,
+void renew_catalog_art_flush(renew_owner self, struct art_worker *worker,
                              struct catalog_art_cache *cache)
 {
     if (!cache->dirty)
@@ -894,7 +894,7 @@ void renew_catalog_art_flush(rv_extension_handle self, struct art_worker *worker
     }
 }
 
-enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const struct rdb *db,
+enum art_decode_result renew_catalog_art_warm(renew_owner self, const struct rdb *db,
                                               struct art_worker *worker,
                                               struct catalog_art_cache *cache,
                                               uint32_t album_id)
@@ -941,7 +941,7 @@ enum art_decode_result renew_catalog_art_warm(rv_extension_handle self, const st
     return result;
 }
 
-static void save_page(rv_extension_handle self, struct catalog_art_cache *cache)
+static void save_page(renew_owner self, struct catalog_art_cache *cache)
 {
     struct catalog_art_page *page = cache->page;
     uint32_t bytes = page->count * sizeof *page->rows;
@@ -959,7 +959,7 @@ static void save_page(rv_extension_handle self, struct catalog_art_cache *cache)
         rv_file_delete(self, name);
 }
 
-static void load_page(rv_extension_handle self, struct catalog_art_page *page,
+static void load_page(renew_owner self, struct catalog_art_page *page,
                       uint32_t first, uint32_t remaining)
 {
     page->first = first;
@@ -997,7 +997,7 @@ static bool use_preview(const struct rdb *db, struct art_worker *worker,
     return true;
 }
 
-void renew_catalog_art_scan(rv_extension_handle self, const struct rdb *db,
+void renew_catalog_art_scan(renew_owner self, const struct rdb *db,
                             struct art_worker *worker, struct catalog_art_cache *cache)
 {
     sync_probes(cache, worker, db);

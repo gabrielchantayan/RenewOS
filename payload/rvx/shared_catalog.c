@@ -131,7 +131,7 @@ static uint32_t now_us(void)
 }
 
 static const char *const cache_paths[] = {
-    "/Reprise/shared_catalog.idx", "/Reprise/shared_catalog.bak",
+    RENEW_ROOT "/shared_catalog.idx", RENEW_ROOT "/shared_catalog.bak",
 };
 
 static uint32_t digest(uint32_t hash, const void *data, unsigned size)
@@ -971,7 +971,8 @@ int rvx_shared_catalog_import(void *track_data)
     memset(scan, 0, sizeof *scan);
     scan->track_data = track_data;
     scan->master = master;
-    for (const Pkg *p = rvx_packages; p; p = p->next) {
+    /* Only a running built-in decoder can make a format playable. */
+    for (const Pkg *p = rvx_packages; p && p->system; p = p->next) {
         if (p->state != 2)
             continue;
         if (!strcmp(p->id, "flac"))

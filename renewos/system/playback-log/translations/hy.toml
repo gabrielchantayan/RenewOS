@@ -1,0 +1,72 @@
+playback_log = "Նվագարկման մատյան"
+save_your_listening_history = "Պահպանեք լսումների պատմությունը"
+enabled = "Միացված"
+columns = "Սյունակներ"
+last_column = "%s (պահել մեկը)"
+column_order = "Սյունակների հերթականություն"
+podcasts = "Փոդքասթեր"
+
+[format]
+label = "Ձևաչափ"
+scrobbler = "Լսումների գրանցում"
+detailed = "Մանրամասն"
+both = "Երկուսն էլ"
+
+[format_caption]
+scrobbler = "Լսումների մատյան Last.fm-ի համար"
+detailed = "Հաշվետվություն ձեր ընտրած սյունակներով"
+both = "Լսումների մատյան և հաշվետվություն"
+
+[file_type]
+label = "Ֆայլի տեսակ"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Հաշվետվություն՝ ներդիրանիշերով բաժանված"
+csv = "Հաշվետվություն՝ ստորակետերով բաժանված"
+
+[order]
+moving = "Տեղափոխվում է"
+reset = "Վերականգնել հերթականությունը"
+custom = "Անհատական կարգ"
+standard = "Սովորական կարգ"
+
+[columns_caption]
+all = "Բոլոր սյունակները"
+one = "1 սյունակ"
+n = "%u սյունակ"
+
+[column]
+title = "Վերնագիր"
+composer = "Կոմպոզիտոր"
+genre = "Ժանր"
+track_number = "Երգի համար"
+disc_number = "Սկավառակի համար"
+rating = "Գնահատական"
+length = "Տևողություն"
+bit_rate = "Բիթային արագություն"
+sample_rate = "Նմուշառման հաճախություն"
+persistent_id = "Մշտական նույնացուցիչ"
+start_time = "Սկիզբ"
+end_time = "Ավարտ"
+start_time_utc = "Սկիզբ (UTC)"
+end_time_utc = "Ավարտ (UTC)"
+time_zone = "Ժամային գոտի"
+session = "Աշխատաշրջան"
+time_listened = "Լսելու տևողություն"
+percent_listened = "Լսած տոկոս"
+stop_position = "Կանգի դիրք"
+how_it_ended = "Ինչպես ավարտվեց"
+counted_as = "Հաշվառվել է որպես"
+play_count = "Նվագարկումների քանակ"
+skip_count = "Բացթողումների քանակ"
+shuffle = "Պատահական կարգ"
+repeat = "Կրկնություն"
+queue_position = "Դիրքը հերթում"
+queue_length = "Հերթի երկարություն"
+row_version = "Տողի տարբերակ"
+
+["@manifest"]
+name = "Նվագարկման մատյան"
+description = "Վարեք լսումների մատյան և կազմեք լսումների մանրամասն հաշվետվություններ։"

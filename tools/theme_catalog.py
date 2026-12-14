@@ -4,7 +4,6 @@
 
 import argparse
 import json
-import shutil
 import sys
 from array import array
 from pathlib import Path
@@ -26,16 +25,19 @@ def artwork(theme):
     return STUDIO / "images" / Path(theme["image"]).name
 
 
-def stage_themes(source):
+def installer_catalog(path):
     themes = catalog()
-    target = source / "public/themes"
-    target.mkdir(parents=True, exist_ok=True)
+    # Vite serves Theme Studio's image directory directly at the public root.
     for theme in themes:
         if theme["image"]:
-            shutil.copyfile(artwork(theme), target / artwork(theme).name)
-    (source / "src/lib/themeCatalog.json").write_text(
-        json.dumps(themes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+            image = artwork(theme)
+            if not image.is_file():
+                raise FileNotFoundError(image)
+            theme["image"] = "/" + image.name
+    data = json.dumps(themes, ensure_ascii=False) + "\n"
+    # Cargo and pnpm share the file. Avoid a Vite reload when both start in dev.
+    if not path.is_file() or path.read_text(encoding="utf-8") != data:
+        path.write_text(data, encoding="utf-8")
 
 
 def rgb565(rgb):
@@ -91,8 +93,11 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--header", type=Path)
     group.add_argument("--scenery", type=Path)
+    group.add_argument("--installer", type=Path)
     args = parser.parse_args()
-    if args.header:
+    if args.installer:
+        installer_catalog(args.installer)
+    elif args.header:
         header(args.header)
     else:
         scenery(args.scenery)

@@ -11,6 +11,8 @@ from pathlib import Path
 import firmware
 
 ROOT = Path(__file__).resolve().parents[1]
+MINIMUM_INSTALLER_VERSION = "0.4.0"
+HELPER_FILES = {"image": "upload.dfu", "descriptor": "manifest.json"}
 
 
 def read(path, limit):
@@ -35,7 +37,7 @@ def invoke(*arguments):
             "-j",
             "8",
             "-p",
-            "reprise-cli",
+            "renewos-cli",
             "--",
             "bundle",
             *map(str, arguments),
@@ -80,8 +82,8 @@ def helper_spec(directory, version, minimum):
             "usb_helper": {
                 "format": "reprise-upload-v3",
                 "files": {
-                    "image": str(directory.resolve() / "upload.dfu"),
-                    "descriptor": str(directory.resolve() / "manifest.json"),
+                    key: str(directory.absolute() / name)
+                    for key, name in HELPER_FILES.items()
                 },
             }
         },
@@ -111,7 +113,7 @@ def main():
         "--pack", type=Path, help="Package an exported directory as a ZIP"
     )
     parser.add_argument("--version", help="Required with --helper")
-    parser.add_argument("--minimum-installer-version", default="0.2.0")
+    parser.add_argument("--minimum-installer-version")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -119,16 +121,18 @@ def main():
             if not args.version:
                 parser.error("--helper requires --version")
             spec = helper_spec(
-                args.helper, args.version, args.minimum_installer_version
+                args.helper,
+                args.version,
+                args.minimum_installer_version or MINIMUM_INSTALLER_VERSION,
             )
             base = Path.cwd()
         elif args.spec:
-            if args.version or args.minimum_installer_version != "0.2.0":
+            if args.version or args.minimum_installer_version is not None:
                 parser.error("Version options belong in the specification with --spec")
             spec = json.loads(read(args.spec, 256 * 1024))
             base = args.spec.resolve().parent
         else:
-            if args.version or args.minimum_installer_version != "0.2.0":
+            if args.version or args.minimum_installer_version is not None:
                 parser.error(
                     "Version options belong in the exported manifest with --pack"
                 )

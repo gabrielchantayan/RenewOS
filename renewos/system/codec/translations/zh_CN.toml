@@ -1,0 +1,3 @@
+["@manifest"]
+name = "编解码器"
+description = "在 Apple 播放器中，扩展格式的文件由各自的解析器和解码器处理，播放方式与 Apple 自有的压缩格式相同。"

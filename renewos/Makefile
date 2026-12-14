@@ -25,7 +25,7 @@ ARM_OBJS := \
 	$(OUT)/arm/art_worker.o \
 	$(OUT)/arm/usb_msc.o \
 	$(OUT)/arm/usb_debug_proto.o
-.PHONY: all check abi test db-scanner sim arm rvx font font-cjk symbols clean
+.PHONY: all check abi test db-scanner sim arm system font font-cjk symbols clean
 
 all: check
 
@@ -40,7 +40,7 @@ symbols: sim/gen_symbols.m | $(OUT)/host
 	$(CC) -O2 -framework AppKit $< -o $(OUT)/host/gen_symbols
 	./$(OUT)/host/gen_symbols
 
-check: abi test db-scanner sim arm rvx
+check: abi test db-scanner sim arm system
 	@echo "=== RenewOS: ALL CHECKS PASSED ==="
 
 abi:
@@ -59,7 +59,7 @@ $(OUT)/host/test_art_worker: lib/art_worker.c lib/tests/test_art_worker.c | $(OU
 	$(CC) $(HOST_CFLAGS) -Ilib $^ -o $@
 
 $(OUT)/host/test_usb: usb/usb_msc.c usb/usb_debug_proto.c usb/tests/test_usb.c \
-	../payload/usb_mode_policy.h ../payload/usb_disk.h | $(OUT)/host
+	usb/debug_path.h ../payload/usb_mode_policy.h ../payload/usb_disk.h | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iusb $(filter %.c,$^) -o $@
 
 FONT_INPUTS := ui/ui_font_data.h ui/ui_cjk_data.h ui/ui_arabic.h ui/ui_font.h ui/ui_font_cjk.h
@@ -68,7 +68,7 @@ TAG_TESTS := $(OUT)/host/test_words $(OUT)/host/test_chapters $(OUT)/host/sound_
 BROWSE_TESTS := $(OUT)/host/test_search $(OUT)/host/test_listening $(OUT)/host/test_spoken
 MUSIC_TESTS := $(TAG_TESTS) $(BROWSE_TESTS)
 $(MUSIC_TESTS): HOST_CFLAGS += -Iui -Ilib -Ihal/renewos -Igenerated
-$(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h ui/ui_shell.h | $(OUT)/host
+$(MUSIC_TESTS): hal/renewos/music_tools.h hal/renewos/player.h hal/renewos/renew_system.h ui/ui_shell.h | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) $(filter-out $(INCLUDED),$(filter %.c,$^)) -o $@
 
 $(TAG_TESTS): hal/renewos/tag_reader.c hal/renewos/tag_reader.h
@@ -88,7 +88,8 @@ $(OUT)/host/sound_host: INCLUDED := hal/renewos/sound.c hal/renewos/rate.c
 $(OUT)/host/test_listening: tests/test_listening.c hal/renewos/listening.c hal/renewos/progress.h hal/renewos/spoken.h
 $(OUT)/host/test_listening: INCLUDED := hal/renewos/listening.c
 
-$(OUT)/host/test_ui_font_module: HOST_CFLAGS += -DRENEW_RVX
+$(OUT)/host/test_ui_font_module: HOST_CFLAGS += -DRENEW_DEVICE_SHELL -Ihal/renewos
+$(OUT)/host/test_ui_font_module: hal/renewos/renew_system.h ui/ui_font_cjk.c
 $(OUT)/host/test_ui_font $(OUT)/host/test_ui_font_module: ui/ui_font.c tests/test_ui_font.c $(FONT_INPUTS) | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
@@ -108,6 +109,7 @@ $(SHELL_TARGETS): HOST_CFLAGS += -I$(OUT)/host
 $(OUT)/host/test_ui_wheel: tests/test_ui_wheel.c ui/ui_wheel.c ui/ui_wheel.h | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iui $(filter %.c,$^) -o $@
 
+$(OUT)/host/test_jump $(OUT)/host/test_integration: hal/renewos/renew_system.h
 $(OUT)/host/test_jump: generated/path_pairs.inc $(FONT_INPUTS) hal/renewos/browse.h \
 	hal/renewos/jump.c hal/renewos/jump.h hal/renewos/browse.c tests/test_jump.c \
 	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c lib/renew_db.c lib/art_worker.c | $(OUT)/host
@@ -118,7 +120,7 @@ $(OUT)/host/test_integration: generated/path_pairs.inc $(FONT_INPUTS) hal/renewo
 	boot/boot_diag.c \
 	ui/ui_draw.c ui/ui_font.c ui/ui_shell.c \
 	lib/renew_db.c lib/art_worker.c \
-	usb/usb_msc.c usb/usb_debug_proto.c \
+	usb/usb_msc.c usb/usb_debug_proto.c usb/debug_path.h \
 	hal/renewos/browse.c tests/test_integration.c | $(OUT)/host
 	$(CC) $(HOST_CFLAGS) -Iboot -Iui -Ilib -Iusb -Ihal/renewos $(filter %.c,$^) -o $@
 
@@ -167,7 +169,7 @@ $(OUT)/arm/art_worker.o: lib/art_worker.c lib/art_worker.h | $(OUT)/arm
 $(OUT)/arm/usb_msc.o: usb/usb_msc.c usb/usb_msc.h | $(OUT)/arm
 	$(ARM_CC) $(ARM_CFLAGS) -Iusb -c $< -o $@
 
-$(OUT)/arm/usb_debug_proto.o: usb/usb_debug_proto.c usb/usb_debug_proto.h | $(OUT)/arm
+$(OUT)/arm/usb_debug_proto.o: usb/usb_debug_proto.c usb/usb_debug_proto.h usb/debug_path.h | $(OUT)/arm
 	$(ARM_CC) $(ARM_CFLAGS) -Iusb -c $< -o $@
 
 arm: $(ARM_OBJS)
@@ -177,7 +179,7 @@ db-scanner:
 	$(PYTHON) tests/test_build_renew_db.py
 	$(PYTHON) tests/test_build_renew_style.py
 
-rvx: abi | $(OUT)/arm
+system: abi | $(OUT)/arm
 	$(MAKE) -C hal/renewos CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
 	$(MAKE) -C hal/usb-debug CROSS_COMPILE=$(ARM_PREFIX) PYTHON=$(PYTHON)
 	$(ARM_SIZE) hal/renewos/build/main.elf hal/usb-debug/build/main.elf

@@ -1,0 +1,216 @@
+use super::*;
+use renewos_bundle::{
+    assembly,
+    preparation::{Ipsw, PreparedInputs},
+};
+use renewos_device::{firmware, CheckReport, Cleanup, Identity, SysCfg};
+use sha2::{Digest, Sha256};
+use std::{fs, io::Write, path::PathBuf};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+fn report(identity: Identity, bootrom: &str) -> CheckReport {
+    CheckReport {
+        schema_version: 1,
+        source: "test",
+        device: None,
+        checks: vec![],
+        bootrom_sha256: Some(bootrom.into()),
+        identity: Some(identity),
+        cleanup: Cleanup::Idle,
+        compatible: true,
+    }
+}
+
+#[test]
+fn included_package_requires_a_checksum_of_the_raw_manifest() {
+    let asset = b"test recipe data";
+    let hash = format!("{:x}", Sha256::digest(asset));
+    let manifest = serde_json::json!({
+        "schema": 2, "purpose": "development", "version": "1.0.0",
+        "minimum_installer_version": "0.3.6",
+        "compatibility": firmware::current().compatibility,
+        "components": {
+            "osos": {"format": "reprise-osos-recipe-v2", "files": {"recipe": hash, "data": hash}}
+        },
+        "assets": {hash.clone(): {"bytes": asset.len()}}
+    });
+    let raw = serde_json::to_vec_pretty(&manifest).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("renewos.zip");
+    let mut archive = ZipWriter::new(fs::File::create(&path).unwrap());
+    archive
+        .start_file("manifest.json", SimpleFileOptions::default())
+        .unwrap();
+    archive.write_all(&raw).unwrap();
+    archive
+        .start_file(format!("{hash}.blob"), SimpleFileOptions::default())
+        .unwrap();
+    archive.write_all(asset).unwrap();
+    archive.finish().unwrap();
+
+    let expected = format!("{:x}", Sha256::digest(&raw));
+    let bundle = load_included_package(&path, Some(&expected)).unwrap();
+    assert_eq!(bundle.file("osos", "data").unwrap(), asset);
+    let compact = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&manifest).unwrap())
+    );
+    assert!(matches!(
+        load_included_package(&path, Some(&compact)),
+        Err(error) if error.contains("does not match")
+    ));
+    assert!(matches!(
+        load_included_package(&path, None),
+        Err(error) if error.contains("without an included package checksum")
+    ));
+}
+
+#[test]
+#[ignore = "requires RENEWOS_SYSTEM_ROOT from the first-party system build"]
+fn built_assets_accept_the_classic_target_and_detect_corruption() {
+    let root = PathBuf::from(std::env::var_os("RENEWOS_SYSTEM_ROOT").unwrap());
+    let system = fs::read(root.join("System/system.rsi")).unwrap();
+    renewos_device::validate_system_image(&system).unwrap();
+    let mut theme = fs::read(root.join("Themes/renew-dark.rvt")).unwrap();
+    crate::install::theme::validate_pack(&theme).unwrap();
+    for bad in [4, 12, 36, 40, theme.len() - 1] {
+        theme[bad] ^= 1;
+        assert!(crate::install::theme::validate_pack(&theme).is_err());
+        theme[bad] ^= 1;
+    }
+    for key in OPTIONAL {
+        let filename = format!("Extensions/{}.rvx", key.replace('_', "-"));
+        let bytes = fs::read(root.join(filename)).unwrap();
+        optional_extension(key, &bytes, 0x20013, 0x660eb6ff).unwrap();
+    }
+}
+
+#[test]
+fn package_accepts_classic_hardware_independent_of_model_and_installed_firmware() {
+    let target = firmware::current();
+    let compatibility = &target.compatibility;
+    require_target(compatibility, target).unwrap();
+    let mut wrong = compatibility.clone();
+    wrong.target = "classic7g-2.0.4".into();
+    assert!(require_target(&wrong, target).is_err());
+    for (model, hardware, installed) in [
+        ("MB029", 0x00130000, "1.1.2"),
+        ("MB565", 0x00130100, "2.0.1"),
+        ("MC293", 0x00130200, "2.0.4"),
+        ("MC297", 0x00130300, "2.0.5"),
+        ("PC293", 0x00130200, "2.0.2"),
+        ("PC297", 0x00130300, "2.0.4"),
+    ] {
+        let mut checked = report(
+            Identity {
+                model: model.into(),
+                serial: "fixture".into(),
+                hardware_id: [0; 16],
+                hardware_version: hardware,
+                recorded_firmware: installed.into(),
+            },
+            &compatibility.bootrom_sha256,
+        );
+        require_device(compatibility, &checked).unwrap();
+        checked.bootrom_sha256 = None;
+        assert!(require_device(compatibility, &checked).is_err());
+        checked.bootrom_sha256 = Some("00".repeat(32));
+        assert!(require_device(compatibility, &checked).is_err());
+        checked.bootrom_sha256 = Some(compatibility.bootrom_sha256.clone());
+        checked.identity.as_mut().unwrap().hardware_version = 0x000b0000;
+        assert!(require_device(compatibility, &checked).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires RENEWOS_FIRMWARE_ROOT with saved inputs and RENEWOS_TEST_PACKAGE with adjacent recipes"]
+fn release_package_replays_with_each_devices_identity() {
+    let root = PathBuf::from(std::env::var_os("RENEWOS_FIRMWARE_ROOT").expect("firmware root"));
+    let package = PathBuf::from(std::env::var_os("RENEWOS_TEST_PACKAGE").expect("release ZIP"));
+    let built = package.parent().unwrap();
+    let bundle = VerifiedBundle::load_local_zip(&package, env!("CARGO_PKG_VERSION")).unwrap();
+    assert!(VerifiedBundle::load_local_zip(&package, "0.2.7").is_err());
+    package_info(&bundle, None).unwrap();
+    let ipsw = Ipsw::load(&root.join("inputs/ipsw/iPod_38.2.0.5.ipsw")).unwrap();
+    let target = ipsw.metadata.target().unwrap();
+    require_target(&bundle.manifest().compatibility, target).unwrap();
+    let inputs = root.join("inputs/firmware-2.0.5");
+    let prepared = PreparedInputs::from_plaintext(
+        ipsw.validate_plaintext(fs::read(inputs.join("osos.bin")).unwrap())
+            .unwrap(),
+        ipsw.validate_aupd_plaintext(fs::read(inputs.join("aupd.decrypted.body.bin")).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    let apple = prepared.into_apple_inputs().unwrap();
+
+    let mut companions = Vec::new();
+    for backup in ["inputs/nor.bin", "inputs/MB565-2.0.1/nor.bin"] {
+        let nor = fs::read(root.join(backup)).unwrap();
+        let cfg = SysCfg::parse(&nor).unwrap();
+        require_device(
+            &bundle.manifest().compatibility,
+            &report(
+                cfg.identity().unwrap(),
+                &target.compatibility.bootrom_sha256,
+            ),
+        )
+        .unwrap();
+        let artifacts = assembly::assemble(&bundle, &apple, &nor).unwrap();
+        assert_eq!(
+            artifacts.osos,
+            assembly::assemble_local(
+                &fs::read(built.join("osos.json")).unwrap(),
+                &fs::read(built.join("osos.data")).unwrap(),
+                &inputs
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            artifacts.companion,
+            assembly::assemble_local_companion(
+                &fs::read(built.join("companion.json")).unwrap(),
+                &fs::read(built.join("companion.data")).unwrap(),
+                &inputs,
+                &nor
+            )
+            .unwrap()
+        );
+        let sysinfo = &artifacts.companion[0x25100..0x25220];
+        assert_eq!(&sysinfo[0x18..0x28], &cfg.entries["SrNm"]);
+        assert_eq!(&sysinfo[0x38..0x40], &cfg.entries["FwId"][4..12]);
+        assert_eq!(&sysinfo[0x98..0xa8], &cfg.entries["Mod#"]);
+        assert_eq!(&sysinfo[0x92..0x96], &cfg.entries["Regn"][4..8]);
+        assert_eq!(&sysinfo[0x84..0x88], &0x00130300u32.to_le_bytes());
+        assert_eq!(&sysinfo[0x11c..0x120], &0x01808003u32.to_le_bytes());
+        assert!(!artifacts.nor_installer.is_empty());
+        companions.push(artifacts.companion);
+    }
+    assert_ne!(companions[0], companions[1]);
+    assert_eq!(companions[0][..0x25100], companions[1][..0x25100]);
+    assert_eq!(companions[0][0x25220..], companions[1][0x25220..]);
+}
+
+#[test]
+fn experimental_package_check_still_requires_the_bootrom_and_respects_known_exclusions() {
+    let mut compatibility = firmware::current().compatibility.clone();
+    let mut checked = report(
+        Identity {
+            model: "MB147".into(),
+            serial: "test".into(),
+            hardware_id: [0; 16],
+            hardware_version: 0x02130000,
+            recorded_firmware: "1.1.2".into(),
+        },
+        &compatibility.bootrom_sha256,
+    );
+    let policy = firmware::HardwarePolicy::AllowUnknown;
+    assert!(require_device(&compatibility, &checked).is_err());
+    require_device_with_policy(&compatibility, &checked, policy).unwrap();
+    checked.bootrom_sha256 = None;
+    assert!(require_device_with_policy(&compatibility, &checked, policy).is_err());
+    checked.bootrom_sha256 = Some(compatibility.bootrom_sha256.clone());
+    checked.identity.as_mut().unwrap().hardware_version = 0x00130000;
+    compatibility.hardware_versions = vec![0x00130300];
+    assert!(require_device_with_policy(&compatibility, &checked, policy).is_err());
+}

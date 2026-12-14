@@ -8,8 +8,9 @@
 #define CFW_RECOVERY_ADDRESS (0x22020000u - CFW_RECOVERY_BYTES)
 #define CFW_FIRMWARE_ID 0x660eb6ffu
 
-/* The extension a crash is attributed to: the hash of its id, its file's size
- * and body hash, and its texts. The runtime fills it; hash 0 blames the core. */
+/* The component a crash is attributed to. Optional extensions carry a nonzero
+ * id hash for quarantine. System services carry identifying text but hash 0,
+ * like the core, so a service failure cannot disable a required component. */
 struct cfw_crash_owner {
     uint32_t hash, size, content;
     char id[33], name[64], file[36];

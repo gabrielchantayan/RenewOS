@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Kodek"
+description = "Odtwarza pliki o obsługiwanych rozszerzeniach we własnym parserze i dekoderze w odtwarzaczu Apple, tak jak Apple odtwarza własne formaty skompresowane."

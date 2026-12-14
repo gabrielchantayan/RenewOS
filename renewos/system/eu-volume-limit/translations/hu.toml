@@ -1,0 +1,11 @@
+title = "EU-s hangerőtartomány"
+range = "Újraindítás után"
+stock = "Apple-korlát"
+extend = "Maximum emelése EU-korlát nélkül"
+warning = "Halláskárosodás veszélye"
+risk = "A nagy hangerő károsítja a hallást."
+user_limit = "A saját korlátod továbbra is érvényes."
+
+["@manifest"]
+name = "EU-s hangerőkorlát"
+description = "Alapértelmezés szerint az Apple hangerőszabályait követi. Kikapcsolt EU-korlát mellett újraindítás után megemelheted a maximális hangerőt. A saját korlátaid, a figyelmeztetések és a zajterhelés elleni védelem nem változnak."

@@ -1,0 +1,15 @@
+usb_debug = "USB-hibakeresés"
+debugging = "Hibakeresés"
+disk_mode = "Lemez mód"
+
+[caption]
+answers_debug_requests = "Válaszol a hibakeresési kérésekre"
+ignores_debug_requests = "Mellőzi a hibakeresési kéréseket"
+enters_disk_mode_on_usb = "USB-csatlakozáskor lemezmódra vált"
+never_enters_disk_mode = "Soha nem vált lemezmódra"
+debugging_with_disk_mode = "Hibakeresés lemezmóddal"
+debugging_without_disk_mode = "Hibakeresés lemezmód nélkül"
+
+["@manifest"]
+name = "USB-hibakeresés"
+description = "Fejlesztői eszköz. Zenelejátszás közben is vizsgálhatod és vezérelheted az iPodot számítógépről, USB-n keresztül. Kapcsold be a hibakeresést az eszköz Beállítások menüjében."

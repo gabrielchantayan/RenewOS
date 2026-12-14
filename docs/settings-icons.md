@@ -30,6 +30,6 @@ python3 tools/settings_icon.py icon.svg icon.png
 The renderer applies the native bevel, gradient and reflection at 8×
 resolution, then downsamples to the native size. Commit both the SVG and PNG.
 A PNG in `payload/rvx/assets/` goes into the asset trailer after the runtime
-in `reprise.bin`; the runtime's own row names it by its file stem in a
+in `renewos.bin`; the runtime's own row names it by its file stem in a
 `struct bitmap`, as an extension names an asset of its package. An extension
 ships its icons in its own package.

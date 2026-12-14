@@ -1,0 +1,23 @@
+up_next = "À suivre"
+play_next = "Lire ensuite"
+play_last = "Lire en dernier"
+clear_up_next = "Vider la liste « À suivre »"
+no_upcoming_items = "Aucun élément à suivre"
+remove = "Retirer"
+file_info = "Infos sur le fichier"
+up_next_in_music = "« À suivre » dans Musique"
+up_next_in_main_menu = "« À suivre » dans le menu principal"
+
+[clear]
+label = "Vider"
+question = "Vider la liste « À suivre » ?"
+detail = "Les éléments qui suivent celui en cours de lecture seront retirés de la file d’attente."
+
+[browse]
+album = "Voir l’album"
+artist = "Voir l’artiste"
+compilation = "Voir la compilation"
+
+["@manifest"]
+name = "File d’attente de lecture"
+description = "Ajoutez des morceaux, des albums, des artistes ou des épisodes de podcast à la file d’attente avec « Lire ensuite » ou « Lire en dernier ». Consultez et modifiez la file à tout moment."

@@ -42,18 +42,18 @@ static struct rv_panel panel;
 static struct spoken_progress progress[COUNT];
 static unsigned queue[COUNT], queued, current;
 static uint32_t seek;
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 
 static void *allocate(void *ctx, size_t bytes) { (void)ctx; return malloc(bytes); }
 static void release(void *ctx, void *p) { (void)ctx; free(p); }
-void *rv_alloc(rv_extension_handle self, uint32_t bytes)
+void *rv_alloc(renew_owner self, uint32_t bytes)
 {
     (void)self;
     if (fail_alloc) return NULL;
     ++blocks;
     return malloc(bytes);
 }
-void rv_free(rv_extension_handle self, void *p)
+void rv_free(renew_owner self, void *p)
 {
     (void)self;
     assert(p && blocks);
@@ -246,7 +246,7 @@ static void lookup_book(void)
     fail_alloc = 0;
     uint16_t *ids = book_files(id, &count, &selected);
     assert(ids && count == 2 && selected == 1 && ids[1] == id && raw(ids[0]) == 3);
-    rv_free(g_self, ids);
+    rv_free(renew_shell->owner, ids);
 }
 
 static void podcasts(void)

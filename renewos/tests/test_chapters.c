@@ -11,20 +11,20 @@
 
 /* In-memory volume and player boundary for the production tag reader and
  * panels. The native track can change ahead of the UI's last snapshot. */
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static ui_shell_t shell;
 static uint8_t source[1024];
 static unsigned length, cursor, opened, allocations, live, seeks, opens;
 static uint32_t elapsed, sought;
 static struct rv_panel panel;
 
-void *rv_alloc(rv_extension_handle self, uint32_t bytes)
+void *rv_alloc(renew_owner self, uint32_t bytes)
 {
     (void)self;
     ++allocations;
     return calloc(1, bytes);
 }
-void rv_free(rv_extension_handle self, void *p)
+void rv_free(renew_owner self, void *p)
 {
     (void)self;
     assert(p && allocations);
@@ -91,7 +91,7 @@ static unsigned started, explicit_start;
 uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected)
 {
     assert(id == 7 && album.track_count == 2);
-    uint16_t *ids = rv_alloc(g_self, 2 * sizeof *ids);
+    uint16_t *ids = rv_alloc(renew_shell->owner, 2 * sizeof *ids);
     ids[0] = 6;
     ids[1] = 7;
     *count = 2;

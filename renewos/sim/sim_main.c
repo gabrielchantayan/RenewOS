@@ -361,7 +361,7 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
     static uint16_t thumbs[UI_THEME_IMAGES * UI_THEME_THUMB], scenery[UI_THEME_PIXELS];
     FILE *art = fopen("hal/renewos/build/scenery.bin", "rb");
     if (!art || fread(thumbs, sizeof thumbs, 1, art) != 1) {
-        fprintf(stderr, "Run the RenewOS RVX build before rendering the gallery.\n");
+        fprintf(stderr, "Build the RenewOS shell before rendering the gallery.\n");
         return 1;
     }
     sh->themes.thumbs = thumbs;

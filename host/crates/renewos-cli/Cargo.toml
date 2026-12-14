@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "renewos-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "renewos"
+path = "src/main.rs"
+
+[dependencies]
+renewos-device = { path = "../renewos-device" }
+renewos-bundle = { path = "../renewos-bundle" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

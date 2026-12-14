@@ -1,0 +1,23 @@
+up_next = "Sıradakiler"
+play_next = "Sıradaki Olarak Çal"
+play_last = "En Son Çal"
+clear_up_next = "Sıradakileri Temizle"
+no_upcoming_items = "Sırada Öğe Yok"
+remove = "Kaldır"
+file_info = "Dosya Bilgileri"
+up_next_in_music = "Müzik'te Sıradakiler"
+up_next_in_main_menu = "Ana Menüde Sıradakiler"
+
+[clear]
+label = "Temizle"
+question = "Sıradakiler Temizlensin mi?"
+detail = "Şu an çalınan öğeden sonraki öğeler sıradan kaldırılır."
+
+[browse]
+album = "Albüme Göz At"
+artist = "Sanatçıya Göz At"
+compilation = "Derlemeye Göz At"
+
+["@manifest"]
+name = "Çalma Sırası"
+description = "Sıradaki Olarak Çal veya En Son Çal ile parçaları, albümleri, sanatçıları ya da podcast bölümlerini sıraya ekleyin. Sıradaki öğeleri istediğiniz zaman görüntüleyip düzenleyin."

@@ -41,7 +41,7 @@ typedef enum {
     UI_SCREEN_APPEARANCE,
     UI_SCREEN_CLICK_WHEEL,
     UI_SCREEN_CHOICE,
-    UI_SCREEN_EXTENSIONS,
+    UI_SCREEN_SYSTEM,
     UI_SCREEN_PANEL,
     UI_SCREEN_BUTTON_SHORTCUTS,
     UI_SCREEN_MENU_EDITOR,
@@ -75,7 +75,7 @@ typedef enum {
     UI_SETTING_STYLE,
     UI_SETTING_AUDIO,
     UI_SETTING_HEALTH,
-    UI_SETTING_EXTENSIONS,
+    UI_SETTING_SYSTEM,
     UI_SETTING_ABOUT,
     UI_SETTING_COUNT
 } ui_setting_row_t;
@@ -214,7 +214,7 @@ typedef struct {
     uint8_t clock_24, hide_time;
 } ui_status_t;
 
-#define UI_EQ_CUSTOM 23 /* after the native presets; requires the equalizer service */
+#define UI_EQ_CUSTOM 23 /* the system equalizer follows the native presets */
 #define UI_EQ_COUNT (UI_EQ_CUSTOM + 1)
 #define UI_BACKLIGHT_COUNT 8
 
@@ -227,7 +227,6 @@ typedef struct {
     uint8_t shuffle;       /* 0=Off, 1=Songs, 2=Albums */
     uint8_t repeat;        /* 0=Off, 1=One, 2=All */
     uint8_t eq_preset;     /* Native preset menu order, 0=Off */
-    uint8_t eq_custom_available;
     uint8_t backlight_idx; /* Off, 2s, 5s, 10s, 15s, 20s, 30s, Always On */
     uint8_t clicker;       /* Off, Speaker, Headphones, Both */
     uint8_t continuous;    /* zero: restrict album playback to its own tracks */
@@ -236,12 +235,12 @@ typedef struct {
     uint8_t spoken_quarters;
     ui_book_prefs_t books;
     ui_wheel_prefs_t wheel;
-    int8_t scrobbling;     /* -1=logger unavailable, 0=Off, 1=On */
+    uint8_t scrobbling;    /* 0=Off, 1=On */
     ui_appearance_t appearance;
     ui_shortcuts_t shortcuts;
     ui_menus_t menus;
-    int extension_count;
-    const char *(*extension_label)(uint32_t index);
+    int system_count;
+    const char *(*system_label)(uint32_t index);
 } ui_settings_t;
 
 typedef enum {

@@ -7,8 +7,8 @@
 
 /* FILE_DATA OUT starts a session with wIndex = nonzero host nonce, wValue 0
  * (read: path) or 2 (write: LE32 size, FNV-1a, path). Subsequent OUT chunks
- * use value 1. FILE_CMD 3 commits, 4 aborts, 8 closes a reader, 9 retires an
- * identical bootstrap, 0x8000 | n reads the next n bytes for FILE_DATA IN.
+ * use value 1. FILE_CMD 3 commits, 4 aborts, 8 closes a reader, and
+ * 0x8000 | n reads the next n bytes for FILE_DATA IN.
  * Poll FILE_STATUS IN {state, error, size on read-open or cumulative bytes}
  * after each OUT. The nonce also guards replies after a cable disconnect.
  * With INFO_FILE_PROGRESS, BUSY during COMMIT is {1, phase, bytes in phase}.

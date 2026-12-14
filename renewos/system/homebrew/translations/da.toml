@@ -1,0 +1,10 @@
+apps = "Apps"
+app_count_one = "%d app"
+app_count = "%d apps"
+never_opened = "Aldrig åbnet"
+opened_once = "Åbnet én gang"
+opened_times = "Åbnet %d gange"
+
+["@manifest"]
+name = "Uofficielle apps og spil"
+description = "Åbn apps og spil fra /RenewOS/Apps og /RenewOS/Games under Ekstra uden signatur fra Apple."

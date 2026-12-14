@@ -4,32 +4,37 @@ Buttons held at startup select the system:
 
 | Controls | System |
 | --- | --- |
-| No buttons | RepriseOS |
+| No buttons | RenewOS |
 | Menu or Hold switch | Original Apple OS |
 | Play/Pause | Rockbox |
-| Previous | RepriseOS without extensions |
+| Previous | RenewOS without optional extensions |
+| Previous + Next | Minimal recovery without the RenewOS shell or optional extensions |
 
-The patched Rockbox bootloader reads the first three; RepriseOS reads Previous
-once it has started.
+The patched Rockbox bootloader reads the first three. RenewOS checks Previous
+and Next as it starts, before reading the system image. If the system image
+is missing or invalid, use the installer to repair the installation.
+
+The loader checks the sizes and CRCs of both boot files against
+`/RenewOS/Firmware/active.bin`. A partial update cannot mix files from different
+installations. If the new pair cannot start, the bootloader looks for a complete
+legacy pair under `/Reprise/Firmware/`, then falls back to Apple firmware.
 
 ## After a crash
 
-RepriseOS shows "We ran into an error" and the path of a crash report. Press
-Center to restart. The report is saved to `/Reprise/Crashes/<report-id>.txt` at
+RenewOS shows "We ran into an error" and the path of a crash report. Press
+Center to restart. The report is saved to `/RenewOS/Crashes/<report-id>.txt` at
 the next start and holds the saved registers and a short piece of the stack.
 Attach it when you open an issue. Holding Menu and Center, or a flat battery
 before the next start, loses the report. A crash early in startup shows the
 register screen and saves no report. Center restarts there too.
 
 A crash inside an extension names it on the screen and in the report, with the
-extension's repository as the place to open an issue. A crash in RepriseOS
-itself points to the RepriseOS issues. The extension is skipped at every start
-until its `.rvx` file changes: replace it with another build, or delete it,
-start once and copy it back. Holding Previous while RepriseOS starts loads no
-extension for that start. The memory rules and the disk wake apply on that start
-too.
+extension's repository as the place to open an issue. RenewOS skips that
+extension until its `.rvx` file changes. A system component failure belongs
+to RenewOS and never disables the shell through extension quarantine. The
+memory and disk wake rules apply even in minimal recovery.
 
-## RepriseOS boot
+## RenewOS boot
 
 ```mermaid
 sequenceDiagram
@@ -48,7 +53,7 @@ sequenceDiagram
         RB->>Disk: Load Rockbox
         Note over RB,Disk: Start Rockbox
     else No buttons
-        RB->>Disk: Read /Reprise/Firmware/reprise.bin and /Reprise/Firmware/loader.bin
+        RB->>Disk: Verify active.bin, renewos.bin and loader.bin in /RenewOS/Firmware
         Disk-->>RB: Files staged in RAM
         RB->>Companion: Copy bootstrap to internal RAM and enter it
         Companion->>Apple: Run patched PreEfi startup
@@ -58,6 +63,10 @@ sequenceDiagram
         Companion->>Companion: Load OSOS and copy the 960 KiB payload reservation into place
         Companion->>OS: Enter OSOS with Apple's boot context
         OS->>OS: Native code calls CFW through patched hooks
+        OS->>Disk: Read /RenewOS/System/system.rsi and check its firmware-pinned directory
+        OS->>OS: Start built-in services and register the shell
+        OS->>Disk: Scan /RenewOS/Extensions only in normal mode
+        OS->>OS: Open the selected interface after native layout publication
     end
 ```
 

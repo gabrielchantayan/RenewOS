@@ -1,0 +1,23 @@
+custom_eq = "Eigen EQ"
+edit_eq = "Wijzig EQ"
+profile = "EQ-profiel"
+earbuds = "Oordopjes"
+in_ear = "In het oor"
+over_ear = "Om het oor"
+active = "Actief"
+adjust_your_sound = "Pas het geluid aan"
+gain = "Versterking"
+frequency = "Frequentie"
+q = "Q"
+auto_precut = "Automatische voordemping"
+eq_response = "EQ-curve"
+
+[type]
+label = "Type"
+peaking = "Piekfilter"
+low_shelf = "Lagetonenfilter"
+high_shelf = "Hogetonenfilter"
+
+["@manifest"]
+name = "Equalizer"
+description = "Voorkom vervorming bij de EQ-voorinstellingen en voeg een eigen voorinstelling toe met vijf instelbare banden."

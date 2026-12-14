@@ -124,7 +124,7 @@ static void frame(const struct eapp_frame *frame)
         for (unsigned x = 0; x < fb->width; ++x)
             fb->pixels[y * fb->stride_pixels + x] = 0x0010;
 
-    eapp_draw_text(fb, 20, 8, "HELLO FROM REPRISEOS", 0xffff, 1);
+    eapp_draw_text(fb, 20, 8, "HELLO FROM RENEWOS", 0xffff, 1);
     if (badge)
         eapp_draw_bitmap(fb, EAPP_SCREEN_WIDTH - 8 - EAPP_IMAGE_BADGE_WIDTH, 4, badge);
     eapp_draw_text(fb, 20, 24, "NAME:", 0xffff, 1);

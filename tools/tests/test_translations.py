@@ -4,11 +4,16 @@
 import struct
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rvx-sdk"))
 import translations
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core_extensions import OPTIONAL_IDS, SYSTEM_IDS
+from renew_sources import ROOT, component_source
 
 
 def folder(files):
@@ -194,7 +199,7 @@ class TranslationsTests(unittest.TestCase):
             "en.toml": 'usage = "Usage"\n[stock]\non = "On"\noff = "Off"\n',
             "de.toml": 'usage = "Speicher"\noff = "Aus"\n',
         }
-        c = self.catalog(files, name="RevolaOS", core=True)
+        c = self.catalog(files, name="RenewOS", core=True)
         self.assertEqual(c.keys, ["on", "off", "usage"])
         self.assertEqual(c.stock, 2)
         self.assertEqual(c.texts("de")[3:], ["On", "Aus", "Speicher"])
@@ -231,6 +236,32 @@ class TranslationsTests(unittest.TestCase):
         core = firmware_catalog(root)
         self.assertFalse([w for w in core.warnings if "stale" in w])
 
+    def test_shipped_languages_have_complete_pools_without_fallback(self):
+        core = firmware_catalog(ROOT)
+        self.assertFalse(core.warnings)
+        for identifier in (*SYSTEM_IDS, *OPTIONAL_IDS):
+            with self.subTest(component=identifier):
+                directory = component_source(identifier)
+                spec = "system.toml" if identifier == "renewos" else "manifest.toml"
+                manifest = tomllib.loads((directory / spec).read_text(encoding="utf-8"))
+                catalog = translations.Catalog(
+                    directory / "translations",
+                    manifest["name"],
+                    manifest["description"],
+                )
+                self.assertEqual(catalog.tags, core.tags)
+                self.assertFalse(catalog.warnings)
+                for tag in catalog.tags:
+                    with self.subTest(language=tag):
+                        if tag != "en":
+                            self.assertEqual(
+                                set(catalog.manifest[tag]), {"name", "description"}
+                            )
+                        self.assertTrue(all(t.strip() for t in catalog.texts(tag)[1:]))
+                        self.assertLessEqual(
+                            len(catalog.pool(tag)), translations.MAX_BYTES
+                        )
+
     def test_sdk_api_reads_text_ids(self):
         root = Path(__file__).resolve().parents[2]
         api = (root / "rvx-sdk/rv_api.h").read_text()
@@ -266,7 +297,7 @@ class TranslationsTests(unittest.TestCase):
 
 def firmware_catalog(root):
     return translations.Catalog(
-        root / "payload/rvx/translations", "RepriseOS", "", core=True
+        root / "payload/rvx/translations", "RenewOS", "", core=True
     )
 
 

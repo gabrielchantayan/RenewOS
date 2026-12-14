@@ -1,0 +1,23 @@
+up_next = "다음 재생 목록"
+play_next = "다음에 재생"
+play_last = "맨 나중에 재생"
+clear_up_next = "다음 재생 목록 비우기"
+no_upcoming_items = "다음에 재생할 항목 없음"
+remove = "제거"
+file_info = "파일 정보"
+up_next_in_music = "음악에 다음 재생 목록 표시"
+up_next_in_main_menu = "주 메뉴에 다음 재생 목록 표시"
+
+[clear]
+label = "비우기"
+question = "다음 재생 목록을 비우겠습니까?"
+detail = "현재 재생 중인 항목 뒤에 있는 항목이 대기열에서 제거됩니다."
+
+[browse]
+album = "앨범 보기"
+artist = "아티스트 보기"
+compilation = "모음집 보기"
+
+["@manifest"]
+name = "재생 대기열"
+description = "‘다음에 재생’ 또는 ‘맨 나중에 재생’으로 노래, 앨범, 아티스트 또는 팟캐스트 에피소드를 대기열에 추가합니다. 대기열은 언제든지 확인하고 편집할 수 있습니다."

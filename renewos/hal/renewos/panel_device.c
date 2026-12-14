@@ -72,7 +72,7 @@ static const char *region_label(int index)
 static const char *display_region(int index)
 {
     static const char *const names[] = {"Americas", "Asia", "Australia", "Europe", "Japan"};
-    return ui_locale_armenian() ? ui_tr(names[index]) : region_label(index);
+    return ui_locale_custom() ? ui_tr(names[index]) : region_label(index);
 }
 
 static void device(struct rv_panel *p)
@@ -108,7 +108,7 @@ static void device_row(struct rv_panel *p, enum item item)
     default: return;
     }
     p->value = ResourceService_GetString(model, property);
-    if (ui_locale_armenian() && p->value) {
+    if (ui_locale_custom() && p->value) {
         if (item == RADIO) {
             for (int i = 0; i < 5; ++i)
                 if (!strcmp(p->value, region_label(i))) {

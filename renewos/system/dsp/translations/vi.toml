@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Các kỹ thuật xử lý tín hiệu dùng chung cho hiệu ứng âm thanh: bộ giới hạn có dự báo, các thiết kế bộ lọc, chuỗi bộ lọc bậc hai và cơ sở toán học tương ứng."

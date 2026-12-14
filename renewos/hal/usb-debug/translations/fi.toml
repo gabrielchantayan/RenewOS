@@ -1,0 +1,15 @@
+usb_debug = "USB-vianetsintä"
+debugging = "Vianetsintä"
+disk_mode = "Levytila"
+
+[caption]
+answers_debug_requests = "Vastaa virheenkorjauspyyntöihin"
+ignores_debug_requests = "Ohittaa virheenkorjauspyynnöt"
+enters_disk_mode_on_usb = "Siirtyy levytilaan USB-yhteydellä"
+never_enters_disk_mode = "Ei koskaan siirry levytilaan"
+debugging_with_disk_mode = "Virheenkorjaus ja levytila"
+debugging_without_disk_mode = "Virheenkorjaus ilman levytilaa"
+
+["@manifest"]
+name = "USB-vianetsintä"
+description = "Kehittäjätyökalu. Voit tarkastella ja ohjata iPodia tietokoneelta USB-yhteydellä musiikin soidessa. Ota virheenkorjaus käyttöön työkalun Asetukset-valikossa."

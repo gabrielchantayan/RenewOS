@@ -1,0 +1,72 @@
+playback_log = "Журнал воспроизведения"
+save_your_listening_history = "Сохранение истории прослушивания"
+enabled = "Включено"
+columns = "Столбцы"
+last_column = "%s (оставить один)"
+column_order = "Порядок столбцов"
+podcasts = "Подкасты"
+
+[format]
+label = "Формат"
+scrobbler = "Скробблер"
+detailed = "Подробный"
+both = "Оба варианта"
+
+[format_caption]
+scrobbler = "Журнал скробблинга для Last.fm"
+detailed = "Отчёт с выбранными столбцами"
+both = "Журнал скробблинга и отчёт"
+
+[file_type]
+label = "Тип файла"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Отчёт с разделителем табуляции"
+csv = "Отчёт с разделителем-запятой"
+
+[order]
+moving = "Перемещение"
+reset = "Сбросить порядок"
+custom = "Свой порядок"
+standard = "Стандартный порядок"
+
+[columns_caption]
+all = "Все столбцы"
+one = "1 столбец"
+n = "Столбцов: %u"
+
+[column]
+title = "Название"
+composer = "Композитор"
+genre = "Жанр"
+track_number = "Номер дорожки"
+disc_number = "Номер диска"
+rating = "Рейтинг"
+length = "Длительность"
+bit_rate = "Битрейт"
+sample_rate = "Частота дискретизации"
+persistent_id = "Постоянный ID"
+start_time = "Время начала"
+end_time = "Время окончания"
+start_time_utc = "Время начала (UTC)"
+end_time_utc = "Время окончания (UTC)"
+time_zone = "Часовой пояс"
+session = "Сеанс"
+time_listened = "Время прослушивания"
+percent_listened = "Процент прослушивания"
+stop_position = "Позиция остановки"
+how_it_ended = "Причина завершения"
+counted_as = "Засчитано как"
+play_count = "Число воспроизведений"
+skip_count = "Число пропусков"
+shuffle = "Вперемешку"
+repeat = "Повтор"
+queue_position = "Позиция в очереди"
+queue_length = "Длина очереди"
+row_version = "Версия строки"
+
+["@manifest"]
+name = "Журнал воспроизведения"
+description = "Вести журнал скробблинга и сохранять подробные отчёты о прослушивании."

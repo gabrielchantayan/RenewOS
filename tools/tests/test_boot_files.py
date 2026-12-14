@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,28 +26,31 @@ SHIM = r"""
 #include <sys/stat.h>
 #include <setjmp.h>
 #include <assert.h>
-#define CFW_STAGE_START 0u
-#define CFW_COMPANION_START 0xc00000u
-#define CFW_STAGE_END 0x1000000u
+#include <zlib.h>
+#define CFW_STAGE_START 0x0b000000u
+#define CFW_COMPANION_START 0x0bc00000u
+#define CFW_STAGE_END 0x0bffc000u
 #define CFW_BOOTSTRAP_BYTES 0x1f800u
 #define CACHEALIGN_ATTR
 #define HZ 100
 #define IF_MD(...)
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
-static unsigned char staging[CFW_STAGE_END], iram[CFW_BOOTSTRAP_BYTES];
-#define S5L8702_UNCACHED_ADDR(p) (staging + (uintptr_t)(p))
+static unsigned char staging[CFW_STAGE_END - CFW_STAGE_START], iram[CFW_BOOTSTRAP_BYTES];
+#define S5L8702_UNCACHED_ADDR(p) (staging + ((uintptr_t)(p) - CFW_STAGE_START))
 #define IRAM0_ORIG iram
 static jmp_buf stopped;
-static const char *error;
-static int handed_off;
+static bool display_off;
 #define printf(...) ((void)0)
-#define sleep(t) (error = message, longjmp(stopped, 1))
-static void lcd_shutdown(void) {}
+static void lcd_shutdown(void) { display_off = true; }
 static void disable_irq(void) {}
 static void disable_fiq(void) {}
 static void eint_init(void) {}
 static unsigned ATA_IRQ_MASK, ATA_IRQ;
-#define commit_discard_idcache() (handed_off = 1, longjmp(stopped, 1))
+#define commit_discard_idcache() longjmp(stopped, 1)
+static uint32_t crc_32r(const void *p, uint32_t n, uint32_t crc)
+{
+    return ~(uint32_t)crc32(~crc, p, n);
+}
 static off_t filesize(int fd) { struct stat s; assert(!fstat(fd, &s)); return s.st_size; }
 static int host_open(const char *p, int flags) { return open(p + 1, flags); }
 #define open host_open
@@ -68,8 +72,22 @@ static int storage_read_sectors(uint64_t start, int count, void *buf)
 """
 
 MAIN = r"""
-/* argv: expected result, then "fat" or an image path and its sector size.
- * Results: "ok", "no volume" (cfw_run_file returned) or the stop message. */
+static void check_file(const char *path, const unsigned char *actual)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    unsigned char want[16384];
+    size_t count;
+    while ((count = fread(want, 1, sizeof(want), f))) {
+        assert(!memcmp(actual, want, count));
+        actual += count;
+    }
+    assert(feof(f));
+    fclose(f);
+}
+
+/* Return to the caller with the display active to launch Apple firmware, or
+ * verify both staged files, including the companion beyond its bootstrap. */
 int main(int argc, char **argv)
 {
     assert(argc >= 3);
@@ -80,23 +98,28 @@ int main(int argc, char **argv)
     }
     if (!setjmp(stopped)) {
         cfw_run_file(hfs);
-        return strcmp(argv[1], "no volume") ? 2 : 0;
+        assert(!display_off);
+        return strcmp(argv[1], "stock") ? 2 : 0;
     }
-    if (!handed_off)
-        return strcmp(error, argv[1]) ? 3 : 0;
-    FILE *f = fopen("expected", "rb");
-    assert(f);
-    static unsigned char want[CFW_STAGE_END];
-    size_t firmware = fread(want, 1, CFW_COMPANION_START, f);
-    assert(!memcmp(staging, want, firmware));
-    fclose(f);
-    assert(!memcmp(iram, staging + CFW_COMPANION_START, CFW_BOOTSTRAP_BYTES));
-    return strcmp(argv[1], "ok") ? 4 : 0;
+    assert(display_off);
+    if (!strcmp(argv[1], "stock"))
+        return 3;
+    const unsigned char *loader = S5L8702_UNCACHED_ADDR(CFW_COMPANION_START);
+    bool prior = !strcmp(argv[1], "prior");
+    check_file(prior ? "Reprise/Firmware/reprise.bin" : "RenewOS/Firmware/renewos.bin", staging);
+    check_file(prior ? "Reprise/Firmware/loader.bin" : "RenewOS/Firmware/loader.bin", loader);
+    assert(!memcmp(iram, loader, CFW_BOOTSTRAP_BYTES));
+    return 0;
 }
 """
 
-FIRMWARE, LOADER = 32769, 0x1F800
+PAYLOAD_OFFSET, PAYLOAD_LIMIT, LOADER = 0xA24500, 0xF0000, 0x2B800
 BLOCK = 4096
+RENEW = "RenewOS/Firmware/renewos.bin"
+LOADER_PATH = "RenewOS/Firmware/loader.bin"
+ACTIVE = "RenewOS/Firmware/active.bin"
+PRIOR = "Reprise/Firmware/reprise.bin"
+PRIOR_LOADER = "Reprise/Firmware/loader.bin"
 
 
 def boot_source():
@@ -104,25 +127,95 @@ def boot_source():
     section = patch.split("+++ b/bootloader/cfw-file-ipod6g.c\n", 1)[1]
     section = section.split("diff --git", 1)[0]
     lines = [line[1:] for line in section.splitlines() if line.startswith("+")]
-    return "\n".join(line for line in lines if not line.startswith('#include "'))
+    return "\n".join(
+        line
+        for line in lines
+        if not line.startswith('#include "') or line.endswith('.c"')
+    )
 
 
 def build(root):
-    reader = (ROOT / "loader/hfsplus/reader.c").read_text()
-    reader = reader.replace('#include "reader.h"', "")
-    header = (ROOT / "loader/hfsplus/reader.h").read_text()
     code, binary = root / "boot.c", root / "boot-test"
-    code.write_text(SHIM + header + reader + boot_source() + MAIN)
+    code.write_text(SHIM + boot_source() + MAIN)
     subprocess.run(
-        ["cc", "-Wno-int-to-pointer-cast", str(code), "-o", str(binary)], check=True
+        ["cc", "-O2", "-I", ROOT / "loader", code, "-lz", "-o", binary], check=True
     )
     return binary
 
 
-def contents(firmware_size, loader_size):
-    firmware = bytes(i * 7 & 255 for i in range(firmware_size))
-    loader = bytes(i * 13 & 255 for i in range(loader_size))
+def contents(fill, payload=32769):
+    firmware = bytearray([fill]) * (PAYLOAD_OFFSET + payload)
+    firmware[:7] = b"87021.0"
+    struct.pack_into("<III", firmware, 12, *([len(firmware) - 0x800] * 3))
+    loader = bytearray([fill ^ 255]) * LOADER
+    for i in range(0, 32, 4):
+        struct.pack_into("<I", loader, i, 0xEA000000 | ((0x1A730 - 8 - i) >> 2))
     return firmware, loader
+
+
+def marker(firmware, loader):
+    return struct.pack(
+        "<IIII", len(firmware), zlib.crc32(firmware), len(loader), zlib.crc32(loader)
+    )
+
+
+def install(root, files):
+    for name, data in files.items():
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if data is None:
+            target.unlink(missing_ok=True)
+        else:
+            target.write_bytes(data)
+
+
+def catalog_disk(files):
+    """One leaf, one extent per file. Retain fork offsets for torn-size cases."""
+    volume = bytearray(3 * BLOCK)
+    struct.pack_into(">2sHI", volume, 1024, b"H+", 4, 1 << 8)
+
+    def fork(buffer, offset, start, size):
+        blocks = -(-size // BLOCK)
+        struct.pack_into(">Q4xIII", buffer, offset, size, blocks, start, blocks)
+
+    fork(volume, 1024 + 272, 1, 2 * BLOCK)
+    volume[BLOCK + 8] = 1
+    struct.pack_into(">HI12xH2xI", volume, BLOCK + 14, 1, 1, BLOCK, 2)
+    records = []
+    for name, folder in (("RenewOS", 16), ("Reprise", 17)):
+        for parent, child, ident in (
+            (2, name, folder),
+            (folder, "Firmware", folder + 2),
+        ):
+            record = bytearray(88)
+            struct.pack_into(">H6xI", record, 0, 1, ident)
+            records.append((parent, child, record, None))
+    for path, data in files.items():
+        root, _, name = path.split("/")
+        record = bytearray(248)
+        struct.pack_into(">H", record, 0, 2)
+        fork(record, 88, len(volume) // BLOCK, len(data))
+        records.append((18 if root == "RenewOS" else 19, name, record, path))
+        volume.extend(data)
+        volume.extend(bytes(-len(data) % BLOCK))
+    struct.pack_into(">II", volume, 1024 + 40, BLOCK, len(volume) // BLOCK)
+    leaf = 2 * BLOCK
+    struct.pack_into(">bBH", volume, leaf + 8, -1, 1, len(records))
+    cursor = leaf + 14
+    lengths = {}
+    for i, (parent, name, record, path) in enumerate(sorted(records), 1):
+        struct.pack_into(">H", volume, leaf + BLOCK - 2 * i, cursor - leaf)
+        text = name.encode("utf-16-be")
+        key = struct.pack(">HIH", 6 + len(text), parent, len(name)) + text
+        volume[cursor : cursor + len(key)] = key
+        cursor += len(key)
+        if path:
+            lengths[path] = cursor + 88
+        volume[cursor : cursor + len(record)] = record
+        cursor += len(record)
+    struct.pack_into(">H", volume, leaf + BLOCK - 2 * (len(records) + 1), cursor - leaf)
+    disk = classic_disk(volume)
+    return disk, {name: len(disk) - len(volume) + pos for name, pos in lengths.items()}
 
 
 def hfs_volume(root, files):
@@ -130,7 +223,7 @@ def hfs_volume(root, files):
     image, mount = root / "volume.dmg", root / "mount"
     mount.mkdir()
     subprocess.run(
-        ["hdiutil", "create", "-size", "4m", "-layout", "SPUD", "-fs", "HFS+J"]
+        ["hdiutil", "create", "-size", "16m", "-layout", "SPUD", "-fs", "HFS+J"]
         + ["-volname", "IPOD", "-o", str(image)],
         check=True,
         capture_output=True,
@@ -211,37 +304,124 @@ class BootFilesTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode())
 
-    def expect(self, root, firmware, loader):
-        (root / "expected").write_bytes(
-            firmware + bytes(max(0, 0xC00000 - len(firmware))) + loader
-        )
-
-    def test_fat_nested_paths_and_missing_or_invalid_files(self):
+    def test_fat_activation_and_interrupted_updates(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             binary = build(root)
-            folder = root / "Reprise/Firmware"
-            folder.mkdir(parents=True)
-            cases = [
-                (None, None, "File open failed"),
-                (FIRMWARE, None, "File open failed"),
-                (0, LOADER, "File size out of bounds"),
-                (0xC00001, LOADER, "File size out of bounds"),
-                (FIRMWARE, LOADER - 1, "File size out of bounds"),
-                (FIRMWARE, LOADER, "ok"),
+            firmware, loader = contents(0x34)
+            prior, prior_loader = contents(0x78, payload=16385)
+            active = marker(firmware, loader)
+            # A marker written last only commits one exact, personalized pair.
+            steps = [
+                ({}, "stock"),
+                ({RENEW: firmware, PRIOR_LOADER: prior_loader}, "stock"),
+                ({ACTIVE: active}, "stock"),
+                ({PRIOR: prior}, "prior"),
+                ({ACTIVE: None, LOADER_PATH: loader}, "prior"),
+                ({ACTIVE: active[:-1]}, "prior"),
+                ({ACTIVE: active + b"x"}, "prior"),
+                ({ACTIVE: active}, "renew"),
+                ({LOADER_PATH: prior_loader}, "prior"),
+                ({LOADER_PATH: loader, ACTIVE: marker(prior, loader)}, "prior"),
+                ({ACTIVE: active, RENEW: None}, "prior"),
+                ({PRIOR_LOADER: None}, "stock"),
+                ({RENEW: firmware}, "renew"),
+                ({ACTIVE: None}, "stock"),
             ]
-            for firmware_size, loader_size, expected in cases:
-                with self.subTest(firmware=firmware_size, loader=loader_size):
-                    firmware, loader = contents(firmware_size or 0, loader_size or 0)
-                    for name, size, data in (
-                        ("reprise.bin", firmware_size, firmware),
-                        ("loader.bin", loader_size, loader),
-                    ):
-                        (folder / name).unlink(missing_ok=True)
-                        if size is not None:
-                            (folder / name).write_bytes(data)
-                    self.expect(root, firmware, loader)
+            for index, (updates, expected) in enumerate(steps):
+                with self.subTest(step=index):
+                    install(root, updates)
                     self.run_boot(binary, root, expected, "fat")
+
+            # Same-size replacement before publication cannot reuse a stale marker.
+            install(root, {ACTIVE: active, PRIOR_LOADER: prior_loader})
+            with (root / RENEW).open("r+b") as image:
+                image.seek(-1, 2)
+                image.write(b"!")
+            self.run_boot(binary, root, "prior", "fat")
+
+    def test_fat_size_limits_and_wire_layout_both_generations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary = build(root)
+            firmware, loader = contents(0x21, payload=PAYLOAD_LIMIT)
+            install(root, {PRIOR: firmware, PRIOR_LOADER: loader})
+            self.run_boot(binary, root, "prior", "fat")
+            install(root, {PRIOR: None, PRIOR_LOADER: None})
+
+            for current in (True, False):
+                osos_path, companion_path = (
+                    (RENEW, LOADER_PATH) if current else (PRIOR, PRIOR_LOADER)
+                )
+                for size in (0, PAYLOAD_OFFSET, PAYLOAD_OFFSET + PAYLOAD_LIMIT + 1):
+                    with self.subTest(current=current, firmware_size=size):
+                        bad = firmware[:size]
+                        if size > len(bad):
+                            bad += b"x"
+                        if size > 24:
+                            struct.pack_into("<III", bad, 12, *([size - 0x800] * 3))
+                        install(root, {osos_path: bad, companion_path: loader})
+                        if current:
+                            install(root, {ACTIVE: marker(bad, loader)})
+                        self.run_boot(binary, root, "stock", "fat")
+                install(root, {osos_path: firmware})
+                for bad in (loader[:-1], loader + b"x", bytes(LOADER)):
+                    with self.subTest(current=current, loader_size=len(bad)):
+                        install(root, {companion_path: bad})
+                        if current:
+                            install(root, {ACTIVE: marker(firmware, bad)})
+                        self.run_boot(binary, root, "stock", "fat")
+                install(root, {companion_path: loader})
+                for offset in (0, 12, 16, 20):
+                    with self.subTest(current=current, header_offset=offset):
+                        firmware[offset] ^= 1
+                        install(root, {osos_path: firmware})
+                        if current:
+                            install(root, {ACTIVE: marker(firmware, loader)})
+                        self.run_boot(binary, root, "stock", "fat")
+                        firmware[offset] ^= 1
+                install(root, {osos_path: None, companion_path: None, ACTIVE: None})
+
+    def test_hfs_interrupted_activation_and_complete_pair_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary = build(root)
+            firmware, loader = contents(0x56)
+            prior, prior_loader = contents(0x89, payload=4096)
+            files = {
+                RENEW: firmware,
+                LOADER_PATH: loader,
+                ACTIVE: marker(firmware, loader),
+                PRIOR: prior,
+                PRIOR_LOADER: prior_loader,
+            }
+            install(root, files)
+            data, sizes = catalog_disk(files)
+            image = root / "classic.img"
+            image.write_bytes(data)
+            self.run_boot(binary, root, "renew", image, 512)
+            # A torn loader write past the bootstrap still invalidates the pair.
+            last = data.index(loader) + len(loader) - 1
+            with image.open("r+b") as handle:
+                handle.seek(last)
+                handle.write(bytes([loader[-1] ^ 1]))
+            self.run_boot(binary, root, "prior", image, 512)
+            with image.open("r+b") as handle:
+                handle.seek(last)
+                handle.write(loader[-1:])
+            for path, size, expected in (
+                (ACTIVE, 0, "prior"),
+                (ACTIVE, 16, "renew"),
+                (RENEW, 1 << 32 | len(firmware), "prior"),
+                (RENEW, len(firmware), "renew"),
+                (LOADER_PATH, LOADER - 1, "prior"),
+                (PRIOR_LOADER, LOADER + 1, "stock"),
+            ):
+                with self.subTest(path=path, size=size):
+                    with image.open("r+b") as handle:
+                        handle.seek(sizes[path])
+                        handle.write(struct.pack(">Q", size))
+                    self.run_boot(binary, root, expected, image, 4096)
 
     @unittest.skipUnless(
         platform.system() == "Darwin" and shutil.which("hdiutil"), "needs hdiutil"
@@ -250,17 +430,20 @@ class BootFilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             binary = build(root)
-            firmware, loader = contents(FIRMWARE * 9, LOADER + 5)
-            self.expect(root, firmware, loader)
+            firmware, loader = contents(0x67)
+            active = marker(firmware, loader)
+            install(root, {RENEW: firmware, LOADER_PATH: loader})
             files = {
-                "/Reprise/Firmware/reprise.bin": firmware,
-                "/reprise/firmware/LOADER.BIN": loader,
+                RENEW: firmware,
+                "renewos/firmware/LOADER.BIN": loader,
+                ACTIVE: active,
             }
             (root / "full").mkdir()
             (root / "partial").mkdir()
             apm, volume = hfs_volume(root / "full", files)
             _, partial = hfs_volume(
-                root / "partial", {"/Reprise/Firmware/reprise.bin": firmware}
+                root / "partial",
+                {RENEW: firmware, ACTIVE: active, PRIOR_LOADER: loader},
             )
             images = {
                 "apm.img": apm,
@@ -273,14 +456,14 @@ class BootFilesTests(unittest.TestCase):
             for name, data in images.items():
                 (root / name).write_bytes(data)
             cases = [
-                ("apm.img", 512, "ok"),
-                ("classic.img", 512, "ok"),
-                ("classic.img", 4096, "ok"),
-                ("classic-3f.img", 4096, "ok"),
-                ("partial.img", 4096, "File open failed"),
-                ("unclean.img", 4096, "ok"),
-                ("blank.img", 4096, "no volume"),
-                ("classic.img", 2048, "no volume"),
+                ("apm.img", 512, "renew"),
+                ("classic.img", 512, "renew"),
+                ("classic.img", 4096, "renew"),
+                ("classic-3f.img", 4096, "renew"),
+                ("partial.img", 4096, "stock"),
+                ("unclean.img", 4096, "renew"),
+                ("blank.img", 4096, "stock"),
+                ("classic.img", 2048, "stock"),
             ]
             for name, sector, expected in cases:
                 with self.subTest(image=name, sector=sector):

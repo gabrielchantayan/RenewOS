@@ -1,0 +1,357 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import {
+  acceptUnknownHardware,
+  beginMacDfuGuard,
+  checkIds,
+  discoverDevices,
+  getCheckState,
+  retryDeviceChecks,
+  setMacDfuGuardWanted,
+  startDeviceChecks,
+  watchDfu,
+} from "../src/lib/deviceChecks.ts";
+
+globalThis.window = { crypto: globalThis.crypto };
+globalThis.isTauri = true;
+const selector = { bus: 1, address: 2 };
+const device = {
+  selector,
+  port_path: [1, 2],
+  vendor_id: 0x05ac,
+  product_id: 0x1223,
+  mode: "DFU",
+  dfu_candidate: true,
+};
+const report = (cleanup = { state: "idle" }) => ({
+  checks: checkIds.map((id) => ({ id, status: "passed", detail: "Passed" })),
+  compatible: true,
+  cleanup,
+  identity: { model: "MC293", serial: "fixture", recorded_firmware: "2.0.4" },
+});
+
+test("DFU voice cue fires once per unambiguous connection, never on normal USB", () => {
+  const scan = watchDfu("guide");
+  const second = { ...device, selector: { bus: 1, address: 3 } };
+  assert.equal(scan([]).arrived, false);
+  assert.equal(scan([{ ...device, dfu_candidate: false }]).arrived, false);
+  assert.equal(scan([device, second]).arrived, false);
+  assert.equal(scan([device]).arrived, true);
+  assert.equal(scan([{ ...device }]).arrived, false);
+  assert.equal(scan([device, second]).arrived, false);
+  assert.equal(scan([device]).arrived, false);
+  assert.equal(scan([second]).arrived, true);
+  assert.equal(scan([]).arrived, false);
+  assert.equal(scan([second]).arrived, true);
+});
+
+test("DFU retry stays silent for the failed device until it leaves or re-enumerates", () => {
+  const scan = watchDfu("retry");
+  assert.equal(scan([device]).arrived, false);
+  assert.equal(scan([device]).arrived, false);
+  assert.equal(scan([]).arrived, false);
+  assert.equal(scan([device]).arrived, true);
+  assert.equal(scan([device]).arrived, false);
+  assert.equal(watchDfu("guide")([device]).arrived, true);
+});
+
+test("an ambiguous scan cannot start a retry or re-announce the failed iPod", () => {
+  const scan = watchDfu("retry");
+  const other = { ...device, selector: { bus: 1, address: 3 } };
+  assert.equal(scan([device]).device, null);
+  assert.equal(scan([device, other]).device, null);
+  const unchanged = scan([device]);
+  assert.equal(unchanged.arrived, false);
+  assert.equal(unchanged.device, null);
+  assert.equal(scan([other]).arrived, true);
+  const settled = scan([other]);
+  assert.equal(settled.arrived, false);
+  assert.deepEqual(settled.device, other);
+});
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+test("waits for discovery, prevents duplicate starts, and ignores stale events", async () => {
+  const detection = deferred();
+  const check = deferred();
+  let discoveries = 0;
+  let checks = 0;
+  let channel;
+  mockIPC((command, args) => {
+    if (command === "discover_devices") {
+      discoveries++;
+      return detection.promise;
+    }
+    assert.equal(command, "check_device");
+    assert.deepEqual(args.selector, selector);
+    checks++;
+    channel = args.onEvent;
+    return check.promise;
+  });
+  const first = discoverDevices();
+  const second = discoverDevices();
+  assert.equal(first, second);
+  startDeviceChecks(device);
+  startDeviceChecks(device);
+  assert.equal(discoveries, 1);
+  assert.equal(checks, 0);
+  detection.resolve([]);
+  await setImmediate();
+  assert.equal(checks, 1);
+  channel.onmessage({ event: "check", id: "rom", status: "running", detail: "Reading" });
+  assert.equal(getCheckState().checks.find((entry) => entry.id === "rom").status, "running");
+  assert.equal(getCheckState().running, true);
+  assert.equal(getCheckState().report, null);
+  check.resolve(report());
+  await setImmediate();
+  assert.equal(getCheckState().running, false);
+  assert.equal(getCheckState().error, null);
+  const completed = getCheckState();
+  channel.onmessage({ event: "check", id: "rom", status: "failed", detail: "Late" });
+  assert.equal(getCheckState(), completed);
+
+  const retry = deferred();
+  mockIPC(() => retry.promise);
+  startDeviceChecks(device);
+  const retryState = getCheckState();
+  channel.onmessage({ event: "check", id: "rom", status: "failed", detail: "Previous job" });
+  assert.equal(getCheckState(), retryState);
+  retry.resolve(report());
+  await setImmediate();
+});
+
+test("cleanup failure blocks success even when all checks passed", async () => {
+  mockIPC(() => report({ state: "failed", detail: "USB disconnected" }));
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.equal(getCheckState().running, false);
+  assert.match(getCheckState().error, /cleanup failed.*USB disconnected/);
+});
+
+test("USB claim failure marks access failed and ends the job", async () => {
+  mockIPC(() => Promise.reject({ stage: "access", detail: "Close other USB tools" }));
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.equal(getCheckState().running, false);
+  assert.equal(getCheckState().report, null);
+  assert.equal(getCheckState().error, "Close other USB tools");
+  assert.equal(getCheckState().checks.find((check) => check.id === "access").status, "failed");
+  assert.ok(
+    getCheckState()
+      .checks.filter((check) => check.id !== "access")
+      .every((check) => check.status === "skipped"),
+  );
+});
+
+test("unsupported devices stay blocked and preserve check details", async () => {
+  const unsupported = report();
+  unsupported.compatible = false;
+  unsupported.checks[4] = { id: "model", status: "failed", detail: "Unsupported model" };
+  mockIPC(() => unsupported);
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.equal(getCheckState().error, "Unsupported model");
+  assert.equal(getCheckState().report.compatible, false);
+});
+
+async function failedCheck(candidate = device) {
+  mockIPC(() => Promise.reject({ stage: "usb", detail: "Disconnected" }));
+  startDeviceChecks(candidate);
+  await setImmediate();
+}
+
+test("channel setup failure ends the job so retry stays available", async () => {
+  mockIPC(() => report());
+  window.__TAURI_INTERNALS__.transformCallback = () => {
+    throw new Error("Channel unavailable");
+  };
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.equal(getCheckState().running, false);
+  assert.match(getCheckState().error, /Channel unavailable/);
+});
+
+test("retry rediscovers an unchanged device and starts exactly one check", async () => {
+  await failedCheck();
+  let checks = 0;
+  mockIPC((command) => {
+    if (command === "discover_devices") return [device];
+    checks++;
+    return report();
+  });
+  await Promise.all([retryDeviceChecks(), retryDeviceChecks()]);
+  await setImmediate();
+  assert.equal(checks, 1);
+  assert.equal(getCheckState().error, null);
+  assert.equal(getCheckState().replacement, null);
+});
+
+test("changed USB address or port requires explicit selection before checking", async () => {
+  for (const replacement of [
+    { ...device, selector: { bus: 1, address: 3 } },
+    { ...device, port_path: [1, 3] },
+  ]) {
+    await failedCheck();
+    let checks = 0;
+    mockIPC((command, args) => {
+      if (command === "discover_devices") return [replacement];
+      checks++;
+      assert.deepEqual(args.selector, replacement.selector);
+      return report();
+    });
+    await retryDeviceChecks();
+    assert.equal(checks, 0);
+    assert.equal(getCheckState().running, false);
+    assert.deepEqual(getCheckState().replacement, replacement);
+    startDeviceChecks(getCheckState().replacement);
+    await setImmediate();
+    assert.equal(checks, 1);
+    assert.equal(getCheckState().error, null);
+  }
+});
+
+test("retry requires selection when both port paths are unknown", async () => {
+  const unknown = { ...device, port_path: [] };
+  await failedCheck(unknown);
+  let checks = 0;
+  mockIPC((command) => {
+    if (command === "discover_devices") return [unknown];
+    checks++;
+    return report();
+  });
+  await retryDeviceChecks();
+  assert.equal(checks, 0);
+  assert.deepEqual(getCheckState().replacement, unknown);
+});
+
+test("retry handles absent, non-DFU, multiple, and inaccessible devices", async () => {
+  for (const [devices, message] of [
+    [[], /Reconnect/],
+    [[{ ...device, dfu_candidate: false }], /Reconnect/],
+    [[device, { ...device, selector: { bus: 1, address: 3 } }], /More than one/],
+  ]) {
+    await failedCheck();
+    mockIPC((command) => {
+      assert.equal(command, "discover_devices");
+      return devices;
+    });
+    await retryDeviceChecks();
+    assert.equal(getCheckState().reconnecting, false);
+    assert.equal(getCheckState().replacement, null);
+    assert.match(getCheckState().error, message);
+  }
+  mockIPC(() => Promise.reject({ detail: "USB access failed" }));
+  await retryDeviceChecks();
+  assert.equal(getCheckState().reconnecting, false);
+  assert.equal(getCheckState().error, "USB access failed");
+});
+
+test("session log retains failed attempts and cleanup through a successful retry", async () => {
+  const { getSessionLog } = await import("../src/lib/sessionLog.ts");
+  const before = getSessionLog().length;
+  let attempts = 0;
+  mockIPC((command) => {
+    if (command === "discover_devices") return [device];
+    if (++attempts === 1) throw { stage: "rom", detail: "fixture read failed" };
+    return report();
+  });
+  startDeviceChecks(device);
+  await setImmediate();
+  const failedHistory = getSessionLog();
+  assert.ok(failedHistory.slice(before).some((entry) => entry.includes("fixture read failed")));
+  await retryDeviceChecks();
+  await setImmediate();
+  const history = getSessionLog();
+  assert.deepEqual(history.slice(0, failedHistory.length), failedHistory);
+  assert.ok(history.slice(before).some((entry) => entry.includes("Retry requested")));
+  assert.ok(history.slice(before).some((entry) => entry.includes("DFU cleanup: idle")));
+  assert.ok(history.at(-1).includes("Device compatibility checks passed"));
+});
+
+test("unknown hardware requires explicit acceptance and ordinary retries clear it", async () => {
+  const unknown = {
+    ...report(),
+    compatible: false,
+    check_id: 90,
+    issue: { kind: "unknown_hardware", model: "MB147", hardware_version: 0x02130000 },
+  };
+  unknown.checks = unknown.checks.map((c) =>
+    c.id === "model" ? { ...c, status: "failed", detail: "Unknown HwVr" } : c,
+  );
+  const approvals = [];
+  mockIPC((command, args) => {
+    assert.equal(command, "check_device");
+    approvals.push(args.allowUnknownHardware);
+    return args.allowUnknownHardware === 90
+      ? { ...report(), check_id: 91, hardware_override: true }
+      : unknown;
+  });
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.equal(getCheckState().report.compatible, false);
+  assert.deepEqual(approvals, [undefined]);
+  acceptUnknownHardware();
+  acceptUnknownHardware();
+  await setImmediate();
+  assert.deepEqual(approvals, [undefined, 90]);
+  assert.equal(getCheckState().report.hardware_override, true);
+  startDeviceChecks(device);
+  await setImmediate();
+  assert.deepEqual(approvals, [undefined, 90, undefined]);
+  assert.equal(getCheckState().report.hardware_override, undefined);
+  mockIPC(() => ({ ...unknown, cleanup: { state: "failed" } }));
+  startDeviceChecks(device);
+  await setImmediate();
+  acceptUnknownHardware();
+  assert.equal(getCheckState().running, false);
+});
+
+test("takes the macOS DFU guard only while a screen wants it", async () => {
+  const commands = [];
+  mockIPC((command) => {
+    commands.push(command);
+    return null;
+  });
+  await beginMacDfuGuard();
+  assert.deepEqual(commands, []);
+  await setMacDfuGuardWanted(true);
+  await beginMacDfuGuard();
+  await beginMacDfuGuard();
+  assert.deepEqual(commands, ["mac_dfu_guard_begin", "mac_dfu_guard_begin"]);
+  await setMacDfuGuardWanted(false);
+  await beginMacDfuGuard();
+  assert.deepEqual(commands, ["mac_dfu_guard_begin", "mac_dfu_guard_begin", "mac_dfu_guard_end"]);
+});
+
+test("a guard that cannot be set is logged once and the scan goes on", async () => {
+  const { getSessionLog } = await import("../src/lib/sessionLog.ts");
+  const before = getSessionLog().length;
+  let warning = "macOS DFU guard lock file: Permission denied";
+  mockIPC((command) => {
+    if (command === "mac_dfu_guard_begin") return warning;
+    if (command === "mac_dfu_guard_end") return;
+    throw new Error(`unexpected ${command}`);
+  });
+  await setMacDfuGuardWanted(true);
+  await beginMacDfuGuard();
+  await beginMacDfuGuard();
+  const logged = getSessionLog().slice(before);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /Permission denied; macOS may move the iPod out of DFU/);
+  warning = null;
+  await beginMacDfuGuard();
+  warning = "macOS DFU guard: could not write com.apple.AMPDevicesAgent";
+  await beginMacDfuGuard();
+  assert.equal(getSessionLog().length - before, 2);
+  await setMacDfuGuardWanted(false);
+});

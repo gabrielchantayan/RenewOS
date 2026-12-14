@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Äänitehosteiden yhteinen signaalinkäsittely: ennakoiva rajoitin, suodatinratkaisut, toisen asteen suodatinketju ja niiden matemaattiset perusteet."

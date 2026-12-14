@@ -3,11 +3,16 @@
 #include "ui_font.h"
 #include "ui_symbols.h"
 #include "ui_picker.h"
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
 #include "style.h"
 #endif
 
 #include <stddef.h>
+#if __STDC_HOSTED__
+#include <stdio.h>
+#else
+#include "rv_libc.h"
+#endif
 
 /* Format unsigned integer into buf, returns length */
 static int fmt_u32(char *buf, uint32_t v) {
@@ -209,7 +214,7 @@ static const char *const k_settings_items[UI_SETTING_COUNT] = {
     [UI_SETTING_STYLE] = "Custom Style",
     [UI_SETTING_AUDIO] = "Audio Processing",
     [UI_SETTING_HEALTH] = "Library Health",
-    [UI_SETTING_EXTENSIONS] = "Extensions",
+    [UI_SETTING_SYSTEM] = "System",
     [UI_SETTING_ABOUT] = "About"
 };
 
@@ -238,7 +243,7 @@ static const struct ui_symbol *const setting_icons[UI_SETTING_COUNT] = {
     [UI_SETTING_STYLE] = &sf_appearance,
     [UI_SETTING_AUDIO] = &sf_sound_check,
     [UI_SETTING_HEALTH] = &sf_info,
-    [UI_SETTING_EXTENSIONS] = &sf_extensions,
+    [UI_SETTING_SYSTEM] = &sf_extensions,
     [UI_SETTING_ABOUT] = &sf_info
 };
 
@@ -450,11 +455,8 @@ static int entry_count(const ui_shell_t *sh, const ui_nav_frame_t *f) {
         case UI_SCREEN_APPEARANCE:    return sh->themes.custom ? UI_THEME_ROWS : (int)ui_theme_count(&sh->themes);
         case UI_SCREEN_CLICK_WHEEL:   return UI_WHEEL_ROWS;
         case UI_SCREEN_BUTTON_SHORTCUTS: return UI_BUTTON_COUNT;
-        case UI_SCREEN_CHOICE:
-            if (f->context_idx == UI_SETTING_EQ && !sh->settings.eq_custom_available)
-                return UI_EQ_CUSTOM;
-            return choices[f->context_idx].count;
-        case UI_SCREEN_EXTENSIONS:    return sh->settings.extension_count;
+        case UI_SCREEN_CHOICE:        return choices[f->context_idx].count;
+        case UI_SCREEN_SYSTEM:        return sh->settings.system_count;
         case UI_SCREEN_PANEL:         return sh->panel.count;
         case UI_SCREEN_ARTISTS:       return sh->lib ? (int)sh->lib->artist_count : 0;
         case UI_SCREEN_ALBUM_ARTISTS: return sh->lib ? (int)sh->lib->album_artist_count : 0;
@@ -576,7 +578,6 @@ void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib) {
     sh->settings.shuffle = 0u;
     sh->settings.repeat = 2u;
     sh->settings.eq_preset = 8u;
-    sh->settings.eq_custom_available = 0;
     sh->settings.backlight_idx = 4u;
     sh->settings.wheel = UI_WHEEL_DEFAULTS;
     sh->gesture = (ui_wheel_state_t){0};
@@ -585,8 +586,8 @@ void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib) {
     sh->settings.reduce_motion = 0;
     sh->settings.spoken_quarters = 4;
     ui_shell_load_books(sh, NULL, 0);
-    sh->settings.extension_count = 0;
-    sh->settings.extension_label = NULL;
+    sh->settings.system_count = 0;
+    sh->settings.system_label = NULL;
     sh->settings.classic_mode = 0u;
     sh->settings.scrobbling = 0;
     ui_theme_defaults(sh);
@@ -1022,10 +1023,10 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
                     break;
                 case UI_SETTING_CLICK_WHEEL: push_screen(sh, UI_SCREEN_CLICK_WHEEL, -1, 0u); break;
                 case UI_SETTING_BUTTON_SHORTCUTS: push_screen(sh, UI_SCREEN_BUTTON_SHORTCUTS, -1, 0u); break;
-                case UI_SETTING_EXTENSIONS: push_screen(sh, UI_SCREEN_EXTENSIONS, -1, 0u); break;
+                case UI_SETTING_SYSTEM: push_screen(sh, UI_SCREEN_SYSTEM, -1, 0u); break;
                 case UI_SETTING_UI_MODE: s->classic_mode ^= 1; break;
                 case UI_SETTING_SCROBBLING:
-                    if (s->scrobbling >= 0) s->scrobbling = !s->scrobbling;
+                    s->scrobbling = !s->scrobbling;
                     break;
                 case UI_SETTING_APPEARANCE: push_screen(sh, UI_SCREEN_APPEARANCE, -1, 0u); break;
                 case UI_SETTING_ABOUT: push_screen(sh, UI_SCREEN_ABOUT, -1, 0u); break;
@@ -1050,7 +1051,7 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
 
             case UI_SCREEN_PANEL:
             case UI_SCREEN_EXPLORE:
-            case UI_SCREEN_EXTENSIONS: /* Dispatched by the native host. */
+            case UI_SCREEN_SYSTEM: /* Dispatched by the native host. */
                 break;
 
             case UI_SCREEN_APPEARANCE: /* Handled before the generic Play/Menu paths. */
@@ -1127,7 +1128,7 @@ static palette_t palette(const ui_shell_t *sh) {
     c.background = c.contrast ? (light ? UI_COL_WHITE : UI_COL_BLACK) : p->background[light];
     c.primary = light ? UI_COL_BLACK : UI_COL_TEXT_PRIMARY;
     c.accent = ui_theme_accent(p, o, light);
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
     if (!picking && !c.contrast) style_palette(light, &c.background, &c.accent);
 #endif
     if (c.background != (light ? UI_COL_WHITE : UI_COL_BLACK) || c.accent != c.primary) {
@@ -1275,8 +1276,7 @@ static const char *settings_value_text(const ui_shell_t *sh, int row) {
         case UI_SETTING_CLICKER: return k_clicker_vals[sh->settings.clicker];
         case UI_SETTING_PLAY_MODE: return k_play_vals[sh->settings.continuous];
         case UI_SETTING_UI_MODE: return k_uimode_vals[sh->settings.classic_mode & 1u];
-        case UI_SETTING_SCROBBLING:
-            return sh->settings.scrobbling < 0 ? "Unavailable" : k_onoff_vals[sh->settings.scrobbling];
+        case UI_SETTING_SCROBBLING: return k_onoff_vals[sh->settings.scrobbling];
         case UI_SETTING_APPEARANCE: return ui_theme_get(&sh->themes, sh->themes.active)->name;
         case UI_SETTING_LANGUAGE: return ui_locale_name();
         case UI_SETTING_ABOUT: return "RenewOS";
@@ -1326,7 +1326,7 @@ static const struct ui_symbol *panel_icon(const char *name) {
         {"Volume Curve", &sf_sound_check},
         {"Sound Check", &sf_sound_check}, {"Radio Regions", &sf_radio},
         {"Sort By", &sf_sort}, {"Legal", &sf_legal}, {"Reset Settings", &sf_reset},
-        {"CFW Info", &sf_info}, {"USB Mode", &sf_usb}, {"USB Debug", &sf_usb},
+        {"RenewOS Info", &sf_info}, {"USB Mode", &sf_usb}, {"USB Debug", &sf_usb},
         {"Sorting", &sf_sort}, {"Playback Log", &sf_scrobble}
     };
     for (unsigned n = 0; n < sizeof icons / sizeof icons[0]; ++n)
@@ -1384,6 +1384,27 @@ static void render_panel(const ui_shell_t *sh, ui_fb_t *fb, const ui_nav_frame_t
     }
 }
 
+/* The browser stores decade names like "1980s" in its stable playlist
+ * index. Format only the displayed name, using the current language. */
+static const char *playlist_label(const ui_playlist_t *playlist) {
+    const char *name = playlist->name;
+    if (playlist->path) return name;
+    if (*name < '0' || *name > '9') return ui_tr(name);
+    unsigned year = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (name[i] < '0' || name[i] > '9') return name;
+        year = year * 10 + (name[i] - '0');
+    }
+    if (name[4] != 's' || name[5]) return name;
+    static char label[64];
+#if __STDC_HOSTED__
+    snprintf(label, sizeof label, ui_tr("%us"), year);
+#else
+    rv_format(label, sizeof label, ui_tr("%us"), year);
+#endif
+    return label;
+}
+
 static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t *fb,
                           ui_index_t tracks, int idx, int row_y, int height, int scrollbar,
                           const palette_t *c) {
@@ -1417,12 +1438,12 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x - w - 10,
                                   ink.primary, ui_tr(item->label));
         }
-    } else if (f->screen == UI_SCREEN_CHOICE || f->screen == UI_SCREEN_EXTENSIONS) {
+    } else if (f->screen == UI_SCREEN_CHOICE || f->screen == UI_SCREEN_SYSTEM) {
         const char *label = f->screen == UI_SCREEN_CHOICE ? choices[f->context_idx].labels[idx]
-                                                          : sh->settings.extension_label(idx);
+                                                          : sh->settings.system_label(idx);
         if (!label) return;
         int x = UI_TEXT_ROW_TEXT_X;
-        if (f->screen == UI_SCREEN_EXTENSIONS) {
+        if (f->screen == UI_SCREEN_SYSTEM) {
             const struct ui_symbol *icon = panel_icon(label);
             x = draw_menu_icon(fb, icon, center, ink.accent);
             if (icon != &sf_extensions) label = ui_tr(label);
@@ -1451,8 +1472,11 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             int label_w = ui_font_measure(UI_FONT_16, label);
             available -= 10;
             int budget = available - (label_w < 104 ? label_w : 104);
+            if (f->screen != UI_SCREEN_SETTINGS || idx != UI_SETTING_APPEARANCE ||
+                sh->themes.active < UI_THEME_LANDSCAPE)
+                val = ui_tr(val);
             int val_w = ui_font_draw_right(fb, UI_FONT_16, UI_TEXT_ROW_VAL_RX, ty, budget,
-                                           ink.secondary, ui_tr(val));
+                                           ink.secondary, val);
             available -= val_w;
         }
         ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, available, ink.primary, label);
@@ -1491,8 +1515,7 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
         else if (f->screen == UI_SCREEN_ALBUM_ARTISTS) label = sh->lib->album_artists[idx];
         else if (f->screen == UI_SCREEN_GENRES) label = sh->lib->genres[idx].name;
         else if (f->screen == UI_SCREEN_PLAYLISTS) {
-            const ui_playlist_t *playlist = &sh->lib->playlists[idx];
-            label = playlist->path ? playlist->name : ui_tr(playlist->name);
+            label = playlist_label(&sh->lib->playlists[idx]);
         }
 
         ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, ink.primary, label);
@@ -2185,7 +2208,7 @@ void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb) {
         case UI_SCREEN_CLICK_WHEEL:
         case UI_SCREEN_BUTTON_SHORTCUTS:
         case UI_SCREEN_CHOICE:
-        case UI_SCREEN_EXTENSIONS:
+        case UI_SCREEN_SYSTEM:
         case UI_SCREEN_ARTISTS:
         case UI_SCREEN_ALBUM_ARTISTS:
         case UI_SCREEN_ALBUM_TRACKS:

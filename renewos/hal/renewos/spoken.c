@@ -22,7 +22,7 @@ static struct {
 static void close_shelf(void)
 {
     if (shelf.page == CHAPTERS) release_chapters();
-    if (shelf.files) rv_free(g_self, shelf.files);
+    if (shelf.files) rv_free(renew_shell->owner, shelf.files);
     memset(&shelf, 0, sizeof shelf);
 }
 
@@ -63,7 +63,7 @@ static int open_shelf(struct rv_panel *p, int podcast)
         int grouped = !podcast && !music_shell()->settings.books.flat;
         unsigned words = db->track_count + db->album_count + 1;
         if (grouped) words += db->album_artist_count + 1;
-        shelf.files = rv_alloc(g_self, words * sizeof *shelf.files);
+        shelf.files = rv_alloc(renew_shell->owner, words * sizeof *shelf.files);
         if (!shelf.files) return RV_PANEL_UNAVAILABLE;
         shelf.groups = shelf.files + db->track_count;
         if (grouped) shelf.authors = shelf.groups + db->album_count + 1;
@@ -165,12 +165,12 @@ uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected)
     const struct rdb_track *t = music_track(id);
     if (!(t->flags & RDB_TRACK_FLAG_AUDIOBOOK)) return NULL;
     const struct rdb_album *a = &db->albums[t->album_id];
-    uint16_t *ids = rv_alloc(g_self, a->track_count * sizeof *ids);
+    uint16_t *ids = rv_alloc(renew_shell->owner, a->track_count * sizeof *ids);
     if (!ids) return NULL;
     album_files(ids, a, base);
     unsigned at = sort_from(ids, a->track_count, id, 0);
     if (at == a->track_count) {
-        rv_free(g_self, ids);
+        rv_free(renew_shell->owner, ids);
         return NULL;
     }
     *count = a->track_count;
@@ -238,7 +238,7 @@ int spoken_play_from(unsigned id)
         uint16_t *ids = book_files(id, &count, &selected);
         if (!ids) return 0;
         int started = player_start_spoken(ids, count, selected);
-        rv_free(g_self, ids);
+        rv_free(renew_shell->owner, ids);
         return started;
     }
     struct rv_panel p;

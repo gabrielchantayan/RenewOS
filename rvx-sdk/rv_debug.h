@@ -39,7 +39,7 @@ struct rv_boot_transcript {
 };
 const struct rv_boot_transcript *(rv_debug_boot_log)(void);
 
-/* Turns the extension in /Reprise/Extensions/<file>.rvx on or off as Settings >
+/* Turns the extension in /RenewOS/Extensions/<file>.rvx on or off as Settings >
  * Extensions does. UI task. Returns RV_UNSUPPORTED on a core that does not
  * turn extensions on and off while it runs. */
 int (rv_debug_set_enabled)(const char *file, int enabled);

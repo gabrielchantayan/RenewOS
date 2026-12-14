@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "192 kHz'de 32-bit'e kadar kayıpsız mono ve stereo FLAC dosyalarını çalın, dosya içinde ileri veya geri sarın."

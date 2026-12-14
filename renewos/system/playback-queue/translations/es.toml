@@ -1,0 +1,23 @@
+up_next = "A continuación"
+play_next = "Reproducir a continuación"
+play_last = "Reproducir al final"
+clear_up_next = "Vaciar «A continuación»"
+no_upcoming_items = "No hay elementos pendientes"
+remove = "Quitar"
+file_info = "Información del archivo"
+up_next_in_music = "«A continuación» en Música"
+up_next_in_main_menu = "«A continuación» en el menú principal"
+
+[clear]
+label = "Vaciar"
+question = "¿Vaciar «A continuación»?"
+detail = "Se quitarán de la cola todos los elementos posteriores al actual."
+
+[browse]
+album = "Ver álbum"
+artist = "Ver artista"
+compilation = "Ver recopilatorio"
+
+["@manifest"]
+name = "Cola de reproducción"
+description = "Añade canciones, álbumes, artistas o episodios de pódcast a la cola con «Reproducir a continuación» o «Reproducir al final». Consulta y edita la cola en cualquier momento."

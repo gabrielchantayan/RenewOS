@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "rv_debug.h"
 #include "../osos.h"
+#include "../renew_layout.h"
 #include "../../rvx-sdk/osos-2.0.5.h"
 #include <stddef.h>
 
@@ -97,7 +98,7 @@ static volatile uint8_t finished;
 static uint8_t flushing;
 static volatile uint32_t busy;
 
-/* 8 KiB in-RAM log transcript flushed to /Reprise/boot_stage.txt at milestones. */
+/* 8 KiB in-RAM log transcript flushed to /RenewOS/boot_stage.txt at milestones. */
 static struct rv_boot_transcript transcript;
 
 const struct rv_boot_transcript *rv_debug_boot_log(void)
@@ -356,7 +357,8 @@ static void emit_line(const char *body)
 
     if (draw) {
         if (seq == 0u) {
-            render_strip("RENEWOS LIVE BOOT LOG (PREV=SAFE/RESCAN)", COL_HDR_BG, COL_FG, COL_ACCENT);
+            render_strip("RENEWOS BOOT  PREV=SAFE  PREV+CENTER=RECOVERY",
+                         COL_HDR_BG, COL_FG, COL_ACCENT);
             push_strip(0u);
         }
         unsigned slot = seq % MAX_ROWS;
@@ -429,7 +431,7 @@ static void write_snapshot(void)
         return;
     flushing = 1u;
     struct osos_path path;
-    osos_path_init(&path, "/Reprise/boot_stage.txt");
+    osos_path_init(&path, RENEW_ROOT "/boot_stage.txt");
     /* Legacy write-open overwrites the prefix without truncating. Only
      * discard the previous boot once; later snapshots grow monotonically. */
     static uint8_t written;

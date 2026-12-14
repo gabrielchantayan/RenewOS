@@ -1,0 +1,10 @@
+apps = "Apps"
+app_count_one = "%d App"
+app_count = "%d Apps"
+never_opened = "Nie geöffnet"
+opened_once = "Einmal geöffnet"
+opened_times = "%d-mal geöffnet"
+
+["@manifest"]
+name = "Homebrew"
+description = "Apps und Spiele aus /RenewOS/Apps und /RenewOS/Games unter „Extras“ ohne Apple-Signatur starten."

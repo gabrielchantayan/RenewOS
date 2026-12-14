@@ -4,7 +4,7 @@
  * Settings artwork: Cupertino Icons, see assets/LICENSE.cupertino-icons. */
 
 /* USB Debug. While Debugging is on, a plugged-in iPod stays in the UI and answers vendor
- * control requests on EP0 for `reprise debug`.
+ * control requests on EP0 for `renewos debug`.
  *
  * Disk mode: the OS disk client owns the volume from boot, and USB mass storage
  * asks it to yield before every command that needs the medium. Declining keeps
@@ -35,7 +35,7 @@
 #define MAX_TRANSFER FILE_TRANSFER
 #define INFO_BYTES 64
 #define INFO_DISK_MODE 1 /* INFO flags: a computer may mount the iPod */
-#define INFO_FILES 2 /* staged uploads, readback and bootstrap retirement */
+#define INFO_FILES 2 /* staged uploads and readback */
 #define INFO_RESET_CHECK 4 /* physical Hold/button preflight on the UI task */
 #define INFO_FILE_PROGRESS 8 /* BUSY COMMIT reports phase and local bytes */
 #define INFO_BOOT_LOG 16 /* stable prefix includes post-USB imports */

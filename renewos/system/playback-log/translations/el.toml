@@ -1,0 +1,72 @@
+playback_log = "Καταγραφή αναπαραγωγής"
+save_your_listening_history = "Αποθηκεύστε το ιστορικό ακρόασης"
+enabled = "Ενεργό"
+columns = "Στήλες"
+last_column = "%s (διατήρηση ενός)"
+column_order = "Σειρά στηλών"
+podcasts = "Πόντκαστ"
+
+[format]
+label = "Μορφή"
+scrobbler = "Scrobbler"
+detailed = "Αναλυτική"
+both = "Και τα δύο"
+
+[format_caption]
+scrobbler = "Αρχείο καταγραφής Scrobbler για το Last.fm"
+detailed = "Αναφορά με δικές σας στήλες"
+both = "Αρχείο καταγραφής Scrobbler και αναφορά"
+
+[file_type]
+label = "Τύπος αρχείου"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Αναφορά με διαχωριστικό στηλοθέτη"
+csv = "Αναφορά με διαχωριστικό κόμμα"
+
+[order]
+moving = "Μετακίνηση"
+reset = "Επαναφορά σειράς"
+custom = "Προσαρμοσμένη σειρά"
+standard = "Τυπική σειρά"
+
+[columns_caption]
+all = "Όλες οι στήλες"
+one = "1 στήλη"
+n = "%u στήλες"
+
+[column]
+title = "Τίτλος"
+composer = "Συνθέτης"
+genre = "Είδος"
+track_number = "Αριθμός κομματιού"
+disc_number = "Αριθμός δίσκου"
+rating = "Βαθμολογία"
+length = "Διάρκεια"
+bit_rate = "Ρυθμός μετάδοσης"
+sample_rate = "Ρυθμός δειγματοληψίας"
+persistent_id = "Μόνιμο αναγνωριστικό"
+start_time = "Ώρα έναρξης"
+end_time = "Ώρα λήξης"
+start_time_utc = "Ώρα έναρξης (UTC)"
+end_time_utc = "Ώρα λήξης (UTC)"
+time_zone = "Ζώνη ώρας"
+session = "Συνεδρία"
+time_listened = "Χρόνος ακρόασης"
+percent_listened = "Ποσοστό ακρόασης"
+stop_position = "Θέση διακοπής"
+how_it_ended = "Τρόπος λήξης"
+counted_as = "Μετρήθηκε ως"
+play_count = "Πλήθος αναπαραγωγών"
+skip_count = "Πλήθος παραλείψεων"
+shuffle = "Τυχαία σειρά"
+repeat = "Επανάληψη"
+queue_position = "Θέση στην ουρά"
+queue_length = "Μήκος ουράς"
+row_version = "Έκδοση γραμμής"
+
+["@manifest"]
+name = "Καταγραφή αναπαραγωγής"
+description = "Δημιουργήστε ένα αρχείο καταγραφής Scrobbler και αναλυτικές αναφορές για όσα ακούτε."

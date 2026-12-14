@@ -1,0 +1,7 @@
+album_artists = "アルバムアーティスト"
+album_artists_in_music = "ミュージックにアルバムアーティストを表示"
+album_artists_in_main_menu = "メインメニューにアルバムアーティストを表示"
+
+["@manifest"]
+name = "アルバムアーティスト"
+description = "ミュージックまたはメインメニューから、アルバムアーティスト別にライブラリを閲覧できます。未設定の場合はアーティストを使います。"

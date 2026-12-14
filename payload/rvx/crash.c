@@ -88,7 +88,8 @@ int rvx_crash_owner(const struct panic_frame *f, struct cfw_crash_owner *out)
     if (!p)
         return 0;
     *out = (struct cfw_crash_owner){0};
-    out->hash = p->owner;
+    /* A system failure belongs to the firmware, not the quarantine list. */
+    out->hash = p->system ? 0 : p->owner;
     out->size = p->bytes;
     out->content = p->hash;
     copy_text(out->id, p->id, sizeof out->id);
@@ -113,7 +114,7 @@ void rvx_quarantine(void)
     unsigned count = cfw_store_get(CFW_STORE_CRASHED, marks, sizeof marks) / sizeof *marks;
     for (unsigned i = 0; i < count; i++) {
         Pkg *p = rvx_packages;
-        while (p && (p->owner != marks[i].hash || p->bytes != marks[i].size ||
+        while (p && (p->system || p->owner != marks[i].hash || p->bytes != marks[i].size ||
                      p->hash != marks[i].content))
             p = p->next;
         if (p) {

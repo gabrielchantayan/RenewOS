@@ -1,0 +1,7 @@
+album_artists = "专辑艺人"
+album_artists_in_music = "在“音乐”中显示专辑艺人"
+album_artists_in_main_menu = "在主菜单中显示专辑艺人"
+
+["@manifest"]
+name = "专辑艺人"
+description = "从“音乐”或主菜单按专辑艺人浏览资料库。未指定专辑艺人时，按艺人浏览。"

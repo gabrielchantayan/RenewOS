@@ -1,0 +1,10 @@
+apps = "Aplikace"
+app_count_one = "%d aplikace"
+app_count = "Počet aplikací: %d"
+never_opened = "Nikdy neotevřeno"
+opened_once = "Otevřeno jednou"
+opened_times = "Otevřeno %d×"
+
+["@manifest"]
+name = "Neoficiální aplikace"
+description = "V nabídce Doplňky můžete bez podpisu Apple spouštět aplikace a hry ze složek /RenewOS/Apps a /RenewOS/Games."

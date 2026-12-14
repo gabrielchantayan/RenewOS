@@ -117,7 +117,7 @@ def replay(elf, disk, nor, uploads, mode=1, interrupt=False, header_cut=False):
                         g.remove(point)
 
                     stop_at("main")
-                    path, data = uploads[0] if uploads else ("/Reprise", b"")
+                    path, data = uploads[0] if uploads else ("/RenewOS", b"")
                     if mode == 1 and more(0, len(uploads)):
                         mode |= MORE_FILES
                     g.write(symbols["upload_config"], config(path, data, mode))
@@ -170,6 +170,9 @@ if __name__ == "__main__":
     parser.add_argument("--nor", type=Path, default=ROOT / "inputs/nor.bin")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--inspect", action="store_true")
+    mode.add_argument("--prepare-install", action="store_true")
+    mode.add_argument("--restore-previous", action="store_true")
+    mode.add_argument("--legacy-remove", action="store_true")
     mode.add_argument(
         "--remove", action="store_true", help="delete the installation, upload nothing"
     )
@@ -182,7 +185,20 @@ if __name__ == "__main__":
         help="cut between alternate and primary HFS+ header writes",
     )
     a = parser.parse_args()
-    if not a.files and not (a.inspect or a.remove):
+    storage = (
+        2
+        if a.inspect
+        else 3
+        if a.remove
+        else 8
+        if a.prepare_install
+        else 9
+        if a.restore_previous
+        else 10
+        if a.legacy_remove
+        else 0
+    )
+    if not a.files and not storage:
         parser.error("name at least one file to upload")
     with a.disk.open("rb") as source, a.output.open("xb") as target:
         shutil.copyfileobj(source, target)
@@ -195,7 +211,7 @@ if __name__ == "__main__":
         a.output,
         a.nor,
         items,
-        2 if a.inspect else 3 if a.remove else 1,
+        storage or 1,
         a.interrupt,
         a.interrupt_before_header,
     )

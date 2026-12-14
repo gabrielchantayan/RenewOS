@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "Veszteségmentes monó és sztereó FLAC-fájlok lejátszása akár 32 bites felbontással, 192 kHz-en, előre- és visszatekeréssel."

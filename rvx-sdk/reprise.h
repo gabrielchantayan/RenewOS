@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 
-/* What the RepriseOS core exports as the library `reprise` (reprise.toml).
+/* What the RenewOS core exports as the library `reprise` (reprise.toml).
  * The core answers the id itself. List it under `[libraries] optional`. The
  * extension then also runs on other cores. These functions are NULL there.
  * Call them through RV_OPTIONAL or test them first. */
@@ -14,7 +14,7 @@
 uint32_t (reprise_legacy_preference)(uint32_t key, void *data, uint32_t capacity);
 
 /* Whether an installed extension runs, or why it stopped. The core reads
- * every .rvx file in /Reprise/Extensions and /Revola/Extensions at boot. It
+ * every .rvx file in /RenewOS/Extensions at normal boot. It
  * starts them in path order. One it has yet to start reads as RUNNING. A file
  * it refuses has no manifest. Its category is NONE, its kind is EXTENSION, it
  * has a path and at most an id, and its state is NO_MEMORY or one from
@@ -30,7 +30,7 @@ enum reprise_extension_state {
     REPRISE_EXTENSION_FAILED,        /* any other load failure */
     REPRISE_EXTENSION_CRASHED,       /* reserved: skipped after a crash */
     REPRISE_EXTENSION_INCOMPATIBLE,  /* packed for another API layout or firmware */
-    REPRISE_EXTENSION_TOO_NEW,       /* needs a newer RepriseOS */
+    REPRISE_EXTENSION_TOO_NEW,       /* needs a newer RenewOS */
     REPRISE_EXTENSION_UNREADABLE,    /* damaged, or a manifest the core refuses */
     REPRISE_EXTENSION_DUPLICATE,     /* an earlier file has the same id */
 };
@@ -59,7 +59,7 @@ enum reprise_extension_kind {
  * manifest text the extension leaves out is "", as are all manifest texts of
  * a refused file. */
 struct reprise_extension {
-    const char *path; /* "/Reprise/Extensions/balance.rvx" */
+    const char *path; /* "/RenewOS/Extensions/balance.rvx" */
     const char *id, *name, *version, *author, *description, *note;
     uint8_t category;  /* reprise_extension_category, 255 past a byte */
     uint8_t stability; /* 0 unset, 1 alpha, 2 beta, 3 stable */

@@ -1,6 +1,6 @@
 # eApp SDK
 
-The SDK for games and apps that run on an iPod Classic under RepriseOS. An app is a flat image. Its code, data and bss fit in 1 MiB. The host calls its `frame` callback once per frame. A package is that image, a `Manifest.plist` and a 55 x 55 icon in one folder. The Homebrew extension lists packages from `/Reprise/Games/<id>/` and `/Reprise/Apps/<id>/` under Extras.
+The SDK for games and apps that run on an iPod Classic under RenewOS. An app is a flat image. Its code, data and bss fit in 1 MiB. The host calls its `frame` callback once per frame. A package is that image, a `Manifest.plist` and a 55 x 55 icon in one folder. The Homebrew extension lists packages from `/RenewOS/Games/<id>/` and `/RenewOS/Apps/<id>/` under Extras.
 
 | Page | Contents |
 |---|---|
@@ -63,7 +63,7 @@ include $(SDK)/eapp.mk
 make SDK=/path/to/eapp-sdk
 ```
 
-`build/hello/` is the package. Copy it to `/Reprise/Games/hello/` on the iPod.
+`build/hello/` is the package. Copy it to `/RenewOS/Games/hello/` on the iPod.
 
 ## Examples
 

@@ -1,0 +1,23 @@
+custom_eq = "Własny EQ"
+edit_eq = "Edytuj EQ"
+profile = "Profil EQ"
+earbuds = "Douszne"
+in_ear = "Dokanałowe"
+over_ear = "Wokółuszne"
+active = "Aktywne"
+adjust_your_sound = "Dostosuj brzmienie"
+gain = "Wzmocnienie"
+frequency = "Częstotliwość"
+q = "Q"
+auto_precut = "Autom. tłumienie wstępne"
+eq_response = "Charakterystyka EQ"
+
+[type]
+label = "Typ"
+peaking = "Szczytowy"
+low_shelf = "Filtr półkowy basów"
+high_shelf = "Filtr półkowy sopranów"
+
+["@manifest"]
+name = "Korektor"
+description = "Zapobiega zniekształceniom dźwięku przy korzystaniu z gotowych ustawień EQ i dodaje własny profil z pięcioma regulowanymi pasmami."

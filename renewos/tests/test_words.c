@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static ui_shell_t shell;
 static uint32_t elapsed;
 static int allocations, handles;
@@ -23,15 +23,15 @@ static struct fixture {
     uint32_t size, at;
 } audio, sidecar;
 
-void *rv_alloc(rv_extension_handle self, uint32_t n)
+void *rv_alloc(renew_owner self, uint32_t n)
 {
-    assert(self == g_self && n);
+    assert(self == renew_shell->owner && n);
     allocations++;
     return malloc(n);
 }
-void rv_free(rv_extension_handle self, void *p)
+void rv_free(renew_owner self, void *p)
 {
-    assert(self == g_self && p && allocations > 0);
+    assert(self == renew_shell->owner && p && allocations > 0);
     allocations--;
     free(p);
 }

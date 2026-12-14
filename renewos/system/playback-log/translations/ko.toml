@@ -1,0 +1,72 @@
+playback_log = "재생 로그"
+save_your_listening_history = "청취 기록 저장"
+enabled = "활성화"
+columns = "열"
+last_column = "%s(하나는 유지)"
+column_order = "열 순서"
+podcasts = "팟캐스트"
+
+[format]
+label = "포맷"
+scrobbler = "스크로블러"
+detailed = "상세"
+both = "둘 다"
+
+[format_caption]
+scrobbler = "Last.fm용 스크로블러 로그"
+detailed = "선택한 열로 구성된 보고서"
+both = "스크로블러 로그 및 보고서"
+
+[file_type]
+label = "파일 유형"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "탭으로 구분된 보고서"
+csv = "쉼표로 구분된 보고서"
+
+[order]
+moving = "이동 중"
+reset = "순서 재설정"
+custom = "사용자 설정 순서"
+standard = "기본 순서"
+
+[columns_caption]
+all = "모든 열"
+one = "열 1개"
+n = "열 %u개"
+
+[column]
+title = "제목"
+composer = "작곡가"
+genre = "장르"
+track_number = "트랙 번호"
+disc_number = "디스크 번호"
+rating = "별점"
+length = "길이"
+bit_rate = "비트 전송률"
+sample_rate = "샘플링 레이트"
+persistent_id = "영구 ID"
+start_time = "시작 시간"
+end_time = "종료 시간"
+start_time_utc = "시작 시간(UTC)"
+end_time_utc = "종료 시간(UTC)"
+time_zone = "시간대"
+session = "세션"
+time_listened = "들은 시간"
+percent_listened = "들은 비율"
+stop_position = "정지 위치"
+how_it_ended = "종료 사유"
+counted_as = "집계 유형"
+play_count = "재생 횟수"
+skip_count = "건너뛴 횟수"
+shuffle = "임의 재생"
+repeat = "반복 재생"
+queue_position = "대기열 위치"
+queue_length = "대기열 길이"
+row_version = "행 버전"
+
+["@manifest"]
+name = "재생 로그"
+description = "재생한 항목의 스크로블러 로그와 상세 청취 보고서를 작성합니다."

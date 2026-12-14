@@ -1,0 +1,7 @@
+apps = "Apps"
+app_count_one = "%d App"
+app_count = "%d Apps"
+never_opened = "Never Opened"
+opened_once = "Opened Once"
+# Apple formats this text: translations keep one plain %d
+opened_times = "Opened %d Times"

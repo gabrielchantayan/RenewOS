@@ -1,0 +1,66 @@
+# The Classic look: the colours every theme starts from, and the built-in
+# accents.
+#
+# The light colours are Apple's own. The Appearance extension finds these
+# colours in what the stock screens draw and swaps in the theme's colours, so
+# they must stay Apple's.
+#
+# The dark colours come from the core's former payload/dark_mode.c (01c89f6)
+# by lgreitis and Alex Ball (alexballvideos-netizen).
+#
+# Derived roles and slots left out are computed; docs/authoring.md lists how.
+# themes/classic compiles them into the classic asset of the Appearance
+# extension.
+
+[light.colors]
+background = "#ffffff"
+text = "#000000"
+accent_fill = "#236cc5"
+accent_text = "#3185d0"
+on_accent = "#ffffff"
+selection = "#236cc5"
+cover_border = "#7e8183"
+icon_tint = "#3185d0"
+
+[dark.colors]
+background = "#181818"
+text = "#e8e8e8"
+accent_fill = "#00a1ff"
+accent_text = "#00a1ff"
+on_accent = "#ffffff"
+selection = "#00a1ff"
+cover_border = "#383838"
+icon_tint = "#00a1ff"
+
+# Each accent but Mono sets accent_fill and accent_text. selection takes the
+# fill and icon_tint the text.
+# Light text has a contrast of at least 5:1 on white. Dark text has 6:1 on the
+# dark background. Fills have 4.5:1 under white labels. Yellow's fill and
+# light text are brighter. Yellow sets a lighter selection bar of its own.
+# Blue is Classic's own accent.
+# Mono takes each theme's text colour. Its selected labels take the background.
+# Its bar is a title bar of the other appearance: Classic dark's in light,
+# Classic light's in dark. Under flat_selection it is the text colour.
+[light.accents]
+blue = { accent_fill = "#236cc5", accent_text = "#3185d0" }
+purple = { accent_fill = "#8944ab", accent_text = "#8944ab" }
+pink = { accent_fill = "#c41e56", accent_text = "#c41e56" }
+red = { accent_fill = "#d02028", accent_text = "#d02028" }
+orange = { accent_fill = "#b84800", accent_text = "#b84800" }
+green = { accent_fill = "#397e19", accent_text = "#397e19" }
+teal = { accent_fill = "#007378", accent_text = "#007378" }
+yellow = { accent_fill = "#ffb800", accent_text = "#bb8600", selection_start = "#e89f08", selection_end = "#a77d03", selection_top_line = "#f4d087" }
+graphite = { accent_fill = "#5c6066", accent_text = "#5c6066" }
+mono = { selection_start = "#2f2f2f", selection_end = "#1d1d1d", selection_top_line = "#828282" }
+
+[dark.accents]
+blue = { accent_fill = "#00a1ff", accent_text = "#00a1ff" }
+purple = { accent_fill = "#964ebc", accent_text = "#da8fff" }
+pink = { accent_fill = "#ce2660", accent_text = "#ff6491" }
+red = { accent_fill = "#d42830", accent_text = "#ff6961" }
+orange = { accent_fill = "#be4c00", accent_text = "#ff9f0a" }
+green = { accent_fill = "#3d861b", accent_text = "#5fd12a" }
+teal = { accent_fill = "#00787d", accent_text = "#40d2d7" }
+yellow = { accent_fill = "#ffb800", accent_text = "#ffb800", selection_start = "#e89f08", selection_end = "#a77d03", selection_top_line = "#f4d087" }
+graphite = { accent_fill = "#64686e", accent_text = "#bec2c8" }
+mono = { selection_start = "#fcfcfc", selection_end = "#a4a4a4", selection_top_line = "#ffffff" }

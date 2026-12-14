@@ -916,13 +916,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "reprise-bundle"
-version = "0.3.4"
+name = "renewos-bundle"
+version = "0.4.0"
 dependencies = [
  "ed25519-dalek",
  "mu_uefi_decompress",
  "plist",
- "reprise-device",
+ "renewos-device",
  "reqwest",
  "semver",
  "serde",
@@ -934,22 +934,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "reprise-cli"
-version = "0.3.6"
+name = "renewos-cli"
+version = "0.4.0"
 dependencies = [
  "libc",
- "reprise-bundle",
- "reprise-device",
+ "renewos-bundle",
+ "renewos-device",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "reprise-device"
-version = "0.3.4"
+name = "renewos-device"
+version = "0.4.0"
 dependencies = [
  "core-foundation",
  "core-foundation-sys",
+ "crc32fast",
  "getrandom 0.3.4",
  "libc",
  "rusb",

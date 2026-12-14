@@ -1,0 +1,72 @@
+playback_log = "Toistoloki"
+save_your_listening_history = "Tallenna kuunteluhistoria"
+enabled = "Käytössä"
+columns = "Sarakkeet"
+last_column = "%s (säilytä yksi)"
+column_order = "Sarakejärjestys"
+podcasts = "Podcastit"
+
+[format]
+label = "Muoto"
+scrobbler = "Skrobblaaja"
+detailed = "Yksityiskohtainen"
+both = "Molemmat"
+
+[format_caption]
+scrobbler = "Kuunteluloki Last.fm-palveluun"
+detailed = "Raportti valituilla sarakkeilla"
+both = "Kuunteluloki ja raportti"
+
+[file_type]
+label = "Tiedostotyyppi"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Sarkaineroteltu raportti"
+csv = "Pilkkueroteltu raportti"
+
+[order]
+moving = "Siirretään"
+reset = "Nollaa järjestys"
+custom = "Oma järjestys"
+standard = "Oletusjärjestys"
+
+[columns_caption]
+all = "Kaikki sarakkeet"
+one = "1 sarake"
+n = "%u saraketta"
+
+[column]
+title = "Nimi"
+composer = "Säveltäjä"
+genre = "Tyylilaji"
+track_number = "Raidan numero"
+disc_number = "Levyn numero"
+rating = "Arvio"
+length = "Kesto"
+bit_rate = "Bittinopeus"
+sample_rate = "Näytteenottotaajuus"
+persistent_id = "Pysyvä tunniste"
+start_time = "Aloitusaika"
+end_time = "Lopetusaika"
+start_time_utc = "Aloitusaika (UTC)"
+end_time_utc = "Lopetusaika (UTC)"
+time_zone = "Aikavyöhyke"
+session = "Istunto"
+time_listened = "Kuunteluaika"
+percent_listened = "Kuunneltu osuus"
+stop_position = "Pysäytyskohta"
+how_it_ended = "Päättymissyy"
+counted_as = "Kirjaustapa"
+play_count = "Toistokerrat"
+skip_count = "Ohituskerrat"
+shuffle = "Sekoitus"
+repeat = "Kertaus"
+queue_position = "Paikka jonossa"
+queue_length = "Jonon pituus"
+row_version = "Rivin versio"
+
+["@manifest"]
+name = "Toistoloki"
+description = "Tallenna kuunteluloki ja yksityiskohtaiset raportit kuuntelemastasi sisällöstä."

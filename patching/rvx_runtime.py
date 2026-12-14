@@ -38,6 +38,7 @@ def build_trailer(source, directory, resident, prefix, jobs, defines=()):
         path for path in (source / "rvx").glob("*.c") if path.name != "gate.c"
     )
 
+    sources.append(source.parent / "renewos/core/startup.c")
     sources.append(source.parent / "rvx-sdk/rv_libc.c")
     rvx_exports.write(directory)
 

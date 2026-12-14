@@ -1,0 +1,23 @@
+up_next = "Hierna"
+play_next = "Speel hierna af"
+play_last = "Speel als laatste af"
+clear_up_next = "Wis 'Hierna'"
+no_upcoming_items = "Geen volgende onderdelen"
+remove = "Verwijder"
+file_info = "Bestandsinfo"
+up_next_in_music = "'Hierna' in Muziek"
+up_next_in_main_menu = "'Hierna' in hoofdmenu"
+
+[clear]
+label = "Wis"
+question = "'Hierna' wissen?"
+detail = "Alle onderdelen na het huidige onderdeel worden uit de wachtrij verwijderd."
+
+[browse]
+album = "Bekijk album"
+artist = "Bekijk artiest"
+compilation = "Bekijk verzamelalbum"
+
+["@manifest"]
+name = "Afspeelwachtrij"
+description = "Zet nummers, albums, artiesten of podcastafleveringen in de wachtrij met 'Speel hierna af' of 'Speel als laatste af'. Je kunt de wachtrij altijd bekijken en wijzigen."

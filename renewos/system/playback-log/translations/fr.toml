@@ -1,0 +1,72 @@
+playback_log = "Journal de lecture"
+save_your_listening_history = "Enregistrer l’historique d’écoute"
+enabled = "Activé"
+columns = "Colonnes"
+last_column = "%s (en garder un)"
+column_order = "Ordre des colonnes"
+podcasts = "Podcasts"
+
+[format]
+label = "Format"
+scrobbler = "Scrobbler"
+detailed = "Détaillé"
+both = "Les deux"
+
+[format_caption]
+scrobbler = "Journal d’écoute pour Last.fm"
+detailed = "Rapport avec vos colonnes"
+both = "Journal d’écoute et rapport"
+
+[file_type]
+label = "Type de fichier"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Rapport séparé par des tabulations"
+csv = "Rapport séparé par des virgules"
+
+[order]
+moving = "Déplacement"
+reset = "Réinitialiser l’ordre"
+custom = "Ordre personnalisé"
+standard = "Ordre standard"
+
+[columns_caption]
+all = "Toutes les colonnes"
+one = "1 colonne"
+n = "%u colonnes"
+
+[column]
+title = "Titre"
+composer = "Compositeur"
+genre = "Genre"
+track_number = "N° de piste"
+disc_number = "N° de disque"
+rating = "Note"
+length = "Durée"
+bit_rate = "Débit"
+sample_rate = "Fréquence d’échantillonnage"
+persistent_id = "Identifiant permanent"
+start_time = "Heure de début"
+end_time = "Heure de fin"
+start_time_utc = "Heure de début (UTC)"
+end_time_utc = "Heure de fin (UTC)"
+time_zone = "Fuseau horaire"
+session = "Session"
+time_listened = "Durée d’écoute"
+percent_listened = "Pourcentage écouté"
+stop_position = "Position d’arrêt"
+how_it_ended = "Motif de fin"
+counted_as = "Compté comme"
+play_count = "Nombre de lectures"
+skip_count = "Nombre de sauts"
+shuffle = "Aléatoire"
+repeat = "Répéter"
+queue_position = "Position dans la file"
+queue_length = "Longueur de la file"
+row_version = "Version de la ligne"
+
+["@manifest"]
+name = "Journal de lecture"
+description = "Créez un journal d’écoute pour Last.fm et des rapports détaillés sur vos écoutes."

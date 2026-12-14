@@ -1,0 +1,72 @@
+playback_log = "播放日志"
+save_your_listening_history = "保存收听历史"
+enabled = "已启用"
+columns = "列"
+last_column = "%s（保留一个）"
+column_order = "列顺序"
+podcasts = "播客"
+
+[format]
+label = "格式"
+scrobbler = "听歌记录器"
+detailed = "详细"
+both = "两者都选"
+
+[format_caption]
+scrobbler = "Last.fm 听歌记录日志"
+detailed = "自定义列报告"
+both = "听歌记录日志和报告"
+
+[file_type]
+label = "文件类型"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "制表符分隔的报告"
+csv = "逗号分隔的报告"
+
+[order]
+moving = "正在移动"
+reset = "还原顺序"
+custom = "自定顺序"
+standard = "标准顺序"
+
+[columns_caption]
+all = "所有列"
+one = "1 列"
+n = "%u 列"
+
+[column]
+title = "标题"
+composer = "作曲者"
+genre = "音乐类型"
+track_number = "音轨编号"
+disc_number = "光盘编号"
+rating = "评分"
+length = "时长"
+bit_rate = "比特率"
+sample_rate = "采样率"
+persistent_id = "永久 ID"
+start_time = "开始时间"
+end_time = "结束时间"
+start_time_utc = "开始时间 (UTC)"
+end_time_utc = "结束时间 (UTC)"
+time_zone = "时区"
+session = "会话"
+time_listened = "已听时长"
+percent_listened = "已听百分比"
+stop_position = "停止位置"
+how_it_ended = "结束方式"
+counted_as = "计入类别"
+play_count = "播放次数"
+skip_count = "跳过次数"
+shuffle = "随机播放"
+repeat = "重复播放"
+queue_position = "队列位置"
+queue_length = "队列长度"
+row_version = "行版本"
+
+["@manifest"]
+name = "播放日志"
+description = "根据播放内容生成听歌记录日志和详细的收听报告。"

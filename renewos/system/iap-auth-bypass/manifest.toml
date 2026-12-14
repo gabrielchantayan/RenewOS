@@ -1,0 +1,14 @@
+id = "iap-auth-bypass"
+name = "iAP Auth Bypass"
+description = "Let accessories use authentication-gated iAP commands without an Apple authentication chip."
+version = "0.2.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+category = "system"
+
+[[module]]
+name = "main"
+trigger = "always"

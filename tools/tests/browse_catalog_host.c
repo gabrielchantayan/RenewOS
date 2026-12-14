@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Native record and extension-folder adapters for the actual RDB builder. */
+/* Native record and RenewOS data-folder adapters for the actual RDB builder. */
 #include "catalog.h"
 #include "osos-2.0.5.h"
 #include "rv_libc.h"

@@ -1,0 +1,7 @@
+album_artists = "Albumin artistit"
+album_artists_in_music = "Albumin artistit Musiikki-valikossa"
+album_artists_in_main_menu = "Albumin artistit päävalikossa"
+
+["@manifest"]
+name = "Albumin artistit"
+description = "Selaa kirjastoa Musiikki-valikosta tai päävalikosta albumin artistin mukaan. Jos tieto puuttuu, käytetään kappaleen artistia."

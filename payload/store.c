@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "store.h"
 #include "preferences.h"
+#include "native/bindings.h"
+#include "renew_layout.h"
 
 /* File words: magic, version, total bytes, FNV-1a of the record bytes, then records
  * of key, size and data padded to a word. Unknown records survive a rewrite, so
@@ -12,8 +14,10 @@ enum {
     CAPACITY = 128, /* words; the known records use well under half */
 };
 
-static const char file[] = "iPod_Control\\Device\\CFWPreferences";
-static const char backup[] = "iPod_Control\\Device\\CFWPreferences.bak";
+#define SETTINGS_DIR RENEW_DATA "/Settings"
+#define LEGACY_STORE "iPod_Control\\Device\\CFWPreferences"
+static const char file[] = SETTINGS_DIR "/CFWPreferences";
+static const char backup[] = SETTINGS_DIR "/CFWPreferences.bak";
 static uint32_t store[CAPACITY];
 static int dirty, migrating, blocked;
 
@@ -66,16 +70,24 @@ static int read_store(const char *name, uint32_t *record)
 
 void cfw_store_load(void)
 {
+    typedef int (*mkdir_fn)(const char *, uint32_t);
+    ((mkdir_fn)OSOS_DIRECTORY_CREATE_WITH_PARENTS)(SETTINGS_DIR, 0);
+
+    /* The old store is read-only. Prefer either valid RenewOS copy, even an
+     * empty store after Reset All Settings. Retry a torn first import at boot;
+     * never persist defaults or an older copy after a transient read error. */
+    static const char *const sources[] = {file, backup, LEGACY_STORE, LEGACY_STORE ".bak"};
     dirty = migrating = blocked = 0;
-    int status = read_store(file, store);
-    if (status == CFW_PREFERENCES_OK)
-        return;
-    blocked = status == CFW_PREFERENCES_IO_ERROR;
-    status = read_store(backup, store);
-    blocked |= status == CFW_PREFERENCES_IO_ERROR;
-    if (status == CFW_PREFERENCES_OK) {
-        dirty = 1;
-        return;
+    for (unsigned i = 0; i < sizeof sources / sizeof *sources; i++) {
+        int status = read_store(sources[i], store);
+        if (status == CFW_PREFERENCES_OK) {
+            dirty = i != 0;
+            migrating = i >= 2;
+            return;
+        }
+        blocked |= status == CFW_PREFERENCES_IO_ERROR;
+        if (i == 1 && blocked)
+            break;
     }
     store[0] = MAGIC;
     store[1] = VERSION;

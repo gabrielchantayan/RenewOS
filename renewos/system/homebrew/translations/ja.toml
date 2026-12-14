@@ -1,0 +1,10 @@
+apps = "アプリ"
+app_count_one = "アプリ%d個"
+app_count = "アプリ%d個"
+never_opened = "未起動"
+opened_once = "起動回数：1回"
+opened_times = "起動回数：%d回"
+
+["@manifest"]
+name = "自作アプリ"
+description = "「エクストラ」から /RenewOS/Apps と /RenewOS/Games 内のアプリやゲームをAppleの署名なしで起動できます。"

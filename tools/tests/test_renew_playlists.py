@@ -132,6 +132,6 @@ class PlaylistTests(unittest.TestCase):
             playlists.import_files(self.ipod, [self.seed])
         other = self.host / "redirected"
         other.mkdir()
-        (other / "Reprise").symlink_to(self.ipod / "Reprise", target_is_directory=True)
+        (other / "RenewOS").symlink_to(self.ipod / "RenewOS", target_is_directory=True)
         with self.assertRaises(ValueError):
             playlists.import_files(other, [self.seed])

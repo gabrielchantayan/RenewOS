@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Build a RenewOS palette or font. Copy the result into
-/Reprise/Data/Extensions/renewos/Styles/ on the iPod, then eject.
+/RenewOS/Data/Styles/ on the iPod, then eject.
 
   python3 tools/build_renew_style.py palette Sky.rnp --dark 081830 BBEAFF --light F2F6FF 183268
   python3 tools/build_renew_style.py font MyFont.ttf Book.rnf --extra 'ΑΒΓαβγ'

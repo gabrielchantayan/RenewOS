@@ -122,10 +122,10 @@ static int index_text(struct lyrics *l, int sidecar)
 static struct lyrics *decode(const uint8_t *bytes, unsigned n, unsigned encoding, int sidecar)
 {
     unsigned cap = (encoding == TAG_UTF8 ? n : 2 * n) + 1;
-    struct lyrics *l = rv_alloc(g_self, sizeof *l + cap);
+    struct lyrics *l = rv_alloc(renew_shell->owner, sizeof *l + cap);
     if (!l) return NULL;
     if (tag_text(l->text, cap, bytes, n, encoding) && index_text(l, sidecar)) return l;
-    rv_free(g_self, l);
+    rv_free(renew_shell->owner, l);
     return NULL;
 }
 
@@ -138,18 +138,18 @@ static struct lyrics *field(struct tag_reader *r, uint32_t at, uint32_t n, unsig
         if (tag_be(bom, 2) == 0xfeff || tag_be(bom, 2) == 0xfffe) enc = TAG_UTF16;
     }
     if (enc == TAG_UTF8) {
-        struct lyrics *l = rv_alloc(g_self, sizeof *l + n + 1);
+        struct lyrics *l = rv_alloc(renew_shell->owner, sizeof *l + n + 1);
         if (!l) return NULL;
         if (tag_read(r, at, l->text, n) &&
             tag_text(l->text, n + 1, (uint8_t *)l->text, n, enc) && index_text(l, sidecar))
             return l;
-        rv_free(g_self, l);
+        rv_free(renew_shell->owner, l);
         return NULL;
     }
-    uint8_t *data = rv_alloc(g_self, n);
+    uint8_t *data = rv_alloc(renew_shell->owner, n);
     if (!data) return NULL;
     struct lyrics *l = tag_read(r, at, data, n) ? decode(data, n, enc, sidecar) : NULL;
-    rv_free(g_self, data);
+    rv_free(renew_shell->owner, data);
     return l;
 }
 
@@ -311,7 +311,7 @@ static int follow(struct rv_panel *p)
 
 static void release(void)
 {
-    if (page) rv_free(g_self, page);
+    if (page) rv_free(renew_shell->owner, page);
     page = NULL;
     cut = NULL;
 }

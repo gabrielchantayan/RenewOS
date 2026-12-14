@@ -1,0 +1,10 @@
+apps = "Alkalmazások"
+app_count_one = "%d alkalmazás"
+app_count = "%d alkalmazás"
+never_opened = "Még nem volt megnyitva"
+opened_once = "Egyszer megnyitva"
+opened_times = "Megnyitások száma: %d"
+
+["@manifest"]
+name = "Saját fejlesztésű programok"
+description = "A /RenewOS/Apps és a /RenewOS/Games mappában lévő alkalmazások és játékok indítása az Extrák menüből Apple-aláírás nélkül."

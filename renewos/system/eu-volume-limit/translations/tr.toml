@@ -1,0 +1,11 @@
+title = "EU Ses Yüksekliği Aralığı"
+range = "Yeniden Başlatma Sonrası"
+stock = "Apple Sınırı"
+extend = "EU Kapalıyken Sınırı Yükselt"
+warning = "İşitme Kaybı Riski"
+risk = "Yüksek ses işitmeye zarar verir."
+user_limit = "Kendi sınırınız geçerli kalır."
+
+["@manifest"]
+name = "EU Ses Yüksekliği Sınırı"
+description = "Saptanmış olarak Apple'ın ses yüksekliği kurallarını uygular. EU kapalıyken yeniden başlatma sonrası üst sınırı yükseltebilirsiniz. Kullanıcı sınırları, uyarılar ve yüksek sese maruz kalmaya karşı koruma değişmez."

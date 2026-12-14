@@ -416,7 +416,7 @@ void audio_update(void)
 void audio_open(void)
 {
     uint8_t value = OFF;
-    rv_setting_read(g_self, KEY_AUDIO, &value, sizeof value);
+    rv_setting_read(renew_shell->owner, KEY_AUDIO, &value, sizeof value);
     mode = value <= ALBUM ? value : OFF;
     active = UINT32_MAX;
     rate_open();
@@ -440,7 +440,7 @@ int panel_audio(struct rv_panel *p, int event, int arg)
     } else if (event == RV_PANEL_SELECT) {
         if (arg != mode) {
             uint8_t value = arg;
-            if (!cfw_disk_idle() || rv_setting_write(g_self, KEY_AUDIO, RV_SETTING_TYPE_BLOB,
+            if (!cfw_disk_idle() || rv_setting_write(renew_shell->owner, KEY_AUDIO, RV_SETTING_TYPE_BLOB,
                                                       &value, sizeof value) != RV_OK)
                 return RV_PANEL_UNAVAILABLE;
             mode = value;

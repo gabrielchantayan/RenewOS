@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Processamento de sinal comum aos efeitos de áudio: o limitador com antecipação, os modelos de filtros, a cascata de filtros biquadráticos e os cálculos em que se baseiam."

@@ -23,17 +23,17 @@ static struct rv_panel panel;
 static int blocks, reject, shown;
 static const char *artist, *album, *queue[COUNT];
 static unsigned queued, current;
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 
 static void *allocate(void *ctx, size_t size) { (void)ctx; return malloc(size); }
 static void release(void *ctx, void *p) { (void)ctx; free(p); }
-void *rv_alloc(rv_extension_handle self, uint32_t size)
+void *rv_alloc(renew_owner self, uint32_t size)
 {
     (void)self;
     ++blocks;
     return calloc(1, size);
 }
-void rv_free(rv_extension_handle self, void *p) { (void)self; --blocks; free(p); }
+void rv_free(renew_owner self, void *p) { (void)self; --blocks; free(p); }
 const char *ui_tr(const char *key) { return key; }
 const struct rdb *music_db(void) { return &db; }
 const char *music_path(unsigned id) { return rdb_str(&db, db.tracks[db.album_tracks[id]].path_off); }

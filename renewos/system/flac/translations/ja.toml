@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "FLACファイルをロスレスで再生できます。モノラルとステレオ、最大32-bit・192 kHz、シークに対応しています。"

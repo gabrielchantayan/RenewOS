@@ -5,7 +5,7 @@
 /* Live on-screen scrolling boot console drawn directly over the LCD panel
  * (while DisplayPipe layers are off) or the active DisplayPipe DRAM layer
  * (once DisplayPipe is active), plus an in-RAM transcript flushed to
- * /Reprise/boot_stage.txt at key stages. The first prepared layout closes
+ * /RenewOS/boot_stage.txt at key stages. The first prepared layout closes
  * the console before handing the display to the UI. */
 void rvx_boot_log(const char *msg);
 void rvx_boot_log_u32(const char *prefix, uint32_t value);

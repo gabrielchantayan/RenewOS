@@ -1,0 +1,15 @@
+usb_debug = "Ladění USB"
+debugging = "Ladění"
+disk_mode = "Diskový režim"
+
+[caption]
+answers_debug_requests = "Odpovídá na požadavky ladění"
+ignores_debug_requests = "Ignoruje požadavky ladění"
+enters_disk_mode_on_usb = "Při připojení přes USB přejde do režimu disku"
+never_enters_disk_mode = "Nikdy nepřejde do režimu disku"
+debugging_with_disk_mode = "Ladění s režimem disku"
+debugging_without_disk_mode = "Ladění bez režimu disku"
+
+["@manifest"]
+name = "Ladění USB"
+description = "Nástroj pro vývojáře. Umožňuje z počítače přes USB sledovat stav iPodu a ovládat ho i při přehrávání hudby. V nabídce Nastavení nástroje zapněte volbu Ladění."

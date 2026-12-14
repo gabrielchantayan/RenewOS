@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build RenewOS's first-party iPod extensions and theme."""
+"""Build RenewOS's system image, optional extensions and theme from source."""
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -11,16 +10,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from core_extensions import PINS, RENEW_EXTRAS, local_rvx
+from core_extensions import OPTIONAL_IDS, SYSTEM_IDS, local_rvx, pack_system
 from renew_apple_assets import add_symbols, copy_font, inputs
-from renew_sources import ROOT, publish, stage, stage_native_flac
+from renew_sources import ROOT, SYSTEM, component_source, publish
 
 SDK = ROOT / "rvx-sdk"
 THEME = ROOT / "themes/renew-dark"
+THEMES = SYSTEM / "themes"
 PRIVATE = ROOT / "build/renew-ui-private"
-HAL = ROOT / "renewos/hal"
-IN_TREE = {name: HAL / name for name in ("renewos", "usb-debug", "ogg")}
-CODECS = ("codec", "flac")
 
 
 def cross_prefix(prefix):
@@ -30,10 +27,9 @@ def cross_prefix(prefix):
     return os.path.abspath(gcc).removesuffix("gcc")
 
 
-def stage_theme(source, folder):
-    classic = source / "themes/themes/classic/dark/apple"
+def stage_theme(folder):
     apple = folder / "dark/apple"
-    shutil.copytree(classic, apple)
+    shutil.copytree(THEMES / "themes/classic/dark/apple", apple)
     shutil.copyfile(THEME / "theme.toml", folder / "theme.toml")
     for asset in (THEME / "dark/apple").iterdir():
         other = ".toml" if asset.suffix == ".png" else ".png"
@@ -41,111 +37,83 @@ def stage_theme(source, folder):
         shutil.copyfile(asset, apple / asset.name)
 
 
-def compile_theme(source, folder, work, output, extension=None):
-    command = [
-        sys.executable,
-        "-m",
-        "rvt",
-        "compile",
-        folder,
-        "--strict",
-        "--out",
-        work,
-    ]
-    if extension is not None:
-        command.extend(("--extension", extension))
-    subprocess.run(command, cwd=source / "themes", check=True)
+def compile_theme(folder, work, output):
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "rvt",
+            "compile",
+            folder,
+            "--strict",
+            "--out",
+            work,
+        ],
+        cwd=THEMES,
+        check=True,
+    )
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(work / "renew-dark/renew-dark.rvt", output / "renew-dark.rvt")
+    (work / "renew-dark/renew-dark.rvt").rename(output / "renew-dark.rvt")
 
 
-def _build_extensions(work, output, make_args):
-    source = stage_native_flac(output.parent / "Native-FLAC-Source")
-    packages = {name: source / "extensions" / name for name in CODECS}
-    make_args = [*make_args, f"CODEC_DIR={packages['codec']}"]
-    for package, directory in (packages | IN_TREE).items():
-        obj = work / "obj" / package
+def _build_components(work, output, prefix):
+    make = [
+        "make",
+        "-j4",
+        "all",
+        f"SDK={SDK}",
+        f"CROSS_COMPILE={prefix}",
+        f"PYTHON={Path(sys.executable).absolute()} -B",
+    ]
+
+    def compile_component(identifier, *, system):
+        obj = work / "obj" / identifier
         subprocess.run(
-            ["make", "-j", "4", "all", *make_args, f"OUT={obj}"],
-            cwd=directory,
+            [*make, f"SYSTEM={int(system)}", f"OUT={obj}"],
+            cwd=component_source(identifier),
             check=True,
         )
-        artifact = f"{package}.rvx"
-        (obj / artifact).rename(output / "Extensions" / artifact)
+        return obj / f"{identifier}.{'rsm' if system else 'rvx'}"
+
+    image = output / "System/system.rsi"
+    image.parent.mkdir(parents=True)
+    pack_system(
+        image,
+        (compile_component(name, system=True).read_bytes() for name in SYSTEM_IDS),
+    )
+    extensions = output / "Extensions"
+    extensions.mkdir()
+    for name in OPTIONAL_IDS:
+        artifact = compile_component(name, system=False)
+        artifact.rename(extensions / artifact.name)
+        local_rvx(output, name)
 
 
 def build(prefix, private_apple_assets=False):
     private = inputs() if private_apple_assets else None
     prefix = cross_prefix(prefix)
-    source = stage("extensions", ROOT / ".build/renew-ui/extensions")
-    # The pinned patch includes the read-only Album Artists lookup. Appearance
-    # is built for the legacy evidence record and private theme catalog only.
-    packages = (*json.loads(PINS.read_text()), *RENEW_EXTRAS)
-    extensions = [
-        name for name in packages if name not in IN_TREE and name not in CODECS
-    ]
-    appearance = source / "extensions/appearance"
-    shutil.copyfile(
-        THEME / "assets/lossless-mark.png", appearance / "assets/lossless-mark.png"
-    )
     destination = ROOT / "build/renew-ui"
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".renew-ui-", dir=destination.parent
     ) as work:
         work = Path(work)
-        output = work / "output/Reprise"
-        make_args = [
-            f"SDK={SDK}",
-            f"CROSS_COMPILE={prefix}",
-            f"PYTHON={Path(sys.executable).absolute()}",
-        ]
-        subprocess.run(
-            [
-                "make",
-                "-j",
-                str(min(8, len(extensions))),
-                *extensions,
-                *make_args,
-                f"OUT={work / 'obj'}",
-            ],
-            cwd=source,
-            check=True,
-        )
-        output.mkdir(parents=True)
-        (work / "obj/Extensions").rename(output / "Extensions")
-        disabled = output / "Extensions.disabled/appearance.rvx"
-        disabled.parent.mkdir()
-        local_rvx(output, "appearance").rename(disabled)
-        _build_extensions(work, output, make_args)
-        for name in packages:
-            if name != "appearance":
-                local_rvx(output, name)
+        output = work / "output/RenewOS"
+        _build_components(work, output, prefix)
         theme = work / "theme"
-        stage_theme(source, theme)
-        compile_theme(source, theme, work / "theme-output", output / "Themes")
+        stage_theme(theme)
+        compile_theme(theme, work / "theme-output", output / "Themes")
         if private:
             font, symbols = private
-            themed = work / "private/Reprise/Themes"
+            themed = work / "private/RenewOS/Themes"
             themed.mkdir(parents=True)
             copy_font(font, themed / "renew-ui.ttf")
-            catalog = work / "appearance.json"
-            with catalog.open("wb") as stream:
-                subprocess.run(
-                    [
-                        sys.executable,
-                        SDK / "assets.py",
-                        appearance / "manifest.toml",
-                        disabled,
-                    ],
-                    stdout=stream,
-                    check=True,
-                )
-            add_symbols(source / "themes/rvt/data/osos-2.0.5.json", symbols, theme)
-            compile_theme(source, theme, work / "private-theme-output", themed, catalog)
+            add_symbols(THEMES / "rvt/data/osos-2.0.5.json", symbols, theme)
+            compile_theme(theme, work / "private-theme-output", themed)
             publish(work / "private", PRIVATE)
         publish(output.parent, destination)
-    return destination / "Reprise"
+    return destination / "RenewOS"
 
 
 def main():

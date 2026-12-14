@@ -1,0 +1,23 @@
+up_next = "A seguir"
+play_next = "Reproduzir a seguir"
+play_last = "Reproduzir em último lugar"
+clear_up_next = "Limpar «A seguir»"
+no_upcoming_items = "Nada a seguir"
+remove = "Remover"
+file_info = "Informações do ficheiro"
+up_next_in_music = "«A seguir» em Música"
+up_next_in_main_menu = "«A seguir» no menu principal"
+
+[clear]
+label = "Limpar"
+question = "Limpar «A seguir»?"
+detail = "Os elementos após o atual serão removidos da fila de reprodução."
+
+[browse]
+album = "Ver álbum"
+artist = "Ver artista"
+compilation = "Ver coletânea"
+
+["@manifest"]
+name = "Fila de reprodução"
+description = "Adicione músicas, álbuns, artistas ou episódios de podcasts à fila com «Reproduzir a seguir» ou «Reproduzir em último lugar». Veja e edite a fila em qualquer altura."

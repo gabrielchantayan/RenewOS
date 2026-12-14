@@ -1,0 +1,23 @@
+custom_eq = "EQ personalizado"
+edit_eq = "Editar EQ"
+profile = "Perfil de EQ"
+earbuds = "De botón"
+in_ear = "Intraaurales"
+over_ear = "Circumaurales"
+active = "Activo"
+adjust_your_sound = "Ajusta el sonido"
+gain = "Ganancia"
+frequency = "Frecuencia"
+q = "Q"
+auto_precut = "Atenuación previa automática"
+eq_response = "Respuesta del EQ"
+
+[type]
+label = "Tipo"
+peaking = "Campana"
+low_shelf = "Filtro de estantería de graves"
+high_shelf = "Filtro de estantería de agudos"
+
+["@manifest"]
+name = "Ecualizador"
+description = "Evita la distorsión de los preajustes del EQ y añade un ajuste personalizado con cinco bandas regulables."

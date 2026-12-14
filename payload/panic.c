@@ -310,7 +310,7 @@ static void render_line(const struct panic_frame *frame)
         pixels[x] = BACKGROUND;
 
     if (cfw_recovery_valid() && CFW_CRASH_RECORD->report_id) {
-        text(12, 16, 2, "WE RAN INTO AN ERROR");
+        text(12, 16, 2, "RENEWOS ERROR");
         sad_ipod();
         if (CFW_CRASH_RECORD->owner.hash) {
             char name[40];
@@ -322,9 +322,9 @@ static void render_line(const struct panic_frame *frame)
             text(12, 76, 1, "CENTER WILL RESTART WITHOUT");
             text(12, 90, 1, "THIS EXTENSION.");
         } else {
-            text(12, 52, 1, "REPRISEOS");
-            text(12, 76, 1, "CENTER WILL RESTART. HOLD PREVIOUS");
-            text(12, 90, 1, "AT START TO SKIP EXTENSIONS.");
+            text(12, 52, 1, "SYSTEM ERROR");
+            text(12, 76, 1, "FOR RECOVERY HOLD PREVIOUS AND");
+            text(12, 90, 1, "CENTER DURING STARTUP.");
         }
         char path[32];
         cfw_recovery_path(path, CFW_CRASH_RECORD->report_id);
@@ -332,7 +332,8 @@ static void render_line(const struct panic_frame *frame)
         text(12, 130, 1, path);
         text(12, 158, 1, "OPEN AN ISSUE AND ATTACH THE REPORT:");
         unsigned length = 0;
-        while (length < sizeof CFW_CRASH_RECORD->owner.repository &&
+        while (CFW_CRASH_RECORD->owner.hash &&
+               length < sizeof CFW_CRASH_RECORD->owner.repository &&
                CFW_CRASH_RECORD->owner.repository[length])
             length++;
         if (length > 88) {
@@ -349,7 +350,8 @@ static void render_line(const struct panic_frame *frame)
                 text(12, 172 + half * 14, 1, line);
             }
         } else {
-            text(12, 172, 1, "GITHUB.COM/REPRISEOS/REPRISEOS/ISSUES");
+            text(12, 172, 1, "GITHUB.COM/GABRIELCHANTAYAN/RENEWOS");
+            text(12, 186, 1, "/ISSUES");
         }
         text(12, 210, 2, "CENTER TO RESTART");
         return;
@@ -381,7 +383,7 @@ static void render_line(const struct panic_frame *frame)
         reason = "SOFTWARE ABORT";
         break;
     }
-    text(12, 10, 2, "OS PANIC");
+    text(12, 10, 2, "RENEWOS PANIC");
     text(206, 10, 1, "CENTER TO RESTART");
     text(12, 32, 2, reason);
     if (frame->type == 8) {

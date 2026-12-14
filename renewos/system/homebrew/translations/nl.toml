@@ -1,0 +1,10 @@
+apps = "Apps"
+app_count_one = "%d app"
+app_count = "%d apps"
+never_opened = "Nooit geopend"
+opened_once = "Eén keer geopend"
+opened_times = "%d keer geopend"
+
+["@manifest"]
+name = "Homebrew"
+description = "Start apps en games uit /RenewOS/Apps en /RenewOS/Games via Extra's zonder handtekening van Apple."

@@ -21,8 +21,10 @@ static const struct {
     {2, {8, 9}, "\0Անկորուստ"},
     {2, {8, 9}, "\0Verlustfrei"},
     {2, {8, 9}, "\0Region"},
+    {2, {8, 9}, "\0Nguyên gốc"},
 };
-static struct entry catalog[4];
+enum { TEXT_COUNT = sizeof texts / sizeof *texts };
+static struct entry catalog[TEXT_COUNT];
 static struct rvx_manifest manifest;
 static Pkg shell, other;
 Pkg *rvx_packages = &shell;
@@ -60,13 +62,13 @@ void *rvx_core_assets(struct entry *out, u32 *count)
         return NULL;
     }
     memcpy(out, catalog, sizeof catalog);
-    *count = 4;
+    *count = TEXT_COUNT;
     return &core_file;
 }
 
 static int seek_core(File *file, u32 index, int origin)
 {
-    assert(file == &core_file && index < 4 && !origin);
+    assert(file == &core_file && index < TEXT_COUNT && !origin);
     file->index = index;
     return 0;
 }
@@ -90,7 +92,7 @@ int rvx_open_entry(Pkg *p, const struct entry *entry, File **file)
 
 int rvx_read_exact(Pkg *p, File *file, void *out, u32 n)
 {
-    assert(file == &package_file && file->index < 4 && n == sizeof texts[0]);
+    assert(file == &package_file && file->index < TEXT_COUNT && n == sizeof texts[0]);
     if (p == &other && fail_read) return 0;
     memcpy(out, &texts[file->index], n);
     return 1;
@@ -120,7 +122,6 @@ void *App = app;
 _Alignas(4) const uint8_t Settings_LanguageTable[21 * SettingsLanguage_bytes] = {
     [SettingsLanguage_bytes + SettingsLanguage_code] = 'E', 'D', 'e', 'd'
 };
-rv_extension_handle g_self = (rv_extension_handle)&shell;
 static void select_bank(void *model, unsigned row)
 {
     (void)model;
@@ -132,6 +133,9 @@ static void select_bank(void *model, unsigned row)
 #define osos_veneer_SettingsModel_SetLanguage select_bank
 #include "../../../renewos/hal/renewos/panel_basics.c"
 
+const struct renew_system_context *renew_shell =
+    &(const struct renew_system_context){.owner = (renew_owner)&shell};
+
 uint32_t Preferences_GetLanguage(void) { return Preference_LanguageFirst + !!apple_language_code; }
 void Preferences_FlushIfDirty(void *preferences) { assert(preferences == app); }
 int rv_language_set(rv_extension_handle self, const char *tag)
@@ -142,19 +146,19 @@ const char *rv_text_locale(void) { return rvx_text_locale(); }
 void ui_locale_set(const char *tag) { strcpy(shown, tag); }
 int32_t rv_setting_get_int(rv_extension_handle self, uint16_t key)
 {
-    assert(self == g_self && key == KEY_ARMENIAN_BASE);
+    assert(self == renew_shell->owner && key == KEY_ARMENIAN_BASE);
     return cached;
 }
 int rv_setting_set_int(rv_extension_handle self, uint16_t key, int32_t value)
 {
-    assert(self == g_self && key == KEY_ARMENIAN_BASE);
+    assert(self == renew_shell->owner && key == KEY_ARMENIAN_BASE);
     if (fail_set) return RV_NO_MEMORY;
     cached = value;
     return RV_OK;
 }
 int rv_setting_commit(rv_extension_handle self)
 {
-    assert(self == g_self);
+    assert(self == renew_shell->owner);
     ++commits;
     persisted = cached;
     return fail_commit ? RV_NOT_FOUND : RV_OK;
@@ -181,18 +185,20 @@ static void release_pools(Pkg *p, struct rvx_pool *pool)
 
 int main(void)
 {
-    static const char *const tags[] = {"en", "hy", "de", "de_DE"};
-    for (unsigned i = 0; i < 4; ++i) {
+    static const char *const tags[] = {"en", "hy", "de", "de_DE", "vi"};
+    _Static_assert(sizeof tags / sizeof *tags == TEXT_COUNT, "one tag per pool");
+    for (unsigned i = 0; i < TEXT_COUNT; ++i) {
         catalog[i] = (struct entry){.kind = KIND_TRANSLATIONS, .offset = i,
             .size = sizeof texts[0], .name = entry_name(tags[i], strlen(tags[i]))};
     }
     shell.next = &other;
     shell.manifest = other.manifest = &manifest;
     shell.catalog = other.catalog = catalog;
-    shell.entries = other.entries = 4;
+    shell.entries = other.entries = TEXT_COUNT;
     RV_FIELD(app, App_browser, void *) = browser;
     RV_FIELD(browser, MediaBrowser_preferences, void *) = app;
-    armenian_row = STOCK_LANGUAGES;
+    int armenian_row = extra_languages[UI_ARMENIAN].row = STOCK_LANGUAGES;
+    int vietnamese_row = extra_languages[UI_VIETNAMESE].row = STOCK_LANGUAGES + 1;
     assert(language_for(&active, NULL) == OK && prepare_core(&active, &core_pool) == OK);
     assert(rvx_text_load(&shell) && rvx_text_load(&other));
     const char *english = rvx_text(&shell, 1);
@@ -227,6 +233,25 @@ int main(void)
     assert(persisted == Preference_LanguageFirst && owns_locale && !strcmp(shown, "hy_AM"));
     assert(!strcmp(english, "Lossless")); /* old rows still borrow their strings */
     const char *armenian = rvx_text(&shell, 1);
+    /* These overrides share a native base. Switching between them must
+     * persist even though the Classic preference never changes. */
+    assert(select_language(vietnamese_row) == RV_PANEL_CLOSE);
+    expect_language("vi_VN", 4);
+    assert(!native_changes && !strcmp(shown, "vi_VN"));
+    renew_language_close();
+    expect_language("en_US", 0);
+    renew_language_open();
+    expect_language("vi_VN", 4);
+    fail_commit = 1;
+    assert(select_language(armenian_row) == RV_PANEL_UNAVAILABLE);
+    expect_language("vi_VN", 4);
+    renew_language_close();
+    renew_language_open();
+    expect_language("vi_VN", 4);
+    fail_commit = 0;
+    assert(select_language(armenian_row) == RV_PANEL_CLOSE);
+    expect_language("hy_AM", 1);
+    assert(persisted == Preference_LanguageFirst);
     assert(rvx_text_language(&other, "de_AT") == CONFLICT);
     assert(rvx_text_language(&shell, "x") == BAD_ARGUMENT);
     assert(rvx_text_language(&shell, "01234567") == BAD_ARGUMENT);

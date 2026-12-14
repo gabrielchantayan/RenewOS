@@ -50,7 +50,7 @@ static void release(void *ctx, void *p)
     rv_free(ctx, p);
 }
 
-static int read_exact(rv_extension_handle self, struct rv_file *f, void *out, uint32_t len)
+static int read_exact(renew_owner self, struct rv_file *f, void *out, uint32_t len)
 {
     uint8_t *dst = out;
     while (len) {
@@ -63,7 +63,7 @@ static int read_exact(rv_extension_handle self, struct rv_file *f, void *out, ui
     return 1;
 }
 
-static enum catalog_failure header(rv_extension_handle self, struct rv_file *f,
+static enum catalog_failure header(renew_owner self, struct rv_file *f,
                                    struct rdb_header *h)
 {
     if (!read_exact(self, f, h, sizeof *h) || h->magic != RDB_MAGIC ||
@@ -74,7 +74,7 @@ static enum catalog_failure header(rv_extension_handle self, struct rv_file *f,
     return h->total_size > CATALOG_MAX_BYTES ? CATALOG_SIZE_LIMIT : CATALOG_OK;
 }
 
-static enum catalog_failure load_blob(rv_extension_handle self, struct rv_file *f,
+static enum catalog_failure load_blob(renew_owner self, struct rv_file *f,
                                       const struct rdb_header *h, struct rdb *db,
                                       uint8_t **blob)
 {
@@ -380,7 +380,7 @@ static const struct rdb_track_input *next_record(void *ctx, uint32_t index)
     return &s->input;
 }
 
-static enum catalog_failure cached_catalog(rv_extension_handle self, struct rdb *db,
+static enum catalog_failure cached_catalog(renew_owner self, struct rdb *db,
                                            struct snapshot *next, int available,
                                            unsigned *target, uint8_t **blob)
 {
@@ -450,7 +450,7 @@ static enum catalog_failure cached_catalog(rv_extension_handle self, struct rdb 
     return result;
 }
 
-static void persist(rv_extension_handle self, struct snapshot *next, unsigned target,
+static void persist(renew_owner self, struct snapshot *next, unsigned target,
                     const struct rdb *db)
 {
     struct rv_file *f;
@@ -473,7 +473,7 @@ static void persist(rv_extension_handle self, struct snapshot *next, unsigned ta
         rv_file_delete(self, catalogs[target]);
 }
 
-static enum catalog_failure build_stream(rv_extension_handle self, rdb_source_fn read,
+static enum catalog_failure build_stream(renew_owner self, rdb_source_fn read,
                                          void *src, uint32_t count, const struct rdb *seed,
                                          struct rdb *db, uint8_t **blob)
 {
@@ -494,7 +494,7 @@ static enum catalog_failure build_stream(rv_extension_handle self, rdb_source_fn
     return CATALOG_OK;
 }
 
-static enum catalog_failure build_catalog(rv_extension_handle self, void *owner, bool spoken,
+static enum catalog_failure build_catalog(renew_owner self, void *owner, bool spoken,
                                           uint32_t count, const struct rdb *seed,
                                           struct rdb *db, uint8_t **blob)
 {
@@ -512,7 +512,7 @@ static enum catalog_failure build_catalog(rv_extension_handle self, void *owner,
     return result;
 }
 
-int renew_spoken_load(rv_extension_handle self, struct rdb *db, uint8_t **blob)
+int renew_spoken_load(renew_owner self, struct rdb *db, uint8_t **blob)
 {
     *db = (struct rdb){0};
     *blob = NULL;
@@ -585,7 +585,7 @@ static const struct rdb_track_input *next_seed_song(void *ctx, uint32_t index)
     return &s->input;
 }
 
-int renew_catalog_load(rv_extension_handle self, struct rdb *db, uint8_t **blob,
+int renew_catalog_load(renew_owner self, struct rdb *db, uint8_t **blob,
                        uint64_t *shared_bytes)
 {
     *blob = NULL;

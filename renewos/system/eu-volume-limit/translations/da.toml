@@ -1,0 +1,11 @@
+title = "Lydstyrkeområde i EU"
+range = "Efter genstart"
+stock = "Apples grænse"
+extend = "Hæv loftet uden EU-grænse"
+warning = "Risiko for høretab"
+risk = "Høj lydstyrke skader hørelsen."
+user_limit = "Din egen grænse gælder stadig."
+
+["@manifest"]
+name = "EU-grænse for lydstyrke"
+description = "Apples regler for lydstyrke gælder som standard. Når EU-grænsen er slået fra, kan du hæve loftet efter genstart uden at ændre brugerens grænser, advarsler eller beskyttelse mod lydeksponering."

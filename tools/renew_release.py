@@ -3,7 +3,6 @@
 """Plan, build or publish a two-part RenewOS release from a clean checkout."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -18,6 +17,7 @@ from pathlib import Path
 import build_renew_installer as installer
 import installer_ci
 import release_assets
+from export_bundle import release_version
 from renew_acceptance import sha256
 from renew_sources import ROOT
 from version import RENEW_VERSION, bundle_version, identity
@@ -69,7 +69,9 @@ def plan(request, tags, at_head):
     if resume:
         versions.pop()
     previous = ".".join(map(str, versions[-1])) if versions else None
-    return ".".join(map(str, number)), previous, bool(resume)
+    version = ".".join(map(str, number))
+    release_version(f"v{version}")
+    return version, previous, bool(resume)
 
 
 def release_notes(text, version, previous, repo):
@@ -110,16 +112,7 @@ def check_installer(app, manifest, version):
     with zipfile.ZipFile(embedded) as archive:
         if archive.read("manifest.json") != manifest:
             raise ValueError("Installer contains a different bundle manifest")
-        data = json.loads(manifest)
-        if (
-            data["version"] != bundle_version(version)
-            or "renewos_assets" not in data["components"]
-        ):
-            raise ValueError("Expected the tagged RenewOS package, not Classic")
-        for digest in data["assets"]:
-            with archive.open(f"{digest}.blob") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                    raise ValueError(f"Installer contains a corrupt asset: {digest}")
+        installer_ci.verify_package(archive, f"v{version}", signed=False)
 
 
 def gh_json(*args, body=None):
@@ -188,7 +181,7 @@ def publish(app, version, repo, notes, evidence, seed, key):
         release_assets.collect(
             installer.RELEASE,
             assets,
-            target / "debug/reprise",
+            target / "debug/renewos",
             seed,
             key,
             bundle_version(version),

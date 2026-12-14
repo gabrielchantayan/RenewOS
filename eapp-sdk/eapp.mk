@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Adapted from RepriseOS game-sdk/runtime.mk and nes/Makefile (8fc840d) by lgreitis.
 # Builds the eApp runtime for one app and packs the app into a package folder
-# OUT/<ID>/ that goes to /Reprise/Games/<ID>/ or /Reprise/Apps/<ID>/.
+# OUT/<ID>/ that goes to /RenewOS/Games/<ID>/ or /RenewOS/Apps/<ID>/.
 #
 #   ID := hello                  # the package id, its folder name
 #   NAME := Hello                # what Extras lists
-#   KIND := game                 # game (under /Reprise/Games/) or app (/Reprise/Apps/)
+#   KIND := game                 # game (under /RenewOS/Games/) or app (/RenewOS/Apps/)
 #   SOURCES := main.c            # the app's sources
 #   ICON := icon.png             # 55 x 55 PNG shown in the list
 #   HEAP_KIB := 5120             # the heap the host gives the app

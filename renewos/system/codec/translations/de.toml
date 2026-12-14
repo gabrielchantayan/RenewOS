@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Codec"
+description = "Spielt die Dateien der Formaterweiterungen mit eigenem Parser und Decoder im Player von Apple ab, so wie Apple seine eigenen komprimierten Formate abspielt."

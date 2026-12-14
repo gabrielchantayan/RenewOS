@@ -7,8 +7,9 @@
 #include "store.h"
 #include "directory.h"
 #include "package_io.h"
-#include "rockbox_music_tree.h"
+#include "renew_layout.h"
 #include "shared_path.h"
+#include "../../renewos/hal/renewos/renew_system.h"
 #include "../../rvx-sdk/rv_api.h"
 #include "../../rvx-sdk/rv_debug.h"
 #include "../../rvx-sdk/reprise.h"
@@ -29,7 +30,26 @@ struct symbol_import {
 
 enum { MAX_MANIFEST = 1024, MAX_IMAGE = 2 * 1024 * 1024 };
 
-Pkg *rvx_packages, *rvx_rejected;
+Pkg *rvx_packages, *rvx_rejected, *renew_optional_packages;
+
+/* Pinned at firmware link time. File offsets inside each component are
+ * relative to that component, including its translation and resource pools. */
+struct renew_component {
+    char id[32];
+    u32 offset, bytes, hash;
+};
+#include "renew_system_index.inc"
+_Static_assert(sizeof(struct renew_component) == 44, "RSI directory layout");
+static struct renew_system_context shell_context;
+
+static int system_id(const char *id)
+{
+    for (unsigned i = 0; i < RENEW_SYSTEM_COUNT; ++i)
+        if (cfw_string_equal(id, system_index.records[i].id))
+            return 1;
+    return cfw_string_equal(id, "appearance") || cfw_string_equal(id, "core") ||
+           cfw_string_equal(id, "reprise") || cfw_string_equal(id, "rv");
+}
 
 u32 rvx_hash(const char *s)
 {
@@ -74,6 +94,8 @@ static void collect(Pkg **list, const char *folder, const char *name)
         file->path[prefix + 1 + i] = name[i];
     while (*list && order((*list)->path, file->path) < 0)
         list = &(*list)->next;
+    file->system = 0;
+    file->image_offset = 0;
     file->id[0] = 0;
     file->next = *list;
     *list = file;
@@ -125,6 +147,24 @@ static int read_body(void *f, void *manifest, u32 metadata, u32 left, u32 expect
     return hash == expected;
 }
 
+static int matching_index(void *file)
+{
+    const uint8_t *expected = (const void *)&system_index;
+    u32 at = 0;
+    while (at < sizeof system_index) {
+        uint8_t block[128];
+        u32 n = sizeof system_index - at, base = at;
+        if (n > sizeof block)
+            n = sizeof block;
+        if (!package_read_exact(file, &at, block, n))
+            return 0;
+        for (u32 i = 0; i < n; ++i)
+            if (block[i] != expected[base + i])
+                return 0;
+    }
+    return 1;
+}
+
 /* A host may have replaced an extension during USB storage. Never use its
  * old entry offsets with a new file, even for a lazy module or text pool.
  * Check the handle we will seek, once per mount, without altering the live
@@ -136,11 +176,14 @@ int rvx_package_current(Pkg *p, void *handle)
         return 1;
     struct rvx_header h;
     u32 bytes, offset = 0;
-    if (osos_file_size(handle, &bytes) || bytes != p->bytes || bytes < sizeof h ||
+    if (osos_file_size(handle, &bytes) ||
+        bytes != (p->system ? RENEW_SYSTEM_BYTES : p->bytes) || p->bytes < sizeof h ||
+        (p->system && (!matching_index(handle) || osos_file_seek(handle, p->image_offset, 0))) ||
         !package_read_exact(handle, &offset, &h, sizeof h) ||
-        h.magic != 0x30585652 || h.format != 1 || h.firmware != RVX_FIRMWARE_ID ||
+        h.magic != (p->system ? 0x314d5352u : 0x30585652u) ||
+        h.format != 1 || h.firmware != RVX_FIRMWARE_ID ||
         h.hash != p->hash || h.entries != p->entries ||
-        !read_body(handle, NULL, 0, bytes - sizeof h, p->hash) ||
+        !read_body(handle, NULL, 0, p->bytes - sizeof h, p->hash) ||
         epoch != cfw_reprise_generation())
         return 0;
     p->verified_generation = epoch;
@@ -160,11 +203,11 @@ static int strings_valid(Pkg *p, unsigned off, unsigned count)
 }
 
 /* Content folder names: a capital, then 1 to 15 lower-case letters or digits,
- * none of the runtime's own folders under /Reprise. */
+ * none of the runtime's own folders under /RenewOS. */
 static int content_valid(Pkg *p, unsigned off, unsigned count)
 {
     static const char *const own[] = {"Extensions", "Data", "Settings", "Firmware",
-                                      "Crashes"};
+                                      "Crashes", "System", "Previous"};
     while (count--) {
         const char *folder = p->strings + off;
         unsigned n = 0;
@@ -190,7 +233,7 @@ static int inspect(Pkg *p, void *f)
     u32 bytes, offset = 0;
     if (!package_read_exact(f, &offset, &h, sizeof h))
         return RVX_FAIL_UNREADABLE;
-    if (h.magic != 0x30585652) {
+    if (h.magic != (p->system ? 0x314d5352u : 0x30585652u)) {
         rvx_boot_log_u32("EXT BAD MAGIC:", h.magic);
         return RVX_FAIL_UNREADABLE;
     }
@@ -202,11 +245,12 @@ static int inspect(Pkg *p, void *f)
         rvx_boot_log_pair("EXT BAD MANIFEST/ENTRIES:", h.manifest_bytes, h.entries);
         return RVX_FAIL_UNREADABLE;
     }
-    int status = osos_file_size(f, &bytes);
-    if (status) {
-        rvx_boot_log_u32("EXT SIZE STATUS:", (u32)status);
+    if (p->system) {
+        bytes = p->bytes;
+        if (h.hash != p->hash || h.sdk_api != RVX_API)
+            return RVX_FAIL_INCOMPATIBLE;
+    } else if (osos_file_size(f, &bytes))
         return RVX_FAIL_UNREADABLE;
-    }
     u32 cat = (h.manifest_bytes + 3) & ~3u,
         metadata = cat + h.entries * sizeof(struct entry);
     if (bytes < sizeof h + metadata) {
@@ -255,17 +299,26 @@ static int inspect(Pkg *p, void *f)
     const char *id = p->strings + m->text[0];
     if (*id < 'a' || *id > 'z')
         return RVX_FAIL_UNREADABLE;
-    for (unsigned i = 0; id[i]; i++) {
-        char c = id[i];
-        if (i >= sizeof p->id - 1 ||
+    unsigned length = 0;
+    for (; id[length]; length++) {
+        char c = id[length];
+        if (length >= sizeof p->id - 1 ||
             !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
               c == '_')) {
             p->id[0] = 0;
             return RVX_FAIL_UNREADABLE;
         }
-        p->id[i] = c;
+        p->id[length] = c;
     }
+    p->id[length] = 0;
     p->owner = rvx_hash(p->id);
+    if (!p->system) {
+        if (system_id(id))
+            return RVX_FAIL_CONFLICT;
+        for (const Pkg *core = rvx_packages; core && core->system; core = core->next)
+            if (core->owner == p->owner)
+                return RVX_FAIL_CONFLICT;
+    }
     for (unsigned i = 0; i < m->sites; i++) {
         const struct rvx_site *raw = p->sites + i;
         if (!strings_valid(p, raw->name, 1) || (raw->address & 3) || raw->argc > 4 ||
@@ -327,7 +380,7 @@ static int optional(const Pkg *p, unsigned index);
 /* The started packages, then the rejected files. */
 static Pkg *extension_at(u32 index)
 {
-    for (Pkg *p = rvx_packages; p; p = p->next)
+    for (Pkg *p = renew_optional_packages; p; p = p->next)
         if (!index--)
             return p;
     for (Pkg *p = rvx_rejected; p; p = p->next)
@@ -339,7 +392,7 @@ static Pkg *extension_at(u32 index)
 uint32_t reprise_extension_count(void)
 {
     u32 count = 0;
-    for (Pkg *p = rvx_packages; p; p = p->next)
+    for (Pkg *p = renew_optional_packages; p; p = p->next)
         count++;
     for (Pkg *p = rvx_rejected; p; p = p->next)
         count++;
@@ -602,9 +655,15 @@ static int link_module(Pkg *p, u32 index, const struct module_header *h, File *f
         if (m->exports[i].offset >= m->size)
             return 0;
     cfw_rvx_sync(m->image, m->image + code);
-    typedef const struct rvx_descriptor *(*entry_fn)(Pkg *);
     u32 outer = rvx_enter(p);
-    const struct rvx_descriptor *d = ((entry_fn)(m->image + h->entry))(p);
+    const struct rvx_descriptor *d;
+    if (p->system && shell_context.owner == (renew_owner)p) {
+        typedef const struct rv_descriptor *(*shell_fn)(struct renew_system_context *);
+        d = (const void *)((shell_fn)(m->image + h->entry))(&shell_context);
+    } else {
+        typedef const struct rvx_descriptor *(*entry_fn)(Pkg *);
+        d = ((entry_fn)(m->image + h->entry))(p);
+    }
     rvx_leave(outer);
     p->failure = RVX_RUNNING; /* what the entry tried and carried on without */
     if (!d)
@@ -734,7 +793,7 @@ static int start(Pkg *p)
     p->state = 1;
     p->failure = RVX_RUNNING;
     p->holder = NULL;
-    rvx_boot_log_str("EXT START:", p->id);
+    rvx_boot_log_str(p->system ? "SYSTEM START:" : "EXT START:", p->id);
     /* The pool stays when the start fails: Extension Info names the package
      * from it. */
     if (!rvx_text_load(p))
@@ -770,9 +829,7 @@ static int start(Pkg *p)
         while (*s++) {
         }
     }
-    rvx_boot_log_str("EXT ASSETS:", p->id);
     rvx_preload_assets(p);
-    rvx_boot_log_str("EXT MOD0:", p->id);
     if (rvx_load_module(p, 0) != OK)
         goto failed;
     for (u32 i = 1; i < p->manifest->modules; i++)
@@ -780,12 +837,11 @@ static int start(Pkg *p)
             goto failed;
     p->state = 2;
     if (p->modules[0].desc && p->modules[0].desc->changed) {
-        rvx_boot_log_str("EXT CHANGED:", p->id);
         u32 outer = rvx_enter(p);
         p->modules[0].desc->changed(0xffff);
         rvx_leave(outer);
     }
-    rvx_boot_log_str("EXT OK:", p->id);
+    rvx_boot_log_str(p->system ? "SYSTEM OK:" : "EXT OK:", p->id);
     return 1;
 failed:
     if (p->failure == RVX_RUNNING)
@@ -798,14 +854,88 @@ failed:
     return 0;
 }
 
-/* Finds, checks and starts the extensions. */
-static void load_extensions(void)
+/* Validate the whole registry before binding the first service. A bad late
+ * component must not leave a half-installed codec or hook chain. */
+static Pkg *read_system(void *file)
 {
-    rvx_boot_log("EXT: SCAN /REPRISE/EXTENSIONS");
-    scan(&rvx_packages, "/Reprise/Extensions");
-    scan(&rvx_packages, "/Revola/Extensions");
+    u32 bytes, epoch = cfw_reprise_generation();
+    if (osos_file_size(file, &bytes) || bytes != RENEW_SYSTEM_BYTES || !matching_index(file))
+        return NULL;
+    Pkg *head = NULL, **tail = &head;
+    for (u32 i = 0; i < RENEW_SYSTEM_COUNT; ++i) {
+        const struct renew_component *spec = &system_index.records[i];
+        Pkg *p = osos_import_alloc(sizeof *p + sizeof RENEW_SYSTEM);
+        if (!p)
+            goto failed;
+        *tail = p;
+        tail = &p->next;
+        p->next = NULL;
+        rvx_count_alloc(p, sizeof *p + sizeof RENEW_SYSTEM);
+        for (unsigned j = 0; j < sizeof RENEW_SYSTEM; j++)
+            p->path[j] = RENEW_SYSTEM[j];
+        p->system = 1;
+        p->image_offset = spec->offset;
+        p->bytes = spec->bytes;
+        p->hash = spec->hash;
+        /* Component images are word-padded and contiguous in link order. */
+        if (inspect(p, file) != RVX_RUNNING || !cfw_string_equal(p->id, spec->id) ||
+            epoch != cfw_reprise_generation()) {
+            rvx_boot_log_str("SYSTEM INVALID:", spec->id);
+            goto failed;
+        }
+    }
+    return head;
+failed:
+    while (head) {
+        Pkg *p = head;
+        head = p->next;
+        if (p->modules)
+            osos_import_free(p->modules);
+        if (p->manifest)
+            osos_import_free(p->manifest);
+        osos_import_free(p);
+    }
+    return NULL;
+}
+
+int renew_system_start(void)
+{
+    struct osos_path path;
+    osos_path_init(&path, RENEW_SYSTEM);
+    void *file;
+    if (osos_file_open(&path, 1, &file))
+        return 0;
+    rvx_packages = read_system(file);
+    osos_file_close(file);
+    /* This is a closed link set. No optional code is visible until the
+     * shell and its required services have successfully initialized. */
+    for (Pkg *p = rvx_packages; p; p = p->next) {
+        if (cfw_string_equal(p->id, "renewos")) {
+            if (!shell_context.equalizer || !shell_context.sorting || !shell_context.playback_log)
+                return 0;
+            shell_context.owner = (renew_owner)p;
+        }
+        if (!start(p)) {
+            rvx_boot_log_str("SYSTEM START FAILED:", p->id);
+            rvx_boot_log_u32("REASON:", p->failure);
+            return 0;
+        }
+        if (cfw_string_equal(p->id, "equalizer"))
+            shell_context.equalizer = rvx_service(p, 0);
+        else if (cfw_string_equal(p->id, "library-sorting"))
+            shell_context.sorting = rvx_service(p, 0);
+        else if (cfw_string_equal(p->id, "playback-log"))
+            shell_context.playback_log = rvx_service(p, 0);
+    }
+    return shell_context.owner != NULL;
+}
+
+void renew_extensions_start(void)
+{
+    rvx_boot_log("EXT: SCAN " RENEW_EXTENSIONS);
+    scan(&renew_optional_packages, RENEW_EXTENSIONS);
     Pkg **rejected = &rvx_rejected;
-    for (Pkg **link = &rvx_packages; *link;) {
+    for (Pkg **link = &renew_optional_packages; *link;) {
         Pkg *p = *link;
         struct osos_path path;
         osos_path_init(&path, p->path);
@@ -818,8 +948,8 @@ static void load_extensions(void)
         } else {
             rvx_boot_log_u32("EXT OPEN STATUS:", (u32)status);
         }
-        for (Pkg *prior = rvx_packages; !failure && prior != p; prior = prior->next)
-            if (cfw_string_equal(prior->id, p->id))
+        for (Pkg *prior = renew_optional_packages; !failure && prior != p; prior = prior->next)
+            if (prior->owner == p->owner)
                 failure = RVX_FAIL_DUPLICATE;
         if (!failure) {
             link = &p->next;
@@ -851,60 +981,13 @@ static void load_extensions(void)
         *rejected = p;
         rejected = &p->next;
     }
-    rvx_boot_log("EXT: QUARANTINE CHECK");
+    Pkg **tail = &rvx_packages;
+    while (*tail)
+        tail = &(*tail)->next;
+    *tail = renew_optional_packages;
     rvx_quarantine();
-    /* An in-place upgrade can leave the old Appearance package on disk.
-     * Never bind its native layout hooks alongside the owned canvas. */
-    Pkg *shell = NULL, *appearance = NULL;
-    for (Pkg *p = rvx_packages; p; p = p->next) {
-        if (cfw_string_equal(p->id, "renewos"))
-            shell = p;
-        else if (cfw_string_equal(p->id, "appearance"))
-            appearance = p;
-    }
-    if (shell && appearance && !appearance->state) {
-        appearance->state = 3;
-        appearance->failure = RVX_FAIL_CONFLICT;
-        appearance->holder = shell;
-    }
-    for (Pkg *p = rvx_packages; p; p = p->next)
+    for (Pkg *p = renew_optional_packages; p; p = p->next)
         start(p);
-}
-
-void cfw_rvx_boot(const void *preferences)
-{
-    static int scanned;
-    if (scanned)
-        return;
-    scanned = 1;
-    rvx_boot_log("01 RVX_BOOT: START");
-    rvx_text_boot(preferences);
-    rvx_boot_log("02 RVX_BOOT: TEXT_BOOT OK");
-    rvx_memory_bind();
-    rvx_artwork_bind();
-    rvx_disk_bind();
-    rvx_boot_log("03 RVX_BOOT: MEM+ART+DISK OK");
-    /* The wheel interrupt keeps the pressed buttons in WheelState; Previous
-     * held at start boots without extensions. */
-    if (!(*(volatile u32 *)(ADDR_WheelState + WheelState_buttons) & WheelButton_Previous)) {
-        rvx_prepare_media_folders();
-        rvx_boot_log("04 RVX_BOOT: SHARED_PATHS BIND");
-        if (rvx_shared_paths_bind()) {
-            rvx_boot_log("05 RVX_BOOT: SHARED_LIB BIND");
-            rvx_shared_library_bind();
-        }
-        load_extensions();
-    } else {
-        rvx_boot_log("04 SAFE MODE (PREV HELD)");
-    }
-    rvx_boot_log("06 RVX_BOOT: USB_MODE_BIND");
-    rvx_usb_mode_bind();
-    rvx_boot_log("07 RVX_BOOT: INSTALL_MENUS");
-    rvx_install_menus();
-    rvx_boot_log("08 RVX_BOOT: INDICATORS_BIND");
-    rvx_indicators_bind();
-    rvx_boot_log("09 RVX_BOOT: DONE -> OSOS");
-    rvx_boot_log_flush();
 }
 
 void rvx_release_screen(Pkg *p, u32 index)

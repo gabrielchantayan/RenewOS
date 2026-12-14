@@ -21,7 +21,7 @@ struct decade {
 /* One mounted library. Filesystem discovery and the shared path index are
  * lazy; neither is needed to browse the ordinary library views. */
 static struct {
-    rv_extension_handle self;
+    renew_owner self;
     const struct rdb *db;
     ui_library_t *lib;
     void *indices;
@@ -925,7 +925,7 @@ static void load_playlist(unsigned index)
     browse.loaded = list;
 }
 
-int browse_open(rv_extension_handle self, const struct rdb *db, ui_library_t *lib)
+int browse_open(renew_owner self, const struct rdb *db, ui_library_t *lib)
 {
     browse.self = self;
     browse.db = db;

@@ -19,7 +19,7 @@ static int mounted = 1;
 #define cfw_disk_idle() mounted
 #include "listening.c"
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static ui_shell_t shell;
 static ui_library_t library;
 static struct rdb catalog, spoken;
@@ -52,20 +52,20 @@ uint32_t rv_format_duration(char *out, uint32_t size, uint32_t seconds)
     return snprintf(out, size, "%u:%02u", (unsigned)seconds / 60, (unsigned)seconds % 60);
 }
 
-void *rv_alloc(rv_extension_handle self, uint32_t bytes)
+void *rv_alloc(renew_owner self, uint32_t bytes)
 {
     (void)self;
     ++allocations;
     return calloc(1, bytes);
 }
-void rv_free(rv_extension_handle self, void *ptr)
+void rv_free(renew_owner self, void *ptr)
 {
     (void)self;
     assert(ptr && allocations);
     --allocations;
     free(ptr);
 }
-int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode mode,
+int rv_file_open(renew_owner self, const char *name, enum rv_file_mode mode,
                  struct rv_file **out)
 {
     (void)self;
@@ -77,41 +77,41 @@ int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode m
     *out = (struct rv_file *)fp;
     return fp ? RV_OK : RV_NOT_FOUND;
 }
-int rv_file_write(rv_extension_handle self, struct rv_file *f, const void *ptr, uint32_t n)
+int rv_file_write(renew_owner self, struct rv_file *f, const void *ptr, uint32_t n)
 {
     (void)self;
     ++writes;
     return fwrite(ptr, 1, short_write ? n / 2 : n, (FILE *)f) == n ? RV_OK : RV_NOT_FOUND;
 }
-int rv_file_read(rv_extension_handle self, struct rv_file *f, void *ptr, uint32_t n, uint32_t *got)
+int rv_file_read(renew_owner self, struct rv_file *f, void *ptr, uint32_t n, uint32_t *got)
 {
     (void)self;
     *got = fread(ptr, 1, n, (FILE *)f);
     return ferror((FILE *)f) ? RV_NOT_FOUND : RV_OK;
 }
-int rv_file_seek(rv_extension_handle self, struct rv_file *f, uint32_t offset)
+int rv_file_seek(renew_owner self, struct rv_file *f, uint32_t offset)
 {
     (void)self;
     return fseek((FILE *)f, offset, SEEK_SET);
 }
-void rv_file_close(rv_extension_handle self, struct rv_file *f)
+void rv_file_close(renew_owner self, struct rv_file *f)
 {
     (void)self;
     assert(!fclose((FILE *)f));
 }
-int rv_file_delete(rv_extension_handle self, const char *name)
+int rv_file_delete(renew_owner self, const char *name)
 {
     (void)self;
     assert(mounted);
     return unlink(name);
 }
-int32_t rv_setting_get_int(rv_extension_handle self, uint16_t key)
+int32_t rv_setting_get_int(renew_owner self, uint16_t key)
 {
     (void)self;
     assert(key == KEY_HISTORY);
     return history_setting;
 }
-int rv_setting_set_int(rv_extension_handle self, uint16_t key, int32_t value)
+int rv_setting_set_int(renew_owner self, uint16_t key, int32_t value)
 {
     (void)self;
     assert(key == KEY_HISTORY);
@@ -196,7 +196,7 @@ static void start(int reordered, int replacement, unsigned size)
                                  .title = rdb_str(db, t->title_off),
                                  .duration_sec = t->duration_ms / 1000};
     }
-    assert(browse_open(g_self, &catalog, &library));
+    assert(browse_open(renew_shell->owner, &catalog, &library));
     shell = (ui_shell_t){.lib = &library, .playback.track_index = -1};
     history_setting = saved_setting;
     listening_open();

@@ -1,0 +1,72 @@
+playback_log = "Afspeellogboek"
+save_your_listening_history = "Luistergeschiedenis bewaren"
+enabled = "Ingeschakeld"
+columns = "Kolommen"
+last_column = "%s (één bewaren)"
+column_order = "Kolomvolgorde"
+podcasts = "Podcasts"
+
+[format]
+label = "Indeling"
+scrobbler = "Scrobbler"
+detailed = "Uitgebreid"
+both = "Beide"
+
+[format_caption]
+scrobbler = "Scrobblerlogboek voor Last.fm"
+detailed = "Rapport met eigen kolommen"
+both = "Scrobblerlogboek en rapport"
+
+[file_type]
+label = "Bestandstype"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Rapport met tabs als scheidingsteken"
+csv = "Rapport met komma's als scheidingsteken"
+
+[order]
+moving = "Verplaatsen"
+reset = "Herstel volgorde"
+custom = "Eigen volgorde"
+standard = "Standaardvolgorde"
+
+[columns_caption]
+all = "Alle kolommen"
+one = "1 kolom"
+n = "%u kolommen"
+
+[column]
+title = "Titel"
+composer = "Componist"
+genre = "Genre"
+track_number = "Tracknummer"
+disc_number = "Schijfnummer"
+rating = "Beoordeling"
+length = "Duur"
+bit_rate = "Bitsnelheid"
+sample_rate = "Samplefrequentie"
+persistent_id = "Permanente ID"
+start_time = "Begintijd"
+end_time = "Eindtijd"
+start_time_utc = "Begintijd (UTC)"
+end_time_utc = "Eindtijd (UTC)"
+time_zone = "Tijdzone"
+session = "Sessie"
+time_listened = "Luistertijd"
+percent_listened = "Beluisterd percentage"
+stop_position = "Stoppositie"
+how_it_ended = "Reden van stoppen"
+counted_as = "Geteld als"
+play_count = "Aantal keren afgespeeld"
+skip_count = "Aantal keren overgeslagen"
+shuffle = "Willekeurige volgorde"
+repeat = "Herhalen"
+queue_position = "Positie in wachtrij"
+queue_length = "Lengte wachtrij"
+row_version = "Rijversie"
+
+["@manifest"]
+name = "Afspeellogboek"
+description = "Leg wat je afspeelt vast in een scrobblerlogboek en gedetailleerde luisterrapporten."

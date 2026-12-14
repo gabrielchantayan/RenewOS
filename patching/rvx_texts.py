@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rvx-sdk"))
 import translations
 
 SDK = Path(__file__).resolve().parents[1] / "rvx-sdk"
-NAME = "RepriseOS"  # id 1 of the runtime's pools
+NAME = "RenewOS"  # id 1 of the runtime's pools
 
 
 def catalog(source):

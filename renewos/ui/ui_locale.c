@@ -4,43 +4,49 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
 #include "osos-2.0.5.h"
 #include "rv_api.h"
 #include "rv_libc.h"
-extern rv_extension_handle g_self;
+#include "renew_system.h"
 #else
 #include <string.h>
 #endif
 
+struct native_text {
+    const char *armenian, *vietnamese;
+};
 struct label {
     const char *key;
     uint32_t id;
-    const char *armenian; /* Apple Str resource if present, RVX pool otherwise. */
+    const struct native_text *native; /* Apple Str resource if present, system pool otherwise. */
 };
 #include "ui_locale.inc"
 
-static int armenian;
-#ifndef RENEW_RVX
+static enum ui_language custom;
+#ifndef RENEW_DEVICE_SHELL
 static const struct host_locale *active = locales;
 
 const char *ui_locale_name(void)
 {
-    if (armenian) return "Հայերեն";
+    if (custom == UI_ARMENIAN) return UI_ARMENIAN_NAME;
+    if (custom == UI_VIETNAMESE) return UI_VIETNAMESE_NAME;
     return active == locales ? "English" : active->tag;
 }
 #endif
 
-int ui_locale_armenian(void)
+enum ui_language ui_locale_custom(void)
 {
-    return armenian;
+    return custom;
 }
 
 void ui_locale_set(const char *tag)
 {
-    armenian = !strcmp(tag, "hy_AM") || !strcmp(tag, "hy");
+    custom = UI_STOCK;
+    if (!strcmp(tag, "hy_AM") || !strcmp(tag, "hy")) custom = UI_ARMENIAN;
+    if (!strcmp(tag, "vi_VN") || !strcmp(tag, "vi")) custom = UI_VIETNAMESE;
     ui_font_set_japanese(tag[0] == 'j' && tag[1] == 'a');
-#ifndef RENEW_RVX
+#ifndef RENEW_DEVICE_SHELL
     active = locales; /* English if no exact or language-only pool exists. */
     for (size_t i = 1; i < sizeof locales / sizeof *locales; ++i) {
         const char *name = locales[i].tag;
@@ -64,14 +70,17 @@ const char *ui_tr(const char *key)
         if (cmp < 0) hi = mid;
         else if (cmp > 0) lo = mid + 1;
         else {
-            if (label->armenian && armenian) return label->armenian;
-#ifdef RENEW_RVX
-            const char *text = label->armenian
+            if (label->native) {
+                if (custom == UI_ARMENIAN) return label->native->armenian;
+                if (custom == UI_VIETNAMESE) return label->native->vietnamese;
+            }
+#ifdef RENEW_DEVICE_SHELL
+            const char *text = label->native
                 ? ResourceService_GetString(UI_GetResourceService(), label->id)
-                : rv_text(g_self, label->id);
+                : rv_text(renew_shell->owner, label->id);
             return text && *text ? text : key;
 #else
-            return label->armenian ? key : active->text[label->id];
+            return label->native ? key : active->text[label->id];
 #endif
         }
     }

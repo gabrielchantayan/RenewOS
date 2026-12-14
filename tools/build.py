@@ -6,9 +6,11 @@ import argparse
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,7 +49,7 @@ def compiler_prefix(value, version):
 def assemble(config, files, out, inputs, nor=None):
     config.work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix="reprise-assemble-", dir=config.work
+        prefix="renewos-assemble-", dir=config.work
     ) as temporary:
         image = Path(temporary) / out.name
         command = [
@@ -60,7 +62,7 @@ def assemble(config, files, out, inputs, nor=None):
             "-j",
             str(config.jobs),
             "-p",
-            "reprise-cli",
+            "renewos-cli",
             "--",
             "bundle",
             "apply-recipe",
@@ -81,6 +83,10 @@ def assemble(config, files, out, inputs, nor=None):
 
 def build_osos(config, out, inputs, recipe_only=False, info=None):
     print("Building OSOS recipe...", flush=True)
+    from core_extensions import write_system_index
+
+    system = ROOT / "build/renew-ui/RenewOS/System/system.rsi"
+    write_system_index(config.work / "payload", system)
     info = info or identity(ROOT)
     fingerprint = firmware.load()["inputs"]["osos.bin"]
     recipe = build_recipe(
@@ -94,7 +100,7 @@ def build_osos(config, out, inputs, recipe_only=False, info=None):
     )
     files = recipe.save(out, "osos")
     if not recipe_only:
-        assemble(config, files, out / "reprise.bin", inputs)
+        assemble(config, files, out / "renewos.bin", inputs)
 
 
 def build_apple(config, out, inputs, recipe_only=False, nor=None):
@@ -198,6 +204,19 @@ def build_rockbox(config, out, rockbox):
     )
 
 
+def activation_record(directory):
+    """The bootloader accepts only a complete matching firmware/companion pair."""
+    marker = bytearray()
+    for name in ("renewos.bin", "loader.bin"):
+        size = crc = 0
+        with (directory / name).open("rb") as stream:
+            while data := stream.read(65536):
+                size += len(data)
+                crc = zlib.crc32(data, crc)
+        marker.extend(struct.pack("<II", size, crc))
+    return marker
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Require a clean release tag at HEAD")
@@ -231,6 +250,9 @@ def main():
         parser.error(str(error))
     config = BuildConfig(ROOT / ".build", prefix, args.jobs)
     if args.target in ("all", "osos", "osos-recipe"):
+        import build_renew_ui
+
+        build_renew_ui.build(prefix)
         build_osos(
             config,
             out,
@@ -244,6 +266,18 @@ def main():
         dependencies = json.loads((ROOT / "dependencies.lock").read_text())
         rockbox = setup.verify("rockbox", dependencies["rockbox"])
         build_rockbox(config, out, rockbox)
+    if args.target == "all":
+        # Publish the matching system and firmware, not just a pair whose
+        # activation marker would leave a manual install without a shell.
+        assets = ROOT / "build/renew-ui/RenewOS"
+        destination = out / "RenewOS"
+        for folder in ("System", "Themes"):
+            shutil.copytree(assets / folder, destination / folder, dirs_exist_ok=True)
+        target = destination / "Firmware"
+        target.mkdir(parents=True, exist_ok=True)
+        for name in ("renewos.bin", "loader.bin"):
+            shutil.copyfile(out / name, target / name)
+        (target / "active.bin").write_bytes(activation_record(target))
     print(f"Built {args.target}: {out}")
 
 

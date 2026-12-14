@@ -1,6 +1,6 @@
 # eApp SDK
 
-The SDK for games and apps that run on an iPod Classic under RepriseOS. The Homebrew extension lists the packages under Extras.
+The SDK for games and apps that run on an iPod Classic under RenewOS. The Homebrew extension lists the packages under Extras.
 
 The licences are [LICENSE-MIT](LICENSE-MIT) and [COPYING](COPYING). [NOTICE](NOTICE) lists the sources.
 

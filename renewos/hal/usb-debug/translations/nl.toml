@@ -1,0 +1,15 @@
+usb_debug = "USB-foutopsporing"
+debugging = "Foutopsporing"
+disk_mode = "Schijfmodus"
+
+[caption]
+answers_debug_requests = "Beantwoordt foutopsporingsverzoeken"
+ignores_debug_requests = "Negeert foutopsporingsverzoeken"
+enters_disk_mode_on_usb = "Schakelt bij USB-verbinding over op schijfmodus"
+never_enters_disk_mode = "Schakelt nooit over op schijfmodus"
+debugging_with_disk_mode = "Foutopsporing met schijfmodus"
+debugging_without_disk_mode = "Foutopsporing zonder schijfmodus"
+
+["@manifest"]
+name = "USB-foutopsporing"
+description = "Hulpmiddel voor ontwikkelaars. Hiermee kan een computer de iPod via USB inspecteren en bedienen terwijl er muziek speelt. Schakel Foutopsporing in via het menu Instellingen van dit hulpmiddel."

@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../renew_layout.h"
 
 #define SHARED_PATH_MAX 257u /* volume-0 legacy path, not counting NUL */
 
@@ -45,12 +46,13 @@ static inline int shared_reserved_root(const uint8_t *p, unsigned bytes)
 {
     static const char *const reserved[] = {
         ".rockbox", ".trashes", ".spotlight-v100", ".fseventsd", "ipod_control",
-        "reprise", "revola", "system volume information",
+        &RENEW_ROOT[1], "reprise", "revola", "system volume information",
     };
     for (unsigned i = 0; i < sizeof reserved / sizeof *reserved; i++) {
         unsigned n = 1;
         const char *name = reserved[i];
-        while (*name && n < bytes && shared_ascii_lower(p[n]) == (unsigned)*name) {
+        while (*name && n < bytes &&
+               shared_ascii_lower(p[n]) == shared_ascii_lower((uint8_t)*name)) {
             n++;
             name++;
         }

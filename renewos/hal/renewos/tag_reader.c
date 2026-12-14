@@ -8,8 +8,6 @@
 #include "../../../payload/usb_mode.h"
 #endif
 
-extern rv_extension_handle g_self;
-
 struct tag_reader *tag_open(const char *path)
 {
 #ifdef __arm__
@@ -25,7 +23,7 @@ struct tag_reader *tag_open(const char *path)
     uint32_t size;
     struct tag_reader *r = NULL;
     if (!File_GetLegacyHandleSize(file, &size) && size)
-        r = rv_alloc(g_self, sizeof *r);
+        r = rv_alloc(renew_shell->owner, sizeof *r);
     if (!r) {
         File_CloseLegacyHandle(file);
         return NULL;
@@ -39,7 +37,7 @@ struct tag_reader *tag_open(const char *path)
 void tag_close(struct tag_reader *r)
 {
     File_CloseLegacyHandle(r->file);
-    rv_free(g_self, r);
+    rv_free(renew_shell->owner, r);
 }
 
 /* Bound both I/O and seeks even for adversarial sparse containers. Large
@@ -188,7 +186,7 @@ int tag_id3(struct tag_reader *r, const char name[4], tag_visit visit, void *ctx
             if (!pull(r, &s, NULL, n, escaped)) return 0;
             continue;
         }
-        uint8_t *data = rv_alloc(g_self, n);
+        uint8_t *data = rv_alloc(renew_shell->owner, n);
         if (!data) return 0;
         int ok = pull(r, &s, data, n, escaped);
         if (ok && v == 4 && ((flags & 128) || (f & 2))) {
@@ -201,7 +199,7 @@ int tag_id3(struct tag_reader *r, const char name[4], tag_visit visit, void *ctx
         }
         unsigned skip = v == 4 ? !!(f & 64) + 4 * (f & 1) : !!(f & 32);
         int stop = ok && n > skip && visit(data + skip, n - skip, v, ctx);
-        rv_free(g_self, data);
+        rv_free(renew_shell->owner, data);
         if (!ok || n <= skip) return 0;
         if (stop) return 1;
         found = 1;

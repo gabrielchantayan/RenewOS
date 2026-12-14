@@ -309,7 +309,7 @@ static void parent_folder(struct rv_panel *p)
 
 static void close_folder(void)
 {
-    if (folder.ids) rv_free(g_self, folder.ids);
+    if (folder.ids) rv_free(renew_shell->owner, folder.ids);
     memset(&folder, 0, sizeof folder);
 }
 
@@ -328,7 +328,7 @@ int panel_folders(struct rv_panel *p, int event, int arg)
         if (!db || !db->track_count) empty(p);
         else {
             folder.count = db->track_count;
-            folder.ids = rv_alloc(g_self, folder.count * sizeof(*folder.ids));
+            folder.ids = rv_alloc(renew_shell->owner, folder.count * sizeof(*folder.ids));
             if (!folder.ids) return RV_PANEL_UNAVAILABLE;
             list_folder(p, NULL);
         }

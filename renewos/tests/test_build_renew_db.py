@@ -673,7 +673,9 @@ class BuildRenewDbTests(unittest.TestCase):
         for skip_name in (
             ".rockbox",
             "iPod_Control",
+            "RenewOS",
             "Reprise",
+            "Revola",
             ".Spotlight-V100",
             ".Trashes",
             ".fseventsd",

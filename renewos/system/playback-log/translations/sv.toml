@@ -1,0 +1,72 @@
+playback_log = "Uppspelningslogg"
+save_your_listening_history = "Spara lyssningshistoriken"
+enabled = "Aktiverad"
+columns = "Kolumner"
+last_column = "%s (behåll en)"
+column_order = "Kolumnordning"
+podcasts = "Poddar"
+
+[format]
+label = "Format"
+scrobbler = "Skrobblare"
+detailed = "Detaljerat"
+both = "Båda"
+
+[format_caption]
+scrobbler = "Skrobblingslogg för Last.fm"
+detailed = "Rapport med egna kolumner"
+both = "Skrobblingslogg och rapport"
+
+[file_type]
+label = "Filtyp"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Tabbavgränsad rapport"
+csv = "Kommaavgränsad rapport"
+
+[order]
+moving = "Flyttar"
+reset = "Återställ ordning"
+custom = "Egen ordning"
+standard = "Standardordning"
+
+[columns_caption]
+all = "Alla kolumner"
+one = "1 kolumn"
+n = "%u kolumner"
+
+[column]
+title = "Titel"
+composer = "Kompositör"
+genre = "Genre"
+track_number = "Spårnummer"
+disc_number = "Skivnummer"
+rating = "Betyg"
+length = "Längd"
+bit_rate = "Bithastighet"
+sample_rate = "Samplingsfrekvens"
+persistent_id = "Permanent ID"
+start_time = "Starttid"
+end_time = "Sluttid"
+start_time_utc = "Starttid (UTC)"
+end_time_utc = "Sluttid (UTC)"
+time_zone = "Tidszon"
+session = "Session"
+time_listened = "Lyssningstid"
+percent_listened = "Andel avlyssnad"
+stop_position = "Stopposition"
+how_it_ended = "Orsak till stopp"
+counted_as = "Räknas som"
+play_count = "Antal spelningar"
+skip_count = "Antal överhoppningar"
+shuffle = "Blanda"
+repeat = "Upprepa"
+queue_position = "Placering i kön"
+queue_length = "Kölängd"
+row_version = "Radversion"
+
+["@manifest"]
+name = "Uppspelningslogg"
+description = "Skapa en skrobblingslogg och detaljerade rapporter om vad du lyssnar på."

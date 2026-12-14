@@ -1,0 +1,10 @@
+apps = "앱"
+app_count_one = "앱 %d개"
+app_count = "앱 %d개"
+never_opened = "실행한 적 없음"
+opened_once = "1회 실행"
+opened_times = "%d회 실행"
+
+["@manifest"]
+name = "홈브루"
+description = "기타 메뉴에서 /RenewOS/Apps 및 /RenewOS/Games에 있는 앱과 게임을 Apple 서명 없이 실행합니다."

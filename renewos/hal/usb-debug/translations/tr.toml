@@ -1,0 +1,15 @@
+usb_debug = "USB Hata Ayıklama"
+debugging = "Hata Ayıklama"
+disk_mode = "Disk Modu"
+
+[caption]
+answers_debug_requests = "Hata Ayıklama İsteklerini Yanıtlar"
+ignores_debug_requests = "Hata Ayıklama İsteklerini Yok Sayar"
+enters_disk_mode_on_usb = "USB Bağlanınca Disk Moduna Geçer"
+never_enters_disk_mode = "Disk Moduna Hiç Geçmez"
+debugging_with_disk_mode = "Disk Moduyla Hata Ayıklama"
+debugging_without_disk_mode = "Disk Modu Olmadan Hata Ayıklama"
+
+["@manifest"]
+name = "USB Hata Ayıklama"
+description = "Geliştirici aracı. Müzik çalarken bir bilgisayarın USB üzerinden iPod'u incelemesini ve denetlemesini sağlar. Aracın Ayarlar menüsünden Hata Ayıklama'yı açın."

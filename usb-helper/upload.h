@@ -12,11 +12,16 @@
 /* Mode bit of an upload: further files of the same batch follow. HFS+
    publishes a batch with its last file; FAT32 ignores the bit. */
 #define UPLOAD_MORE 4u
+#define PREPARE_INSTALL 8u
+#define RESTORE_PREVIOUS 9u
+#define REMOVE_LEGACY 10u
 
 struct upload_config {
     uint8_t tag[16];
     /* overwrite: 0 create, 1 replace, 2 inspect storage, 3 remove the installation;
-       uploads may add UPLOAD_MORE. */
+       8 prepare an install (size reserves space), 9 restore a verified backup,
+       10 explicitly uninstall legacy software instead of RenewOS.
+       Only uploads may add UPLOAD_MORE. */
     uint32_t size, overwrite;
     uint8_t sha256[32];
     char path[192];
@@ -42,7 +47,7 @@ _Static_assert(sizeof(struct upload_result) == 320, "upload result");
 extern UPLOAD_CONFIG_QUALIFIER struct upload_config upload_config;
 
 /* Indexed read-only extension inventory. A zero folder ends the list, 3 marks
- * a verified migration receipt at the end. Folders 1 and 2 are Reprise/Revola. */
+ * a verified migration receipt at the end. Folders 1, 2, 4: Reprise, Revola, RenewOS. */
 struct extension_entry {
     uint32_t folder, sdk, minimum, target;
     char id[33], name[192];
@@ -54,6 +59,8 @@ const struct extension_entry *upload_extension_entry(unsigned index);
 
 struct storage_result {
     uint64_t start, end, free_bytes;
+    /* Inspect bits: loader/image pairs for RenewOS, Reprise and disk root
+       (0..5), system image (6), active (7), previous activation (8). */
     uint32_t sector_bytes, existing_files;
 };
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 
-/* Settings > CFW Info, after Legal: a text page with the version, the build
+/* Settings > RenewOS Info, after Legal: a text page with the version, the build
  * and the credits, and the row's icon pane. The runtime installs the row and
  * the screen with no package as their owner, so their texts come from the
  * runtime's pool. The system font has no "+", so a development build shows
@@ -13,11 +13,12 @@
 #include "../../rvx-sdk/osos-2.0.5.h"
 #include "../../rvx-sdk/rv_api.h"
 
-/* The version and the build line are the build's, the others the runtime's
- * texts (translations/en.toml). */
+/* Version, build and system status are dynamic; the remaining lines are
+ * taken directly from the runtime's text pool. */
 static const uint16_t lines[] = {
     0,
     CORE_TEXT(info, about),
+    0,
     0,
     CORE_TEXT(info, project),
     CORE_TEXT(info, issues),
@@ -33,9 +34,20 @@ static const uint16_t lines[] = {
 static const char *line_text(const struct context *ctx, u32 index)
 {
     (void)ctx;
-    return index == 0 ? "RepriseOS " CFW_VERSION_TEXT
-           : index == 2 ? "Build: " CFW_REVISION
-                        : NULL;
+    if (index == 0)
+        return "RenewOS " CFW_VERSION_TEXT;
+    if (index == 2)
+        return "Build: " CFW_REVISION;
+    if (index != 3)
+        return NULL;
+
+    const Pkg *p = rvx_packages;
+    if (!p || !p->system)
+        return rvx_text(NULL, CORE_TEXT(system, inactive));
+    for (; p && p->system; p = p->next)
+        if (p->state != 2)
+            return rvx_text(NULL, CORE_TEXT(system, failed));
+    return rvx_text(NULL, CORE_TEXT(system, ready));
 }
 
 static const struct bitmap icon = {"settings-info"};

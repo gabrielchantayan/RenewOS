@@ -1,0 +1,23 @@
+up_next = "Neste"
+play_next = "Spill som neste"
+play_last = "Spill sist"
+clear_up_next = "Tøm køen"
+no_upcoming_items = "Ingen elementer i køen"
+remove = "Fjern"
+file_info = "Filinformasjon"
+up_next_in_music = "Neste i Musikk"
+up_next_in_main_menu = "Neste i hovedmenyen"
+
+[clear]
+label = "Tøm"
+question = "Tøm køen?"
+detail = "Alle elementer etter det som spilles av nå, fjernes fra køen."
+
+[browse]
+album = "Vis album"
+artist = "Vis artist"
+compilation = "Vis samlealbum"
+
+["@manifest"]
+name = "Avspillingskø"
+description = "Legg sanger, albumer, artister eller podkastepisoder i køen med «Spill som neste» eller «Spill sist». Du kan når som helst vise og redigere køen."

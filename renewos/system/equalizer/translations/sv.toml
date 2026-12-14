@@ -1,0 +1,23 @@
+custom_eq = "Egen EQ"
+edit_eq = "Redigera EQ"
+profile = "EQ-profil"
+earbuds = "Öronsnäckor"
+in_ear = "I hörselgången"
+over_ear = "Runt örat"
+active = "Aktiv"
+adjust_your_sound = "Anpassa ljudet"
+gain = "Förstärkning"
+frequency = "Frekvens"
+q = "Q"
+auto_precut = "Automatisk fördämpning"
+eq_response = "EQ-kurva"
+
+[type]
+label = "Typ"
+peaking = "Klockfilter"
+low_shelf = "Bashylla"
+high_shelf = "Diskanthylla"
+
+["@manifest"]
+name = "Equalizer"
+description = "Förhindra distorsion i EQ-förvalen och lägg till ett eget förval med fem justerbara band."

@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Pomiń uwierzytelnianie iAP"
+description = "Zezwól akcesoriom bez układu uwierzytelniającego Apple na korzystanie z poleceń iAP wymagających uwierzytelnienia."

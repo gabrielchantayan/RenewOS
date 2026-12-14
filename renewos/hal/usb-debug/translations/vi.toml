@@ -1,0 +1,15 @@
+usb_debug = "Gỡ lỗi USB"
+debugging = "Gỡ lỗi"
+disk_mode = "Chế độ ổ đĩa"
+
+[caption]
+answers_debug_requests = "Phản hồi yêu cầu gỡ lỗi"
+ignores_debug_requests = "Bỏ qua yêu cầu gỡ lỗi"
+enters_disk_mode_on_usb = "Vào chế độ ổ đĩa khi kết nối USB"
+never_enters_disk_mode = "Không bao giờ vào chế độ ổ đĩa"
+debugging_with_disk_mode = "Gỡ lỗi có dùng chế độ ổ đĩa"
+debugging_without_disk_mode = "Gỡ lỗi không dùng chế độ ổ đĩa"
+
+["@manifest"]
+name = "Gỡ lỗi USB"
+description = "Công cụ dành cho nhà phát triển. Cho phép máy tính kiểm tra và điều khiển iPod qua USB trong khi phát nhạc. Bật Gỡ lỗi trong mục Cài đặt của công cụ."

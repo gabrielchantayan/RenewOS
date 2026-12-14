@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define _Static_assert(...)
@@ -40,9 +41,9 @@ static int read_file(void *handle, void *dest, u32 n, u32 *got)
         volume_epoch++;
         change_during_read = 0;
     }
-    assert(n <= 512);
     if (read_limit && n > read_limit)
         n = read_limit;
+    assert(n <= 512);
     *got = n < file->size - file->pos ? n : file->size - file->pos;
     memcpy(dest, file->data + file->pos, *got);
     if (error_at && file->pos == error_at)
@@ -59,6 +60,21 @@ static int file_size(void *handle, u32 *bytes)
     return 0;
 }
 
+static int seek_file(void *handle, uint64_t at, int origin)
+{
+    File *file = handle;
+    assert(!origin && at <= file->size);
+    file->pos = (u32)at;
+    return 0;
+}
+
+void rvx_boot_log_str(const char *prefix, const char *id)
+{
+    assert(*prefix && *id);
+}
+
+#define osos_file_seek seek_file
+#define osos_import_free free
 #define osos_file_read read_file
 #define osos_file_size file_size
 #define osos_import_alloc(n) calloc(1, n)
@@ -208,9 +224,75 @@ static void imports(void)
     assert(!image[COUNT - 1]);
 }
 
-int main(void)
+static void system_image(const char *path)
+{
+    FILE *input = fopen(path, "rb");
+    assert(input && !fseek(input, 0, SEEK_END));
+    reported_size = (u32)ftell(input);
+    rewind(input);
+    uint8_t *data = malloc(reported_size);
+    assert(data && fread(data, 1, reported_size, input) == reported_size);
+    fclose(input);
+    File file = {data, reported_size, 0, 0};
+    read_limit = 23;
+    eof_status = -39;
+    Pkg *head = read_system(&file);
+    assert(head && head->next && head->system && head->next->system);
+    Pkg *last = head;
+    while (last->next)
+        last = last->next;
+    assert(!strcmp(last->id, "renewos"));
+    assert(last->image_offset + last->bytes == reported_size);
+    rvx_packages = head;
+    assert(!reprise_extension_count() && !extension_at(0));
+
+    /* A system component cannot be installed as an ordinary extension,
+     * even if a user changes its magic to RVX0. */
+    File nested = {data + last->image_offset, last->bytes, 0, 0};
+    Pkg optional = {0};
+    assert(inspect(&optional, &nested) == RVX_FAIL_UNREADABLE);
+    struct rvx_header *h = (void *)(data + last->image_offset);
+    h->magic = 0x30585652;
+    reported_size = last->bytes;
+    nested.pos = 0;
+    assert(inspect(&optional, &nested) == RVX_FAIL_CONFLICT);
+    free(optional.manifest);
+    h->magic = 0x314d5352;
+    reported_size = file.size;
+
+    /* Never use stale nested offsets after USB replacement. */
+    volume_epoch++;
+    file.pos = 0;
+    assert(rvx_package_current(last, &file) && file.pos == file.size);
+    volume_epoch++;
+    data[file.size - 1] ^= 1;
+    file.pos = 0;
+    assert(!rvx_package_current(last, &file));
+    file.pos = 0;
+    assert(!read_system(&file));
+    data[file.size - 1] ^= 1;
+    data[8] ^= 1;
+    file.pos = 0;
+    assert(!read_system(&file));
+    data[8] ^= 1;
+    file.pos = 0;
+    reported_size--;
+    assert(!read_system(&file));
+    rvx_packages = NULL;
+    while (head) {
+        Pkg *next = head->next;
+        free(head->modules);
+        free(head->manifest);
+        free(head);
+        head = next;
+    }
+    free(data);
+}
+
+int main(int argc, char **argv)
 {
     packages();
     imports();
+    system_image(argc == 2 ? argv[1] : "system.rsi");
     return 0;
 }

@@ -6,7 +6,7 @@ An app's `Makefile` sets the variables below and includes `$(SDK)/eapp.mk`. `mak
 |---|---|
 | `ID` | The package's folder name. Ids share one namespace with extensions |
 | `NAME` | What Extras lists |
-| `KIND` | `game` or `app`, `game` by default. `eapp-pack --zip` uses it to pick `Reprise/Games/` or `Reprise/Apps/`. The folder you copy the package to decides where it is listed |
+| `KIND` | `game` or `app`, `game` by default. `eapp-pack --zip` uses it to pick `RenewOS/Games/` or `RenewOS/Apps/`. The folder you copy the package to decides where it is listed |
 | `SOURCES` | C sources, built freestanding without a C library |
 | `ICON` | A 55 x 55 8-bit RGB or RGBA PNG |
 | `HEAP_KIB` | The app's heap in KiB, 5120 by default. The host treats larger values as 5120 |
@@ -30,7 +30,7 @@ A generated source goes into `SOURCES` with its path, such as `gen/tiles.c`. Giv
 
 ## The package
 
-`eapp-pack` checks the image's header, entries and import list. It writes the package folder with `Manifest.plist`. Packages target the iPod classic and the nano 3G. The nano 3G is untested. `--zip` also writes a ZIP with the folder under `Reprise/Games/<id>/` or `Reprise/Apps/<id>/`. A packaging script of your own can import the Python module `eapp_package.py`.
+`eapp-pack` checks the image's header, entries and import list. It writes the package folder with `Manifest.plist`. Packages target the iPod classic and the nano 3G. The nano 3G is untested. `--zip` also writes a ZIP with the folder under `RenewOS/Games/<id>/` or `RenewOS/Apps/<id>/`. A packaging script of your own can import the Python module `eapp_package.py`.
 
 ## Limits
 

@@ -1,0 +1,10 @@
+apps = "Uygulamalar"
+app_count_one = "%d Uygulama"
+app_count = "%d Uygulama"
+never_opened = "Hiç Açılmadı"
+opened_once = "Bir Kez Açıldı"
+opened_times = "%d Kez Açıldı"
+
+["@manifest"]
+name = "Bağımsız Uygulamalar"
+description = "/RenewOS/Apps ve /RenewOS/Games klasörlerindeki uygulama ve oyunları Ekstralar menüsünden Apple imzası olmadan başlatın."

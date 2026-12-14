@@ -1,0 +1,15 @@
+usb_debug = "USB-fejlfinding"
+debugging = "Fejlfinding"
+disk_mode = "Disktilstand"
+
+[caption]
+answers_debug_requests = "Besvarer anmodninger om fejlfinding"
+ignores_debug_requests = "Ignorerer anmodninger om fejlfinding"
+enters_disk_mode_on_usb = "Går i disktilstand ved USB-tilslutning"
+never_enters_disk_mode = "Går aldrig i disktilstand"
+debugging_with_disk_mode = "Fejlfinding med disktilstand"
+debugging_without_disk_mode = "Fejlfinding uden disktilstand"
+
+["@manifest"]
+name = "USB-fejlfinding"
+description = "Udviklerværktøj. Giver en computer mulighed for at undersøge og styre iPod'en via USB, mens musikken spiller. Slå Fejlfinding til i værktøjets menu Indstillinger."

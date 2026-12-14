@@ -8,7 +8,7 @@
 
 ## Data files
 
-The app's data folder is `/Reprise/Data/Games/gamedata_RW/<id>/` for a game and `/Reprise/Data/Apps/appdata_RW/<id>/` for an app.
+The app's data folder is `/RenewOS/Data/Games/gamedata_RW/<id>/` for a game and `/RenewOS/Data/Apps/appdata_RW/<id>/` for an app.
 
 | Call | |
 |---|---|

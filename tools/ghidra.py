@@ -65,7 +65,7 @@ def validate_inputs(args):
 
 def resolve_ipsw(args):
     result = subprocess.run(
-        [str(args.reprise), "firmware", "inspect", "--ipsw", str(args.ipsw)],
+        [str(args.renewos), "firmware", "inspect", "--ipsw", str(args.ipsw)],
         capture_output=True,
         text=True,
         check=True,
@@ -74,7 +74,7 @@ def resolve_ipsw(args):
     target = f"firmware-{version}" if version else None
     if not target:
         raise ValueError(
-            "IPSW does not match a supported target; rebuild reprise-cli if its inspection output has no target field"
+            "IPSW does not match a supported target; rebuild renewos-cli if its inspection output has no target field"
         )
     if args.target and args.target != [target]:
         raise ValueError("IPSW does not match --target")
@@ -84,7 +84,7 @@ def resolve_ipsw(args):
 def prepare_ipsw(args, directory):
     inputs = directory / "plaintext"
     command = [
-        str(args.reprise),
+        str(args.renewos),
         "firmware",
         "prepare",
         "--ipsw",
@@ -117,7 +117,7 @@ def prepare_images(args, manifest, directory):
         prepare(
             inputs,
             prepared,
-            args.reprise,
+            args.renewos,
             manifest=dict(manifest, programs=specs),
             profile=profile,
         )
@@ -268,7 +268,7 @@ def parse_args():
     )
     parser.add_argument("--analysis", type=Path, default=ANALYSIS)
     parser.add_argument(
-        "--reprise", type=Path, default=ROOT / "host/target/release/reprise"
+        "--renewos", type=Path, default=ROOT / "host/target/release/renewos"
     )
     parser.add_argument(
         "--ghidra", type=Path, default=os.environ.get("GHIDRA_INSTALL_DIR")

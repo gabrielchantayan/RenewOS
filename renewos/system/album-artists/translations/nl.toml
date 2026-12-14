@@ -1,0 +1,7 @@
+album_artists = "Albumartiesten"
+album_artists_in_music = "Albumartiesten in Muziek"
+album_artists_in_main_menu = "Albumartiesten in hoofdmenu"
+
+["@manifest"]
+name = "Albumartiesten"
+description = "Blader vanuit Muziek of het hoofdmenu door de bibliotheek op albumartiest. Ontbreekt die, dan wordt de artiest gebruikt."

@@ -28,7 +28,7 @@ typedef struct {
     uint8_t automatic;
 } ui_themes_t;
 
-/* RVX settings have a 255-byte limit. No pointers, padding or enum widths on disk. */
+/* Settings have a 255-byte limit. No pointers, padding or enum widths on disk. */
 typedef struct {
     uint8_t version, active, layout, contrast;
     uint32_t token;

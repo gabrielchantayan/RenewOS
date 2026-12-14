@@ -20,7 +20,7 @@ Bind the n-th declared site as `RV_RAW_SITE(n)` in a hook declaration. `argc` is
 | kind call, vtable or word; at most four register arguments, none for word |
 | a word-aligned address from `0x08000000` to below `0x08b3b1b0` |
 | an expected `BL` for a call site, and the expected word at the address |
-| an address apart from the named sites and the words the RepriseOS core patches itself |
+| an address apart from the named sites and the words the RenewOS core patches itself |
 | an address free of other extensions' raw sites |
 | a free hook vector in the core |
 

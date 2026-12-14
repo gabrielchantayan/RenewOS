@@ -1,0 +1,23 @@
+up_next = "次はこちら"
+play_next = "次に再生"
+play_last = "最後に再生"
+clear_up_next = "「次はこちら」を消去"
+no_upcoming_items = "次に再生する項目はありません"
+remove = "削除"
+file_info = "ファイル情報"
+up_next_in_music = "「ミュージック」に「次はこちら」を表示"
+up_next_in_main_menu = "メインメニューに「次はこちら」を表示"
+
+[clear]
+label = "消去"
+question = "「次はこちら」を消去しますか？"
+detail = "再生中の項目より後の項目がキューから削除されます。"
+
+[browse]
+album = "アルバムを表示"
+artist = "アーティストを表示"
+compilation = "コンピレーションを表示"
+
+["@manifest"]
+name = "再生キュー"
+description = "「次に再生」または「最後に再生」で、曲、アルバム、アーティスト、Podcastのエピソードをキューに追加できます。キューはいつでも表示・編集できます。"

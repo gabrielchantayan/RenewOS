@@ -1,0 +1,23 @@
+custom_eq = "사용자 설정 EQ"
+edit_eq = "EQ 편집"
+profile = "EQ 프로필"
+earbuds = "오픈형 이어폰"
+in_ear = "커널형 이어폰"
+over_ear = "오버이어 헤드폰"
+active = "활성"
+adjust_your_sound = "음질 조절"
+gain = "게인"
+frequency = "주파수"
+q = "Q"
+auto_precut = "자동 사전 감쇠"
+eq_response = "EQ 주파수 응답"
+
+[type]
+label = "유형"
+peaking = "피킹"
+low_shelf = "저역 셸프"
+high_shelf = "고역 셸프"
+
+["@manifest"]
+name = "이퀄라이저"
+description = "EQ 프리셋의 음 왜곡을 방지하고 5개 주파수 대역을 직접 조절할 수 있는 사용자 설정 프리셋을 추가합니다."

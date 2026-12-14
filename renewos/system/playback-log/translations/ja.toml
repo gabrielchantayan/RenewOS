@@ -1,0 +1,72 @@
+playback_log = "再生ログ"
+save_your_listening_history = "再生履歴を保存"
+enabled = "有効"
+columns = "列"
+last_column = "%s（1つ残す）"
+column_order = "列の順序"
+podcasts = "Podcast"
+
+[format]
+label = "フォーマット"
+scrobbler = "スクロブラー"
+detailed = "詳細"
+both = "両方"
+
+[format_caption]
+scrobbler = "Last.fm用スクロブルログ"
+detailed = "指定した列のレポート"
+both = "スクロブルログとレポート"
+
+[file_type]
+label = "ファイルの種類"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "タブ区切りレポート"
+csv = "カンマ区切りレポート"
+
+[order]
+moving = "移動中"
+reset = "順序をリセット"
+custom = "カスタム順"
+standard = "標準の順序"
+
+[columns_caption]
+all = "すべての列"
+one = "1列"
+n = "%u列"
+
+[column]
+title = "タイトル"
+composer = "作曲者"
+genre = "ジャンル"
+track_number = "トラック番号"
+disc_number = "ディスク番号"
+rating = "評価"
+length = "長さ"
+bit_rate = "ビットレート"
+sample_rate = "サンプルレート"
+persistent_id = "永続ID"
+start_time = "開始時刻"
+end_time = "終了時刻"
+start_time_utc = "開始時刻（UTC）"
+end_time_utc = "終了時刻（UTC）"
+time_zone = "時間帯"
+session = "セッション"
+time_listened = "聴いた時間"
+percent_listened = "聴いた割合"
+stop_position = "停止位置"
+how_it_ended = "終了理由"
+counted_as = "集計区分"
+play_count = "再生回数"
+skip_count = "スキップ回数"
+shuffle = "シャッフル"
+repeat = "リピート"
+queue_position = "キュー内の位置"
+queue_length = "キューの曲数"
+row_version = "行のバージョン"
+
+["@manifest"]
+name = "再生ログ"
+description = "再生履歴をスクロブルログと詳細レポートに記録します。"

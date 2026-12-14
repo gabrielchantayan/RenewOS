@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "Toista häviöttömiä mono- ja stereomuotoisia FLAC-tiedostoja (enintään 32 bittiä ja 192 kHz). Voit siirtyä haluamaasi kohtaan."

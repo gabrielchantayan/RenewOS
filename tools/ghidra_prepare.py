@@ -47,7 +47,7 @@ def write_program(out, path, regions, entry, provenance):
     )
 
 
-def prepare(inputs, out, reprise, manifest=None, profile=None):
+def prepare(inputs, out, renewos, manifest=None, profile=None):
     profile = profile or load_profile("firmware-2.0.5")
     version = profile["ipsw"]["version"]
     if out.exists():
@@ -59,7 +59,7 @@ def prepare(inputs, out, reprise, manifest=None, profile=None):
     out.mkdir(parents=True)
     subprocess.run(
         [
-            str(reprise.resolve()),
+            str(renewos.resolve()),
             "firmware",
             "extract-efi",
             "--input",
@@ -179,10 +179,10 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
-        "--reprise", type=Path, default=root / "host/target/release/reprise"
+        "--renewos", type=Path, default=root / "host/target/release/renewos"
     )
     args = parser.parse_args()
-    prepare(args.inputs, args.out, args.reprise, profile=load_profile(args.target))
+    prepare(args.inputs, args.out, args.renewos, profile=load_profile(args.target))
 
 
 if __name__ == "__main__":

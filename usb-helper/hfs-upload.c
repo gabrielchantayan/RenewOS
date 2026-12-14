@@ -23,7 +23,7 @@
 #define FIRST_USER_CNID 16u
 #define CNIDS_REUSED (1u << 12)
 
-/* On-wire result codes decoded by reprise-device. */
+/* On-wire result codes decoded by renewos-device. */
 enum hfs_upload_error {
     PARTITION_MAP = -330,
     VOL_FORMAT = -331,
@@ -313,8 +313,13 @@ int hfs_upload_mount(uint64_t sectors, uint64_t *start, uint64_t *end,
         return rc;
     *start = vol.offset / 512;
     *end = *start + vol.bytes / 512;
-    *free_bytes = (uint64_t)u32(header + 48) * vol.block_size;
+    *free_bytes = hfs_upload_free_bytes();
     return 0;
+}
+
+uint64_t hfs_upload_free_bytes(void)
+{
+    return (uint64_t)u32(header + 48) * vol.block_size;
 }
 
 /* A file written since the last publish: its new data fork and, when it
@@ -532,6 +537,7 @@ int hfs_upload_exists(const char *path)
 
 struct list_context {
     uint32_t parent;
+    bool packages;
     hfs_list_file visit;
     void *arg;
 };
@@ -540,18 +546,20 @@ static int list_file(const uint8_t *rec, unsigned bytes, void *arg)
 {
     struct list_context *ctx = arg;
     unsigned key = u16(rec) + 2;
-    if (u32(rec + 2) != ctx->parent || u16(rec + key) != 2)
+    unsigned type = u16(rec + key);
+    if (u32(rec + 2) != ctx->parent || (type != 2 && (type != 1 || ctx->packages)))
         return 0;
-    if (bytes < key + 168)
+    if (bytes < key + (type == 1 ? 88u : 248u))
         return ROOT_RECORD;
     unsigned chars = u16(rec + 6);
-    /* Only RVX filenames are relevant to the installed package inventory. */
-    if (chars < 4)
-        return 0;
-    const uint8_t *ext = rec + 8 + 2 * (chars - 4);
-    if (u16(ext) != '.' || (u16(ext + 2) | 32) != 'r' || (u16(ext + 4) | 32) != 'v' ||
-        (u16(ext + 6) | 32) != 'x')
-        return 0;
+    if (ctx->packages) {
+        if (chars < 4)
+            return 0;
+        const uint8_t *ext = rec + 8 + 2 * (chars - 4);
+        if (u16(ext) != '.' || (u16(ext + 2) | 32) != 'r' ||
+            (u16(ext + 4) | 32) != 'v' || (u16(ext + 6) | 32) != 'x')
+            return 0;
+    }
     char name[192];
     unsigned used = 0;
     for (unsigned i = 0; i < chars; ++i) {
@@ -577,16 +585,16 @@ static int list_file(const uint8_t *rec, unsigned bytes, void *arg)
         used += n;
     }
     name[used] = 0;
-    return ctx->visit(name, rec + key + 88, ctx->arg);
+    return ctx->visit(name, type == 1 ? NULL : rec + key + 88, ctx->arg);
 }
 
-int hfs_upload_list(const char *folder, hfs_list_file visit, void *arg)
+int hfs_upload_list(const char *folder, bool packages, hfs_list_file visit, void *arg)
 {
     const uint8_t *value;
     int rc = walk_path(folder, false, true, &value);
     if (rc != 1)
         return rc;
-    struct list_context ctx = {u32(value + 8), visit, arg};
+    struct list_context ctx = {u32(value + 8), packages, visit, arg};
     return visit_leaves(list_file, &ctx);
 }
 
@@ -1539,6 +1547,10 @@ int hfs_upload_open(const char *path, uint32_t *size)
     const uint8_t *v;
     if (walk_path(path, false, false, &v) != 1)
         return BAD_IO;
+    /* Never migrate a link or a compressed file as regular user data. */
+    if (((u16(v + 42) & 0170000) && (u16(v + 42) & 0170000) != 0100000) ||
+        (v[41] & 0x20) || !memcmp(v + 48, "hlnkhfs+", 8))
+        return UNSUPPORTED;
     memcpy(readback_fork, v + 88, 80);
     if (u32(readback_fork))
         return BAD_IO;

@@ -11,6 +11,11 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 - In **Settings → Audiobooks**, choose author groups or all books, show completion, switch between chapter and book progress, show chapter details and hide missing covers. Hold Center in Now Playing to jump to a chapter or file.
 
+### Changed
+
+- RenewOS now includes the interface, audio controls, codecs and USB Debug. Use the installer to upgrade; copying individual extensions no longer updates these features.
+- New installations use `/RenewOS/`. Hold Previous at startup to skip optional extensions, or Previous and Next together for minimal recovery.
+
 ## [2.0] - 2026-12-14
 
 ### Added

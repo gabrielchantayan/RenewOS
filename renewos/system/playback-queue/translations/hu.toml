@@ -1,0 +1,23 @@
+up_next = "Következők"
+play_next = "Lejátszás következőként"
+play_last = "Lejátszás utolsóként"
+clear_up_next = "Következők törlése"
+no_upcoming_items = "Nincs következő elem"
+remove = "Eltávolítás"
+file_info = "Fájladatok"
+up_next_in_music = "Következők a Zene menüben"
+up_next_in_main_menu = "Következők a főmenüben"
+
+[clear]
+label = "Törlés"
+question = "Törli a következőket?"
+detail = "Az aktuális elem után következő elemek kikerülnek a lejátszási sorból."
+
+[browse]
+album = "Album böngészése"
+artist = "Előadó böngészése"
+compilation = "Válogatás böngészése"
+
+["@manifest"]
+name = "Lejátszási sor"
+description = "A „Lejátszás következőként” vagy a „Lejátszás utolsóként” paranccsal dalokat, albumokat, előadókat vagy podcastepizódokat adhat a sorhoz. A sort bármikor megtekintheti és szerkesztheti."

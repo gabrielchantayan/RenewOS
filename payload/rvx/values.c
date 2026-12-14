@@ -5,6 +5,7 @@
 #include "../../rvx-sdk/osos-2.0.5.h"
 #include "../../rvx-sdk/rv_api.h"
 #include "../../rvx-sdk/rv_debug.h"
+#include "../../rvx-sdk/rv_library_sorting.h"
 #include "../../renewos/hal/renewos/prefs.h"
 #include "../../renewos/hal/renewos/volume.h"
 
@@ -38,6 +39,8 @@ static struct rvx_value *cached_value(Pkg *p, uint16_t key)
     return v;
 }
 
+static void import_shell_order(struct rvx_value *v);
+
 static struct rvx_value *value(Pkg *p, uint16_t key)
 {
     if (!key || key == 0xffff)
@@ -65,12 +68,42 @@ static struct rvx_value *value(Pkg *p, uint16_t key)
         if (f && header[1] && rvx_file_read(p, f, v->data, header[1], &got) == OK &&
             got == header[1])
             v->bytes = header[1];
+        if (status == NOT_FOUND && p->system && key <= RV_SORT_COUNT &&
+            cfw_string_equal(p->id, "library-sorting"))
+            import_shell_order(v);
         v->next = p->settings;
         p->settings = v;
     }
     if (f)
         rvx_file_close(p, f);
     return v;
+}
+
+/* Builds without Library Sorting kept the four choices in shell key 12.
+ * The service's first four keys are in the same order, starting at 1. Use
+ * the copied blob only for missing keys; don't turn a failed open into an
+ * unsolicited write. Edits persist in the service and Reset clears both. */
+static void import_shell_order(struct rvx_value *v)
+{
+    enum { SHELL_SORT_ORDERS = 12 };
+    for (Pkg *shell = rvx_packages; shell && shell->system; shell = shell->next) {
+        if (!cfw_string_equal(shell->id, "renewos"))
+            continue;
+        const struct rvx_value *old = value(shell, SHELL_SORT_ORDERS);
+        if (!old || old->type != RV_SETTING_TYPE_BLOB ||
+            old->bytes != sizeof(struct rv_sort_choices) ||
+            old->data[RV_SORT_FLOW] > RV_ALBUM_ADDED ||
+            old->data[RV_SORT_ALBUMS] > RV_ALBUM_ADDED ||
+            old->data[RV_SORT_BY_ARTIST] > RV_ARTIST_ADDED ||
+            old->data[RV_SORT_SONGS] > RV_SONG_ADDED)
+            return;
+        int32_t choice = old->data[v->key - 1];
+        v->type = RV_SETTING_TYPE_INT;
+        v->bytes = sizeof choice;
+        for (unsigned i = 0; i < sizeof choice; i++)
+            v->data[i] = ((const uint8_t *)&choice)[i];
+        return;
+    }
 }
 
 u32 rvx_read_setting(Pkg *p, uint16_t key, void *out, u32 cap)
@@ -284,7 +317,7 @@ static void reset_package(Pkg *p)
 {
     struct reset_records batch;
     batch.keep = 0;
-    if (cfw_string_equal(p->id, "renewos") && volume_locked()) {
+    if (p->system && cfw_string_equal(p->id, "renewos") && volume_locked()) {
         struct rvx_value *v = value(p, KEY_VOLUME);
         /* Never delete a protected record we couldn't read. A locked
          * positive cap lives in native Preferences alone. */

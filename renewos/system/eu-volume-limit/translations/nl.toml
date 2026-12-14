@@ -1,0 +1,11 @@
+title = "EU-volumebereik"
+range = "Na herstart"
+stock = "Apple-limiet"
+extend = "Verhoog limiet bij EU uit"
+warning = "Risico op gehoorschade"
+risk = "Een hoog volume beschadigt je gehoor."
+user_limit = "Je eigen limiet blijft gelden."
+
+["@manifest"]
+name = "EU-volumelimiet"
+description = "Standaard gelden de volumeregels van Apple. Als de EU-limiet uitstaat, kun je na een herstart het maximum verhogen. Je eigen limieten, waarschuwingen en bescherming tegen te hoge geluidsbelasting blijven ongewijzigd."

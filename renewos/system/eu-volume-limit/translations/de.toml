@@ -1,0 +1,11 @@
+title = "EU-Lautstärkebereich"
+range = "Nach dem Neustart"
+stock = "Apple-Grenzwert"
+extend = "Grenzwert ohne EU-Limit erhöhen"
+warning = "Gefahr von Hörschäden"
+risk = "Hohe Lautstärke schädigt das Gehör."
+user_limit = "Dein eigener Grenzwert gilt weiterhin."
+
+["@manifest"]
+name = "EU-Lautstärkegrenze"
+description = "Standardmäßig gelten die Lautstärkevorgaben von Apple. Bei deaktiviertem EU-Limit lässt sich die Obergrenze nach einem Neustart erhöhen. Eigene Grenzwerte, Warnungen und der Schutz vor zu langer Lärmbelastung bleiben unverändert."
