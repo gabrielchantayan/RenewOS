@@ -1104,8 +1104,12 @@ class BuildRenewDbTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name in (
-                "AudioBooks/A/B/a.mp3", "audiobook/b.mp3", "Podcast/c.mp3",
-                "podcasts/Show/d.mp3", "Music/loose.M4B", "Music/Podcasts/e.mp3",
+                "AudioBooks/A/B/a.mp3",
+                "audiobook/b.mp3",
+                "Podcast/c.mp3",
+                "podcasts/Show/d.mp3",
+                "Music/loose.M4B",
+                "Music/Podcasts/e.mp3",
                 "Podcasts Live/f.mp3",
             ):
                 path = root / name
