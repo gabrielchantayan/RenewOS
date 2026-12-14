@@ -87,7 +87,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v1.4...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v2.0...HEAD
+[2.0]: https://github.com/gabrielchantayan/RenewOS/compare/v1.4...v2.0
 [1.4]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...v1.4
 [1.3]: https://github.com/gabrielchantayan/RenewOS/compare/v1.2...v1.3
 [1.2]: https://github.com/gabrielchantayan/RenewOS/compare/v1.1...v1.2
