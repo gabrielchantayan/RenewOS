@@ -282,18 +282,18 @@ def main():
     parser.add_argument("version", nargs="?", default="hotfix")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Read local tags only")
-    mode.add_argument(
-        "--publish", action="store_true", help="Sign and publish after acceptance"
+    mode.add_argument("--publish", action="store_true", help="Sign and publish")
+    parser.add_argument(
+        "--evidence", type=Path, help="Optional device evidence to verify first"
     )
-    parser.add_argument("--evidence", type=Path)
     local = ROOT / ".build/renew-arm-toolchain/bin/arm-elf-eabi-"
     prefix = str(local) if Path(f"{local}gcc").exists() else "arm-elf-eabi-"
     parser.add_argument(
         "--cross-prefix", default=os.environ.get("CROSS_COMPILE", prefix)
     )
     args = parser.parse_args()
-    if args.publish != bool(args.evidence):
-        parser.error("--publish and --evidence PATH must be supplied together")
+    if args.evidence and not args.publish:
+        parser.error("--evidence requires --publish")
     try:
         repo = repository()
         if not args.plan:
@@ -325,7 +325,7 @@ def main():
             for name in ("RENEWOS_SIGNING_SEED_FILE", "RENEWOS_PUBLIC_KEY_FILE"):
                 if not Path(os.environ.get(name, "")).is_file():
                     raise ValueError(f"Set {name} to a local file path")
-            if not args.evidence.is_file():
+            if args.evidence and not args.evidence.is_file():
                 raise ValueError(f"Missing device evidence: {args.evidence}")
             workflow = gh_json("api", f"repos/{repo}/actions/workflows/installer.yml")
             if workflow["state"] != "active":
@@ -335,7 +335,10 @@ def main():
         identity(ROOT, tag)
         if args.publish:
             appdir = installer.build(
-                args.cross_prefix, False, tag=tag, evidence=args.evidence.resolve()
+                args.cross_prefix,
+                False,
+                tag=tag,
+                evidence=args.evidence.resolve() if args.evidence else None,
             )
             publish(
                 appdir / "RenewOS Installer.app",
@@ -352,7 +355,7 @@ def main():
             manifest = installer.RELEASE / "classic/package/manifest.json"
             check_installer(app, manifest.read_bytes(), version)
             print(
-                f"Test candidate only: {app}. Resume with /release {version} --evidence PATH"
+                f"Test candidate only: {app}. Resume with /release {version} --publish"
             )
     except (
         OSError,

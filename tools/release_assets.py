@@ -47,16 +47,24 @@ def collect(
         if renew_device_evidence and not renew:
             raise ValueError("Expected a RenewOS package for device acceptance")
         if renew:
-            if not renew_device_evidence:
-                raise ValueError("Signing RenewOS requires --renew-device-evidence")
             built = directory / target
-            receipt = json.loads(bundle.read(built / "accepted.json", 1024))
+            path = built / "accepted.json"
+            if not path.is_file():
+                raise ValueError("Signing RenewOS requires a tagged acceptance receipt")
+            receipt = json.loads(bundle.read(path, 1024))
             if not isinstance(receipt, dict) or not isinstance(receipt.get("tag"), str):
                 raise ValueError("Signing RenewOS requires a tagged acceptance receipt")
-            candidate = renew_candidate(built, PUBLIC_RENEW_UI, package, receipt["tag"])
-            digest = verify_device_evidence(renew_device_evidence, candidate)
-            if receipt.get("evidence_sha256") != digest:
-                raise ValueError("Device evidence changed since the tagged build")
+            if receipt.get("evidence_sha256"):
+                if not renew_device_evidence:
+                    raise ValueError(
+                        "The tagged build carries device evidence; supply the same file"
+                    )
+                candidate = renew_candidate(
+                    built, PUBLIC_RENEW_UI, package, receipt["tag"]
+                )
+                digest = verify_device_evidence(renew_device_evidence, candidate)
+                if receipt["evidence_sha256"] != digest:
+                    raise ValueError("Device evidence changed since the tagged build")
         invoke(reprise, "sign", "--directory", package, "--seed", seed)
         report = invoke(reprise, "inspect", "--directory", package, "--key", key)
         manifest = report["manifest"]

@@ -102,7 +102,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 
 Use `python3.11 tools/renew_release.py --plan` to select a version. From a clean checkout with the dated changelog, run `python3.11 tools/renew_release.py VERSION.HOTFIX` on macOS to tag and build a local candidate. It does not push the tag or publish a release. Tag CI checks the RenewOS bundle; it does not sign or promote it.
 
-Copy `build/renew-installer-release/classic/candidate.json` to a private `device.json` and add the [device observations](tools/renew_acceptance.py) for that exact build. Use a Rockbox-only library and verify that music, playlists, scan markers, Rockbox files and the Apple index inventory are unchanged. No separate Apple-only or mixed-library test is required. Review the actual screens, playback, cold boot, recovery and timings before running `python3.11 tools/renew_release.py VERSION.HOTFIX --publish --evidence /path/to/device.json`. Keep captures and logs out of public uploads.
+`python3.11 tools/renew_release.py VERSION.HOTFIX --publish` tags, signs and publishes. Device evidence is optional: copy `build/renew-installer-release/classic/candidate.json` to a private `device.json`, add the [device observations](tools/renew_acceptance.py) for that exact build and pass `--evidence /path/to/device.json` to check them first. Use a Rockbox-only library and verify that music, playlists, scan markers, Rockbox files and the Apple index inventory are unchanged. No separate Apple-only or mixed-library test is required. Review the actual screens, playback, cold boot, recovery and timings. Keep captures and logs out of public uploads.
 
 ## Credits
 

@@ -187,8 +187,6 @@ def main():
         parser.error("--renew-device-evidence requires --renew-ui-dir")
     if args.renew_device_evidence and not args.tag:
         parser.error("--renew-device-evidence requires --tag")
-    if args.tag and args.renew_ui_dir and not args.renew_device_evidence:
-        parser.error("Tagged RenewOS publication requires --renew-device-evidence")
     minimum = export_bundle.minimum_installer_version(
         args.minimum_installer_version, args.renew_ui_dir
     )
@@ -232,15 +230,15 @@ def main():
                 (built / "candidate.json").write_text(
                     json.dumps(candidate, indent=2) + "\n"
                 )
-                if args.renew_device_evidence:
-                    digest = verify_device_evidence(
-                        args.renew_device_evidence, candidate
-                    )
-                    # A local candidate may auto-resolve a tag at HEAD, but only
-                    # an explicit tagged build may issue a signing receipt.
-                    (built / "accepted.json").write_text(
-                        json.dumps({"tag": args.tag, "evidence_sha256": digest}) + "\n"
-                    )
+                # A local candidate may auto-resolve a tag at HEAD, but only an
+                # explicit tagged build may issue a signing receipt.
+                if args.tag:
+                    receipt = {"tag": args.tag}
+                    if args.renew_device_evidence:
+                        receipt["evidence_sha256"] = verify_device_evidence(
+                            args.renew_device_evidence, candidate
+                        )
+                    (built / "accepted.json").write_text(json.dumps(receipt) + "\n")
             except (OSError, ValueError) as error:
                 parser.error(str(error))
         archive_sdk(output, args.tag or "HEAD")
@@ -250,7 +248,7 @@ def main():
         publish(output, destination)
     print(f"Built {info['version']}: {destination / 'classic' / archive_name}")
     if renew_ui_dir and not args.renew_device_evidence:
-        print("RenewOS candidate only: on-device acceptance not verified.")
+        print("RenewOS build published without device evidence.")
 
 
 if __name__ == "__main__":

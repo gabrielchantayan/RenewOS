@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -218,7 +219,12 @@ class RenewAcceptanceTests(unittest.TestCase):
             "schema": 2,
             "version": "1.2.0",
             "purpose": "release",
-            "compatibility": {"target": "classic"},
+            "minimum_installer_version": "0.3.6",
+            "compatibility": {
+                "target": "classic",
+                "hardware_versions": [1245184],
+                "bootrom_sha256": "0" * 64,
+            },
             "components": {},
             "assets": {},
         }
@@ -607,13 +613,12 @@ class RenewAcceptanceTests(unittest.TestCase):
             ):
                 self.verify()
 
-    def test_untagged_or_unverified_candidate_cannot_be_signed(self):
-        self.verify()
-        for evidence, error in (
-            (None, "Signing RenewOS requires"),
-            (self.record_path, "accepted.json"),
-        ):
-            with self.assertRaisesRegex(ValueError, error):
+    def test_untagged_candidate_cannot_be_signed(self):
+        for evidence in (None, self.record_path):
+            with (
+                self.subTest(evidence=evidence),
+                self.assertRaisesRegex(ValueError, "tagged acceptance receipt"),
+            ):
                 release_assets.collect(
                     self.root,
                     self.root / "assets",
@@ -624,23 +629,103 @@ class RenewAcceptanceTests(unittest.TestCase):
                     renew_device_evidence=evidence,
                 )
 
+    def test_tagged_receipt_signs_without_evidence_and_demands_it_when_recorded(self):
+        reprise = release_assets.ROOT / "host/target/debug/reprise"
+        for name in (
+            "osos-lab-source.tar.gz",
+            "rockbox-source.tar.gz",
+            f"{release_assets.sdk_name()}.tar.gz",
+        ):
+            (self.root / name).write_bytes(b"test source archive")
+        helper = release_assets.ROOT / "usb-helper/tests/fixtures"
+        descriptor = json.loads((helper / "manifest.json").read_text())
+        descriptor["extension_inventory"] = True
+        descriptor["batch_upload"] = True
+        (self.root / "helper.json").write_text(json.dumps(descriptor))
+        built = {"format": "reprise-upload-v3", "files": {}}
+        for field, name in (("image", "upload.dfu"), ("descriptor", "manifest.json")):
+            payload = (
+                self.root / "helper.json" if field == "descriptor" else helper / name
+            ).read_bytes()
+            sha = hashlib.sha256(payload).hexdigest()
+            (self.package / f"{sha}.blob").write_bytes(payload)
+            self.manifest["assets"][sha] = {"bytes": len(payload)}
+            built["files"][field] = sha
+        self.manifest["assets"] = {
+            digest: asset
+            for digest, asset in self.manifest["assets"].items()
+            if digest not in self.manifest["components"]["usb_helper"]["files"].values()
+            or digest in built["files"].values()
+        }
+        self.manifest["components"]["usb_helper"] = built
+        (self.package / "manifest.json").write_text(json.dumps(self.manifest))
+        self.manifest["compatibility"]["bootrom_sha256"] = descriptor["rom_sha256"]
+        (self.package / "manifest.json").write_text(json.dumps(self.manifest))
+        seed, key = self.root / "seed", self.root / "key"
+        seed.write_text("17" * 32)
+        key.write_text(
+            release_assets.invoke(
+                reprise, "sign", "--directory", self.package, "--seed", seed
+            )["public_key"]
+        )
+        (self.package / "manifest.json.sig").unlink()
+        receipt = self.built / "accepted.json"
+        receipt.write_text(json.dumps({"tag": "v1.2"}))
+        with (
+            mock.patch.object(release_assets, "PUBLIC_RENEW_UI", self.ui),
+            mock.patch.object(
+                release_assets, "renew_candidate", lambda *args: self.candidate
+            ),
+        ):
+            release_assets.collect(
+                self.root, self.root / "assets", reprise, seed, key, "1.2.0"
+            )
+            self.assertTrue(
+                (self.root / "assets/renewos-classic.zip").is_file(),
+            )
+            receipt.write_text(
+                json.dumps(
+                    {"tag": "v1.2", "evidence_sha256": self.verify()},
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "carries device evidence"):
+                release_assets.collect(
+                    self.root, self.root / "assets2", reprise, seed, key, "1.2.0"
+                )
+            release_assets.collect(
+                self.root,
+                self.root / "assets3",
+                reprise,
+                seed,
+                key,
+                "1.2.0",
+                renew_device_evidence=self.record_path,
+            )
+            self.assertTrue(
+                (self.root / "assets3/renewos-classic.zip").is_file(),
+            )
+
 
 class ReleaseArgumentsTests(unittest.TestCase):
-    def test_tagged_fork_cannot_skip_evidence_or_promote_an_untagged_build(self):
-        release = Path(__file__).resolve().parents[1] / "release.py"
-        for flags, error in (
+    def test_evidence_still_needs_a_tag_and_publication(self):
+        tools = Path(__file__).resolve().parents[1]
+        for script, flags, error in (
             (
-                ["--tag", "v0.4.0", "--renew-ui-dir", "unused"],
-                "Tagged RenewOS publication requires",
+                "release.py",
+                ["--renew-device-evidence", "unused.json"],
+                "requires --renew-ui-dir",
             ),
-            (["--renew-device-evidence", "unused.json"], "requires --renew-ui-dir"),
             (
+                "release.py",
                 ["--renew-ui-dir", "unused", "--renew-device-evidence", "unused.json"],
                 "requires --tag",
             ),
+            ("renew_release.py", ["--evidence", "unused.json"], "requires --publish"),
         ):
             result = subprocess.run(
-                [sys.executable, str(release), *flags], capture_output=True, text=True
+                [sys.executable, str(tools / script), *flags],
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(error, result.stderr)

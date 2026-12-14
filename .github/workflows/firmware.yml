@@ -101,8 +101,8 @@ jobs:
             exit 0
           fi
 
-          # Let a clean checkout resolve the tag. Explicit --tag is reserved
-          # for promotion with private device evidence, never a CI candidate.
+          # Let a clean checkout resolve the tag; only promotion passes --tag
+          # with optional private device evidence.
           python tools/release.py --renew-ui-dir build/renew-ui/Reprise
           built=build/releases/classic
           unzip -tq "$built/renewos.zip"

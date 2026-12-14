@@ -75,8 +75,8 @@ def publish_app(bundles, destination, mac):
 
 
 def build(prefix, private, *, tag=None, evidence=None):
-    if tag and (private or not evidence):
-        raise ValueError("Tagged installers require public assets and device evidence")
+    if tag and private:
+        raise ValueError("Tagged installers require public assets")
     name = "renew-installer-private" if private else "renew-installer"
     build_ui(prefix, private)
     subprocess.run(
@@ -91,7 +91,8 @@ def build(prefix, private, *, tag=None, evidence=None):
             RENEW_MINIMUM_INSTALLER_VERSION,
             "--out",
             RELEASE,
-            *(["--tag", tag, "--renew-device-evidence", evidence] if tag else []),
+            *(["--tag", tag] if tag else []),
+            *(["--renew-device-evidence", evidence] if evidence else []),
         ],
         cwd=ROOT,
         check=True,
