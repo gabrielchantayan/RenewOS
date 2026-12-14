@@ -1,0 +1,72 @@
+playback_log = "Nhật ký phát nhạc"
+save_your_listening_history = "Lưu lịch sử nghe nhạc"
+enabled = "Đã bật"
+columns = "Cột"
+last_column = "%s (giữ một cột)"
+column_order = "Thứ tự cột"
+podcasts = "Podcasts"
+
+[format]
+label = "Định dạng"
+scrobbler = "Scrobbler"
+detailed = "Chi tiết"
+both = "Cả hai"
+
+[format_caption]
+scrobbler = "Nhật ký Scrobbler cho Last.fm"
+detailed = "Báo cáo với các cột đã chọn"
+both = "Nhật ký Scrobbler và báo cáo"
+
+[file_type]
+label = "Loại tệp"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Báo cáo phân cách bằng tab"
+csv = "Báo cáo phân cách bằng dấu phẩy"
+
+[order]
+moving = "Đang di chuyển"
+reset = "Đặt lại thứ tự"
+custom = "Thứ tự tùy chỉnh"
+standard = "Thứ tự chuẩn"
+
+[columns_caption]
+all = "Tất cả các cột"
+one = "1 cột"
+n = "%u cột"
+
+[column]
+title = "Tiêu đề"
+composer = "Nhà soạn nhạc"
+genre = "Thể loại"
+track_number = "Số thứ tự bài"
+disc_number = "Số thứ tự đĩa"
+rating = "Đánh giá"
+length = "Thời lượng"
+bit_rate = "Tốc độ bit"
+sample_rate = "Tần số lấy mẫu"
+persistent_id = "ID cố định"
+start_time = "Giờ bắt đầu"
+end_time = "Giờ kết thúc"
+start_time_utc = "Giờ bắt đầu (UTC)"
+end_time_utc = "Giờ kết thúc (UTC)"
+time_zone = "Múi giờ"
+session = "Phiên nghe"
+time_listened = "Thời lượng đã nghe"
+percent_listened = "Tỷ lệ đã nghe"
+stop_position = "Vị trí dừng"
+how_it_ended = "Cách kết thúc"
+counted_as = "Được tính là"
+play_count = "Lượt phát"
+skip_count = "Lượt bỏ qua"
+shuffle = "Xáo trộn"
+repeat = "Lặp lại"
+queue_position = "Vị trí trong hàng đợi"
+queue_length = "Độ dài hàng đợi"
+row_version = "Phiên bản hàng"
+
+["@manifest"]
+name = "Nhật ký phát nhạc"
+description = "Ghi nhật ký cho trình scrobble và lập báo cáo chi tiết về những gì bạn nghe."

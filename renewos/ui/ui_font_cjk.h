@@ -12,7 +12,7 @@ struct ui_cjk_atlas {
     const uint8_t (*left)[4], (*right)[4];
 };
 
-#if !defined(RENEW_RVX) || defined(UI_CJK_MODULE)
+#if !defined(RENEW_DEVICE_SHELL) || defined(UI_CJK_MODULE)
 #include "ui_cjk_data.h"
 
 static const uint16_t *sparse_cjk(uint16_t cp, const uint16_t *keys, int count, int first) {

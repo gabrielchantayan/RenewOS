@@ -173,8 +173,8 @@ static int letter_before(unsigned a, unsigned b, const void *context)
 
 static void release_letters(void)
 {
-    if (letters) rv_free(g_self, letters);
-    if (order) rv_free(g_self, order);
+    if (letters) rv_free(renew_shell->owner, letters);
+    if (order) rv_free(renew_shell->owner, order);
     letters = NULL;
     order = NULL;
 }
@@ -191,12 +191,12 @@ static int collect_letters(struct rv_panel *p)
         if (capacity && letters[slot(letters, capacity, key)].key) continue;
         if (count * 2 >= capacity) {
             unsigned next = capacity ? 2 * capacity : 64;
-            struct initial *items = rv_alloc(g_self, next * sizeof *items);
+            struct initial *items = rv_alloc(renew_shell->owner, next * sizeof *items);
             if (!items) return 0;
             memset(items, 0, next * sizeof *items);
             for (unsigned i = 0; i < capacity; ++i)
                 if (letters[i].key) items[slot(items, next, letters[i].key)] = letters[i];
-            if (letters) rv_free(g_self, letters);
+            if (letters) rv_free(renew_shell->owner, letters);
             letters = items;
             capacity = next;
         }
@@ -204,7 +204,7 @@ static int collect_letters(struct rv_panel *p)
         ++count;
     }
     if (!count) return 0;
-    order = rv_alloc(g_self, count * sizeof *order);
+    order = rv_alloc(renew_shell->owner, count * sizeof *order);
     if (!order) return 0;
     unsigned n = 0;
     for (unsigned i = 0; i < capacity; ++i) {

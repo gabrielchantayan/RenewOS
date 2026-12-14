@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "player.h"
 #include "prefs.h"
+#include "renew_system.h"
 #include "volume.h"
 #include "rv_audio.h"
 #include "renew_db.h"
 #include "rv_libc.h"
 #include "rv_media.h"
 #include "../../../payload/usb_mode.h"
-
-extern rv_extension_handle g_self;
 
 /* OSOS 2.0.5: MediaItem_IsValid compares this TrackData word with the
  * item's generation. The remaining offsets are MediaPlayer_vtable slots. */
@@ -75,9 +74,9 @@ static void queue_tick(void *arg);
 
 static void release_once(void)
 {
-    rv_timer_cancel(g_self, &queue.timer);
+    rv_timer_cancel(renew_shell->owner, &queue.timer);
     if (queue.once)
-        rv_free(g_self, queue.once);
+        rv_free(renew_shell->owner, queue.once);
     queue.once = NULL;
     queue.used = queue.mask = queue.pending = queue.playing = 0;
 }
@@ -136,11 +135,11 @@ int player_path(const void *record, char out[258])
 void player_close(void)
 {
     if (state.ids)
-        rv_free(g_self, state.ids);
+        rv_free(renew_shell->owner, state.ids);
     if (state.reverse)
-        rv_free(g_self, state.reverse);
+        rv_free(renew_shell->owner, state.reverse);
     if (state.records)
-        rv_free(g_self, state.records);
+        rv_free(renew_shell->owner, state.records);
     memset(&state, 0, sizeof state);
 }
 
@@ -208,7 +207,7 @@ static int index_records(void)
     while (capacity < state.count * 2u)
         capacity *= 2u;
     if (!state.reverse)
-        state.reverse = rv_alloc(g_self, capacity * sizeof *state.reverse);
+        state.reverse = rv_alloc(renew_shell->owner, capacity * sizeof *state.reverse);
     else
         memset(state.reverse, 0, capacity * sizeof *state.reverse);
     if (!state.reverse)
@@ -217,9 +216,9 @@ static int index_records(void)
     if (state.records)
         memset(state.records, 0, state.count * sizeof *state.records);
     else
-        state.records = rv_alloc(g_self, state.count * sizeof *state.records);
+        state.records = rv_alloc(renew_shell->owner, state.count * sizeof *state.records);
     if (!state.records) {
-        rv_free(g_self, slots);
+        rv_free(renew_shell->owner, slots);
         state.reverse = NULL;
         return 0;
     }
@@ -376,13 +375,13 @@ static int reserve_once(unsigned extra)
     unsigned capacity = 16;
     while (capacity < needed)
         capacity *= 2;
-    struct occurrence *slots = rv_alloc(g_self, capacity * sizeof *slots);
+    struct occurrence *slots = rv_alloc(renew_shell->owner, capacity * sizeof *slots);
     if (!slots)
         return 0;
     if (!queue.timer) {
-        queue.timer = rv_timer_start(g_self, 200, 1, queue_tick, NULL);
+        queue.timer = rv_timer_start(renew_shell->owner, 200, 1, queue_tick, NULL);
         if (!queue.timer) {
-            rv_free(g_self, slots);
+            rv_free(renew_shell->owner, slots);
             return 0;
         }
     }
@@ -394,7 +393,7 @@ static int reserve_once(unsigned extra)
         for (unsigned i = 0; i <= mask; ++i)
             if (old[i].id)
                 slots[once_slot(old[i].id)] = old[i];
-        rv_free(g_self, old);
+        rv_free(renew_shell->owner, old);
     }
     return 1;
 }
@@ -1106,13 +1105,13 @@ static int read_queue(const uint16_t **rows, unsigned *count, unsigned *current,
     if (q.count > state.capacity) {
         unsigned capacity = q.count;
         rv_player_unlock(player);
-        uint32_t *ids = rv_alloc(g_self, capacity * (sizeof *ids + sizeof(uint16_t)));
+        uint32_t *ids = rv_alloc(renew_shell->owner, capacity * (sizeof *ids + sizeof(uint16_t)));
         if (!ids) {
             state.rows = 0;
             return -1;
         }
         if (state.ids)
-            rv_free(g_self, state.ids);
+            rv_free(renew_shell->owner, state.ids);
         state.ids = ids;
         state.capacity = capacity;
         state.rows = 0;
@@ -1328,13 +1327,13 @@ void player_volume_settings(uint16_t key)
 {
     if (key != RV_SETTING_KEY_ALL && key != KEY_VOLUME) return;
     uint8_t flags = 0;
-    rv_setting_read(g_self, KEY_VOLUME, &flags, sizeof flags);
+    rv_setting_read(renew_shell->owner, KEY_VOLUME, &flags, sizeof flags);
     volume_flags = flags;
 }
 
 static int save_volume_flags(uint8_t flags)
 {
-    return rv_setting_write(g_self, KEY_VOLUME, RV_SETTING_TYPE_BLOB,
+    return rv_setting_write(renew_shell->owner, KEY_VOLUME, RV_SETTING_TYPE_BLOB,
                             &flags, sizeof flags) == RV_OK;
 }
 

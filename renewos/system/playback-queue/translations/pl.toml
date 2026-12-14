@@ -1,0 +1,23 @@
+up_next = "Następne"
+play_next = "Odtwórz jako następne"
+play_last = "Odtwórz na końcu"
+clear_up_next = "Wyczyść kolejkę"
+no_upcoming_items = "Brak kolejnych pozycji"
+remove = "Usuń"
+file_info = "Informacje o pliku"
+up_next_in_music = "Następne w menu Muzyka"
+up_next_in_main_menu = "Następne w menu głównym"
+
+[clear]
+label = "Wyczyść"
+question = "Wyczyścić kolejkę?"
+detail = "Z kolejki zostaną usunięte wszystkie pozycje po aktualnie odtwarzanej."
+
+[browse]
+album = "Przeglądaj album"
+artist = "Przeglądaj utwory wykonawcy"
+compilation = "Przeglądaj składankę"
+
+["@manifest"]
+name = "Kolejka odtwarzania"
+description = "Dodawaj do kolejki utwory, albumy, wykonawców lub odcinki podcastów za pomocą poleceń „Odtwórz jako następne” i „Odtwórz na końcu”. W każdej chwili możesz przeglądać i edytować kolejkę."

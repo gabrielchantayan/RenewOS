@@ -1,0 +1,15 @@
+usb_debug = "USBデバッグ"
+debugging = "デバッグ"
+disk_mode = "ディスクモード"
+
+[caption]
+answers_debug_requests = "デバッグ要求に応答"
+ignores_debug_requests = "デバッグ要求を無視"
+enters_disk_mode_on_usb = "USB接続時にディスクモードに移行"
+never_enters_disk_mode = "ディスクモードに移行しない"
+debugging_with_disk_mode = "ディスクモードありでデバッグ"
+debugging_without_disk_mode = "ディスクモードなしでデバッグ"
+
+["@manifest"]
+name = "USBデバッグ"
+description = "開発者向けツール。音楽の再生中も、USB接続したコンピュータからiPodの状態を確認し、操作できます。このツールの「設定」メニューで「デバッグ」をオンにしてください。"

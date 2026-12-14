@@ -128,7 +128,7 @@ The Languages extension adds rows to Settings > Language for languages Apple lac
 | Text | File |
 |---|---|
 | Apple's menus and screens | `apple/<tag>.toml` in the Languages extension, see its README |
-| the runtime's texts | `payload/rvx/translations/<tag>.toml` in the RepriseOS repository |
+| the runtime's texts | `payload/rvx/translations/<tag>.toml` in the RenewOS repository |
 | an extension's texts | `translations/<tag>.toml` beside its manifest |
 
 The language's locale then picks the files as above: `de_CH.toml`, then `de.toml`, then `en.toml`. `translations.py status <locale> --extensions <checkout>/extensions` counts the texts each package translates.
@@ -164,7 +164,7 @@ It warns about:
 
 ## The runtime's texts
 
-`payload/rvx/translations/en.toml` in the RepriseOS repository names the runtime's own texts. The words of its `[stock]` table take the first ids. The language files beside it translate them. They list the stock words as bare keys, outside a table. The firmware build appends one pool per language to the asset trailer of `reprise.bin`, after the bitmaps. It writes `rv_text.h` from the `[stock]` table. The runtime reads its pool at boot, in the language the preferences file holds. It reads it again on a switch to a language it holds no pool for.
+`payload/rvx/translations/en.toml` in the RenewOS repository names the runtime's own texts. The words of its `[stock]` table take the first ids. The language files beside it translate them. They list the stock words as bare keys, outside a table. The firmware build appends one pool per language to the asset trailer of `renewos.bin`, after the bitmaps. It writes `rv_text.h` from the `[stock]` table. The runtime reads its pool at boot, in the language the preferences file holds. It reads it again on a switch to a language it holds no pool for.
 
 ## Credits
 

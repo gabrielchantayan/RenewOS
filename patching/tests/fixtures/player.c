@@ -19,7 +19,7 @@ static int idle = 1;
 #define cfw_disk_idle() idle
 #include "../../../renewos/hal/renewos/player.c"
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static _Alignas(8) uint8_t app[128], browser[8192], data[128], player[6144], track[96];
 void *App = app;
 enum { LONG_QUEUE = 520 };

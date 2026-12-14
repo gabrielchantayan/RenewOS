@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "files.h"
+#include "../../usb/debug_path.h"
 #include "osos-2.0.5.h"
 #include "rv_api.h"
 #include "rv_libc.h"
@@ -11,14 +12,12 @@
 #define SESSION_US 30000000u
 #define SLICE_US 4000u
 #define SLICE_BLOCKS 16u
-#define BOOTSTRAP "/Reprise/Extensions/000-usb-debug.rvx"
-#define CANONICAL "/Reprise/Extensions/usb-debug.rvx"
 #define FNV_INIT 2166136261u
 
 enum { IDLE, BUSY, OK, FAILED };
-enum { OPEN_READ, WRITE_BLOCK, OPEN_WRITE, COMMIT, ABORT, CLOSE = 8, RETIRE, READ_BLOCK };
+enum { OPEN_READ, WRITE_BLOCK, OPEN_WRITE, COMMIT, ABORT, CLOSE = 8, READ_BLOCK = 10 };
 enum { MISSING = -43, BAD_TRANSFER = -1001, BAD_SIZE = -1002, BAD_HASH = -1003,
-       RESTORE_FAILED = -1004, EXPIRED = -1005, DIFFERENT_BOOTSTRAP = -1006 };
+       RESTORE_FAILED = -1004, EXPIRED = -1005 };
 struct path {
     uint16_t volume;
     char text[258];
@@ -34,7 +33,7 @@ static struct path target, stage, backup;
 static void *handle;
 static int staging;
 
-/* The UI task keeps the input in handle and (for copies or comparisons)
+/* The UI task keeps the input in handle and (for copies)
  * a second open file across turns. Only the progress snapshot crosses tasks. */
 static struct {
     enum file_phase phase;
@@ -45,7 +44,7 @@ static struct {
 } job;
 static uint32_t progress_phase, progress_bytes;
 
-/* RVX relocation only guarantees word alignment, not DMA line alignment. */
+/* Module relocation only guarantees word alignment, not DMA line alignment. */
 static uint8_t storage[FILE_TRANSFER + 31];
 uint8_t *files_buffer(void)
 {
@@ -55,25 +54,6 @@ uint8_t *files_buffer(void)
 int files_active(void)
 {
     return active;
-}
-
-static int valid_path(const uint8_t *path, uint32_t bytes)
-{
-    if (bytes <= 9 || bytes > PATH_LIMIT || memcmp(path, "/Reprise/", 9))
-        return 0;
-    uint32_t start = 9;
-    for (uint32_t i = start; i <= bytes; i++) {
-        if (i == bytes || path[i] == '/') {
-            if (i == start || path[i-1] == '.' || path[i-1] == ' ')
-                return 0;
-            start = i + 1;
-        } else if (path[i] < 32 || path[i] == '\\' || path[i] == ':' || path[i] == '*' ||
-                   path[i] == '?' || path[i] == '"' || path[i] == '<' || path[i] == '>' ||
-                   path[i] == '|') {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 static void publish(int rc)
@@ -115,10 +95,7 @@ int files_command(uint16_t command, uint16_t nonce)
 {
     if (!nonce || state == BUSY)
         return 0;
-    if (command == RETIRE && !active) {
-        session = nonce;
-        active = 1;
-    } else if (!active || nonce != session || (state != OK && command != ABORT)) {
+    if (!active || nonce != session || (state != OK && command != ABORT)) {
         return 0;
     } else if (command & 0x8000) {
         uint32_t n = command & 0x7fff;
@@ -257,26 +234,19 @@ static int stream_slice(void)
 {
     uint8_t *buf = files_buffer();
     uint32_t start = Clock_GetMicroseconds();
-    uint32_t block = op == RETIRE ? FILE_TRANSFER / 2 : FILE_TRANSFER;
     for (unsigned i = 0; i < SLICE_BLOCKS && job.done < job.bytes; ++i) {
         uint32_t n = job.bytes - job.done;
-        if (n > block)
-            n = block;
+        if (n > FILE_TRANSFER)
+            n = FILE_TRANSFER;
         int rc = read_exact(handle, buf, n);
         if (rc)
             return rc;
-        if (op == RETIRE) {
-            rc = read_exact(job.second, buf + block, n);
-            if (!rc && memcmp(buf, buf + block, n))
-                rc = DIFFERENT_BOOTSTRAP;
-        } else {
-            uint32_t h = job.hash;
-            for (uint32_t j = 0; j < n; ++j)
-                h = (h ^ buf[j]) * 16777619u;
-            job.hash = h;
-            if (job.second)
-                rc = write_exact(job.second, n);
-        }
+        uint32_t h = job.hash;
+        for (uint32_t j = 0; j < n; ++j)
+            h = (h ^ buf[j]) * 16777619u;
+        job.hash = h;
+        if (job.second)
+            rc = write_exact(job.second, n);
         if (rc)
             return rc;
         job.done += n;
@@ -377,40 +347,13 @@ static int commit_slice(int allowed)
     return start_pass(RESTORE) ? RESTORE_FAILED : 0;
 }
 
-static int retire_bootstrap(void)
-{
-    if (!handle) {
-        total = 0;
-        memcpy(target.text, BOOTSTRAP, sizeof BOOTSTRAP);
-        memcpy(backup.text, CANONICAL, sizeof CANONICAL);
-        int rc = open_read(&target, &handle, &job.bytes);
-        if (rc)
-            return rc == MISSING ? 0 : rc;
-        uint32_t n;
-        rc = open_read(&backup, &job.second, &n);
-        if (!rc && (!n || n != job.bytes))
-            rc = DIFFERENT_BOOTSTRAP;
-        return rc;
-    }
-    if (job.done < job.bytes)
-        return stream_slice();
-    int rc = close_pair(0);
-    if (!rc)
-        rc = remove_path(&target);
-    return rc ? rc : flush();
-}
-
 static int begin(void)
 {
     uint8_t *buf = files_buffer();
     uint32_t header = op == OPEN_WRITE ? 8 : 0;
     uint32_t bytes = chunk - header;
     total = size = 0;
-    /* Uploaders can export the Rockbox-compatible log. No other root
-     * paths, nor any writes outside /Reprise, are accepted. */
-    static const char log[] = "/.scrobbler.log";
-    int export_log = op == OPEN_READ && bytes == sizeof log - 1 && !memcmp(buf, log, bytes);
-    if (!export_log && !valid_path(buf + header, bytes))
+    if (buf[header] != '/' || !renew_debug_path(buf + header + 1, bytes - 1, op == OPEN_READ))
         return BAD_TRANSFER;
     memcpy(target.text, buf + header, bytes);
     target.text[bytes] = 0;
@@ -479,11 +422,6 @@ int files_apply(int allowed)
             if (!rc)
                 rc = job.failure;
             break;
-        case RETIRE:
-            rc = retire_bootstrap();
-            if (!rc && handle)
-                return 1;
-            break;
         case CLOSE:
             rc = total == size ? 0 : BAD_SIZE;
             break;
@@ -492,7 +430,7 @@ int files_apply(int allowed)
             break;
         }
     }
-    if (rc || op == COMMIT || op == ABORT || op == CLOSE || op == RETIRE)
+    if (rc || op == COMMIT || op == ABORT || op == CLOSE)
         rc = finish(rc);
     publish(rc);
     return 0;

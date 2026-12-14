@@ -1,0 +1,23 @@
+custom_eq = "Vlastní EQ"
+edit_eq = "Upravit EQ"
+profile = "Profil EQ"
+earbuds = "Pecky"
+in_ear = "Špunty"
+over_ear = "Kolem uší"
+active = "Aktivní"
+adjust_your_sound = "Úprava zvuku"
+gain = "Zesílení"
+frequency = "Frekvence"
+q = "Q"
+auto_precut = "Automatický předútlum"
+eq_response = "Křivka EQ"
+
+[type]
+label = "Typ"
+peaking = "Špičkový"
+low_shelf = "Policový filtr basů"
+high_shelf = "Policový filtr výšek"
+
+["@manifest"]
+name = "Ekvalizér"
+description = "Zabrání zkreslení zvuku u předvoleb EQ a přidá předvolbu Vlastní s pěti nastavitelnými pásmy."

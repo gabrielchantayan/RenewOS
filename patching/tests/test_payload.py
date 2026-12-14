@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Sanitized host checks for native payload contracts."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -10,8 +11,19 @@ from pathlib import Path
 
 from patching import rvx_exports, rvx_texts
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from core_extensions import write_system_index
+
+from tools.tests.system_fixture import write_system
+
 
 def rvx_fixture_headers(root, directory):
+    image = directory / "system.rsi"
+    if source := os.getenv("RENEW_TEST_SYSTEM_IMAGE"):
+        shutil.copyfile(source, image)
+    else:
+        write_system(image)
+    write_system_index(directory, image)
     texts = rvx_texts.catalog(root / "payload")
     (directory / "translations.h").write_text(texts.header(symbol=False))
     # Keep the generated library IDs and just the symbols linked on the host.
@@ -123,4 +135,4 @@ class PayloadTests(unittest.TestCase):
                         ],
                         check=True,
                     )
-                    subprocess.run([str(executable)], check=True)
+                    subprocess.run([str(executable)], cwd=directory, check=True)

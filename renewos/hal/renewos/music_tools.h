@@ -2,12 +2,12 @@
 #pragma once
 
 #include "rv_api.h"
+#include "renew_system.h"
 #include "ui_shell.h"
 #include "renew_db.h"
 
 /* Borrowed on the UI task only, until the shell closes. Track IDs here are
  * always album-order indices. Do not hold a native record or a queue row. */
-extern rv_extension_handle g_self;
 const struct rdb *music_db(void);
 const struct rdb *spoken_db(void);
 unsigned music_count(void);

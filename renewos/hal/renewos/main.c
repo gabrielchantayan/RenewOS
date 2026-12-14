@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 
 /*
- * RenewOS RepriseOS HAL Extension (id = "renewos")
+ * RenewOS system shell
  *
  * Launches the owned 320x240 RGB565 UI shell after the main layout is published with
  * zero hooks into Apple's View/MenuList/RowBank/Scroller classes. Large runtime
  * buffers (320x240 RGB565 BMap, art_worker LRU caches, RDB1 library blob and
- * lightweight bridge tables) are dynamically allocated via rv_alloc() on screen
- * open and released via rv_free() on close/unload to keep idle memory near zero.
+ * lightweight bridge tables) belong to the screen. System services and playback
+ * stay registered while Classic is active.
  */
 
 #include "osos-2.0.5.h"
@@ -26,6 +26,7 @@
 #include "boot_diag.h"
 #include "osos_veneers.h"
 #include "renew_db.h"
+#include "renew_system.h"
 #include "ui_draw.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
@@ -56,7 +57,7 @@ _Static_assert(RV_CANVAS_BMAP_PITCH(UI_FB_W) == UI_FB_W,
 #define RENEW_BATTERY_STEPS       22
 #define RENEW_WHEEL_CLAMP         8
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell;
 
 void renew_language_open(void);
 void renew_language_close(void);
@@ -143,26 +144,26 @@ static void free_library_state(void)
     player_close();
     browse_close();
     if (g_tracks) {
-        rv_free(g_self, g_tracks);
+        rv_free(renew_shell->owner, g_tracks);
         g_tracks = NULL;
     }
     if (g_albums) {
-        rv_free(g_self, g_albums);
+        rv_free(renew_shell->owner, g_albums);
         g_albums = NULL;
     }
     if (g_album_artists) {
-        rv_free(g_self, g_album_artists);
+        rv_free(renew_shell->owner, g_album_artists);
         g_album_artists = NULL;
     }
     if (g_artists) {
-        rv_free(g_self, g_artists);
+        rv_free(renew_shell->owner, g_artists);
         g_artists = NULL;
     }
     if (g_db_blob) {
-        rv_free(g_self, g_db_blob);
+        rv_free(renew_shell->owner, g_db_blob);
         g_db_blob = NULL;
     }
-    if (g_spoken_blob) rv_free(g_self, g_spoken_blob);
+    if (g_spoken_blob) rv_free(renew_shell->owner, g_spoken_blob);
     g_spoken_blob = NULL;
     g_spoken = (struct rdb){0};
     g_books = 0;
@@ -198,25 +199,23 @@ static void release_resources(void)
     g_frame_ready = 0u;
     g_timer_period_ms = 0u;
 
-    if (g_self) {
-        rv_timer_cancel(g_self, &g_timer);
-        ui_font_close(g_self);
-        if (g_shell.progress_bg) {
-            rv_free(g_self, g_shell.progress_bg);
-            g_shell.progress_bg = NULL;
-        }
-        free_library_state();
-        if (g_art_worker) {
-            if (g_art_worker->previews)
-                rv_free(g_self, g_art_worker->previews);
-            rv_free(g_self, g_art_worker);
-            g_art_worker = NULL;
-        }
-        if (g_bmap) {
-            rv_free(g_self, g_bmap);
-            g_bmap = NULL;
-            g_fb_pixels = NULL;
-        }
+    rv_timer_cancel(renew_shell->owner, &g_timer);
+    ui_font_close(renew_shell->owner);
+    if (g_shell.progress_bg) {
+        rv_free(renew_shell->owner, g_shell.progress_bg);
+        g_shell.progress_bg = NULL;
+    }
+    free_library_state();
+    if (g_art_worker) {
+        if (g_art_worker->previews)
+            rv_free(renew_shell->owner, g_art_worker->previews);
+        rv_free(renew_shell->owner, g_art_worker);
+        g_art_worker = NULL;
+    }
+    if (g_bmap) {
+        rv_free(renew_shell->owner, g_bmap);
+        g_bmap = NULL;
+        g_fb_pixels = NULL;
     }
 }
 
@@ -245,7 +244,7 @@ static void map_media(const struct rdb *db, unsigned albums, unsigned tracks)
 /* UI indices are in album order, not native record or on-disk track order. */
 static void load_library_db(void)
 {
-    int loaded = renew_catalog_load(g_self, &g_db, &g_db_blob, &g_shared_bytes);
+    int loaded = renew_catalog_load(renew_shell->owner, &g_db, &g_db_blob, &g_shared_bytes);
     const struct catalog_status *catalog = renew_catalog_status();
     if (!loaded) {
         g_library_issue = catalog->failure == CATALOG_NO_MEMORY ? "Out of memory" :
@@ -254,7 +253,7 @@ static void load_library_db(void)
                           "Library unavailable";
         return;
     }
-    int spoken_ok = renew_spoken_load(g_self, &g_spoken, &g_spoken_blob);
+    int spoken_ok = renew_spoken_load(renew_shell->owner, &g_spoken, &g_spoken_blob);
     if (g_spoken.track_count > UINT16_MAX - g_db.track_count) {
         g_library_issue = "Library too large";
         free_library_state();
@@ -266,7 +265,7 @@ static void load_library_db(void)
     unsigned tr_cnt = g_db.track_count + g_spoken.track_count;
 
     if (ar_cnt > 0u) {
-        g_artists = rv_alloc(g_self, ar_cnt * (uint32_t)sizeof(*g_artists));
+        g_artists = rv_alloc(renew_shell->owner, ar_cnt * (uint32_t)sizeof(*g_artists));
         if (!g_artists) {
             free_library_state();
             return;
@@ -276,7 +275,7 @@ static void load_library_db(void)
     }
 
     if (aa_cnt > 0u) {
-        g_album_artists = rv_alloc(g_self, aa_cnt * (uint32_t)sizeof(*g_album_artists));
+        g_album_artists = rv_alloc(renew_shell->owner, aa_cnt * (uint32_t)sizeof(*g_album_artists));
         if (!g_album_artists) {
             free_library_state();
             return;
@@ -285,8 +284,8 @@ static void load_library_db(void)
             g_album_artists[i] = rdb_str(&g_db, g_db.album_artists[i].name_off);
     }
 
-    if (al_cnt) g_albums = rv_alloc(g_self, al_cnt * sizeof *g_albums);
-    if (tr_cnt) g_tracks = rv_alloc(g_self, tr_cnt * sizeof *g_tracks);
+    if (al_cnt) g_albums = rv_alloc(renew_shell->owner, al_cnt * sizeof *g_albums);
+    if (tr_cnt) g_tracks = rv_alloc(renew_shell->owner, tr_cnt * sizeof *g_tracks);
     if ((al_cnt && !g_albums) || (tr_cnt && !g_tracks)) {
         free_library_state();
         return;
@@ -304,7 +303,7 @@ static void load_library_db(void)
     g_lib.total_tracks = tr_cnt;
     g_lib.total_albums = al_cnt;
     g_lib.spoken = &g_spoken;
-    if (!browse_open(g_self, &g_db, &g_lib)) {
+    if (!browse_open(renew_shell->owner, &g_db, &g_lib)) {
         g_library_issue = "Browse unavailable";
         free_library_state();
         return;
@@ -373,11 +372,11 @@ static void flush_boot_ring(void)
     if (!renew_boot_ring_serialize(&g_boot_ring, sector))
         return;
 
-    (void)rv_file_delete(g_self, "boot_ring.bin");
+    (void)rv_file_delete(renew_shell->owner, "boot_ring.bin");
     struct rv_file *f = NULL;
-    if (rv_file_open(g_self, "boot_ring.bin", RV_FILE_WRITE, &f) == RV_OK && f) {
-        (void)rv_file_write(g_self, f, sector, sizeof(sector));
-        rv_file_close(g_self, f);
+    if (rv_file_open(renew_shell->owner, "boot_ring.bin", RV_FILE_WRITE, &f) == RV_OK && f) {
+        (void)rv_file_write(renew_shell->owner, f, sector, sizeof(sector));
+        rv_file_close(renew_shell->owner, f);
     }
 }
 
@@ -385,13 +384,13 @@ static void on_tick(void *arg);
 
 static void set_timer_period(uint32_t period_ms)
 {
-    if (!g_open || !g_self || g_timer_period_ms == period_ms)
+    if (!g_open || g_timer_period_ms == period_ms)
         return;
     /* Keep the previous timer live if allocation fails. In particular,
      * cancelling the callback currently firing may defer its retirement. */
-    struct rv_timer *timer = rv_timer_start(g_self, period_ms, 1, on_tick, NULL);
+    struct rv_timer *timer = rv_timer_start(renew_shell->owner, period_ms, 1, on_tick, NULL);
     if (!timer) return;
-    rv_timer_cancel(g_self, &g_timer);
+    rv_timer_cancel(renew_shell->owner, &g_timer);
     g_timer = timer;
     g_timer_period_ms = period_ms;
 }
@@ -401,7 +400,7 @@ static void set_timer_period(uint32_t period_ms)
 static void redraw(void)
 {
     g_frame_ready = 0;
-    rv_ui_invalidate(g_self, NULL);
+    rv_ui_invalidate(renew_shell->owner, NULL);
 }
 
 static void notice(const char *text)
@@ -422,13 +421,13 @@ static void redraw_progress(void)
     ui_draw_progress(&g_shell, &fb);
     /* rv_ui_invalidate's subrect is relative to the lower canvas view. */
     const struct rv_rect area = {0, UI_PROGRESS_TOP - 20, UI_FB_W, UI_FB_H - UI_PROGRESS_TOP};
-    rv_ui_invalidate(g_self, &area);
+    rv_ui_invalidate(renew_shell->owner, &area);
 }
 
 static void invalidate_band(int y, int height)
 {
     const struct rv_rect area = {0, y - 20, UI_FB_W, height};
-    rv_ui_invalidate(g_self, &area);
+    rv_ui_invalidate(renew_shell->owner, &area);
 }
 
 /* A full invalidate also wakes the native title strip and the parent
@@ -549,12 +548,12 @@ static void step_art(uint32_t quiet_us)
         if (quiet_us < 300000u)
             return;
         if (renew_catalog_art_pending(&g_art_cache)) {
-            renew_catalog_art_flush(g_self, g_art_worker, &g_art_cache);
+            renew_catalog_art_flush(renew_shell->owner, g_art_worker, &g_art_cache);
             return;
         }
     }
     g_art_cache.spoken = &g_spoken;
-    if (!renew_catalog_art_step(g_self, &g_db, g_art_worker, &g_art_cache))
+    if (!renew_catalog_art_step(renew_shell->owner, &g_db, g_art_worker, &g_art_cache))
         return;
     switch (ui_shell_screen(&g_shell)) {
     case UI_SCREEN_COVER_FLOW: {
@@ -597,7 +596,7 @@ static void prepare_art(uint32_t now)
         return;
     uint32_t end = now;
     for (unsigned turns = 0; g_art_worker->queue_count && turns < 32; ++turns) {
-        renew_catalog_art_step(g_self, &g_db, g_art_worker, &g_art_cache);
+        renew_catalog_art_step(renew_shell->owner, &g_db, g_art_worker, &g_art_cache);
         end = Clock_GetMicroseconds();
         if (end - now >= 18000u || !cfw_disk_idle())
             break;
@@ -720,7 +719,7 @@ static void on_tick(void *arg)
         if (visible ? g_frame_ready : art_pending() && !g_shell.status.is_playing)
             step_art(quiet_us);
         else if (background && !art_pending())
-            renew_catalog_art_scan(g_self, &g_db, g_art_worker, &g_art_cache);
+            renew_catalog_art_scan(renew_shell->owner, &g_db, g_art_worker, &g_art_cache);
     }
     bool ready = art_pending() && !g_button_down && disk_idle &&
                  (art_worker_visible_count(g_art_worker) ? g_frame_ready :
@@ -772,19 +771,13 @@ static RV_ARM uint32_t eq_index(void *prefs)
 static void sync_eq(void *prefs)
 {
     ui_settings_t *s = &g_shell.settings;
-    s->eq_custom_available = rv_extension_service("equalizer") != NULL;
     uint32_t row = prefs ? eq_index(prefs) : 0;
-    s->eq_preset = row < EQ_PresetCount || (row == UI_EQ_CUSTOM && s->eq_custom_available)
-                   ? row : 0;
+    s->eq_preset = row < UI_EQ_COUNT ? row : 0;
 }
 
-/* Never retain callbacks into an extension between UI events. */
 static int equalizer_panel(struct rv_panel *p, int event, int arg)
 {
-    const struct rv_equalizer *eq = rv_extension_service("equalizer");
-    if (!eq)
-        return event == RV_PANEL_OPEN ? RV_PANEL_UNAVAILABLE : RV_PANEL_CLOSE;
-    int result = eq->panel(p, event, arg);
+    int result = renew_shell->equalizer->panel(p, event, arg);
     if (event == RV_PANEL_ROW) {
         p->label = ui_tr(p->label);
         if (p->value) p->value = ui_tr(p->value);
@@ -792,8 +785,7 @@ static int equalizer_panel(struct rv_panel *p, int event, int arg)
     return result;
 }
 
-/* Device and the bundled extension edit the same declared choices. A device
- * without Library Sorting can still order its own RDB lists. */
+/* Classic and the shell edit one sorting policy, owned by the library. */
 static struct rv_sort_choices sorting;
 
 unsigned panel_sort_value(unsigned list)
@@ -803,29 +795,12 @@ unsigned panel_sort_value(unsigned list)
 
 int panel_sort_set(unsigned list, unsigned choice)
 {
-    const struct rv_library_sorting *service = rv_extension_service("library-sorting");
-    if (service) return service->set(list, choice);
-    struct rv_sort_choices next = sorting;
-    next.list[list] = choice;
-    if (rv_setting_write(g_self, KEY_SORTING, RV_SETTING_TYPE_BLOB, &next, sizeof next) != RV_OK)
-        return 0;
-    sorting = next;
-    return 1;
+    return renew_shell->sorting->set(list, choice);
 }
 
 static void sync_sorting(void)
 {
-    const struct rv_library_sorting *service = rv_extension_service("library-sorting");
-    if (service) {
-        service->read(&sorting);
-    } else {
-        uint8_t saved[sizeof sorting + 1];
-        sorting = (struct rv_sort_choices){0};
-        if (rv_setting_read(g_self, KEY_SORTING, saved, sizeof saved) == sizeof sorting &&
-            saved[RV_SORT_FLOW] <= RV_ALBUM_ADDED && saved[RV_SORT_ALBUMS] <= RV_ALBUM_ADDED &&
-            saved[RV_SORT_BY_ARTIST] <= RV_ARTIST_ADDED && saved[RV_SORT_SONGS] <= RV_SONG_ADDED)
-            memcpy(&sorting, saved, sizeof sorting);
-    }
+    renew_shell->sorting->read(&sorting);
     if (!g_lib.track_count) return;
     int dates = sorting.list[RV_SORT_FLOW] == RV_ALBUM_ADDED ||
                 sorting.list[RV_SORT_ALBUMS] == RV_ALBUM_ADDED ||
@@ -837,13 +812,13 @@ static void sync_sorting(void)
 
 static void sync_scrobbling(int change)
 {
-    const struct rv_playback_log *log = rv_extension_service("playback-log");
+    const struct rv_playback_log *log = renew_shell->playback_log;
     int want = g_shell.settings.scrobbling;
-    if (change && log && want >= 0)
+    if (change)
         log->set_scrobbling(want);
-    g_shell.settings.scrobbling = log ? log->scrobbling() : -1;
-    if (change && (!log || g_shell.settings.scrobbling != want))
-        notice(log ? "Could not change playback log" : "Playback Log unavailable");
+    g_shell.settings.scrobbling = log->scrobbling();
+    if (change && g_shell.settings.scrobbling != want)
+        notice("Could not change playback log");
 }
 
 static void clock_format(void)
@@ -867,7 +842,7 @@ int panel_speed(struct rv_panel *p, int event, int arg)
     uint8_t choice = g_shell.settings.spoken_quarters;
     int result = ui_speed_panel(p, event, arg, &choice);
     if (choice != g_shell.settings.spoken_quarters) {
-        if (rv_setting_write(g_self, KEY_SPOKEN_RATE, RV_SETTING_TYPE_BLOB,
+        if (rv_setting_write(renew_shell->owner, KEY_SPOKEN_RATE, RV_SETTING_TYPE_BLOB,
                              &choice, sizeof choice) != RV_OK)
             return RV_PANEL_UNAVAILABLE;
         g_shell.settings.spoken_quarters = choice;
@@ -881,7 +856,7 @@ static int panel_book_settings(struct rv_panel *p, int event, int arg)
     ui_book_prefs_t prefs = g_shell.settings.books;
     int result = ui_book_panel(p, event, arg, &prefs);
     if (event == RV_PANEL_SELECT && result == RV_PANEL_OK) {
-        if (rv_setting_write(g_self, KEY_BOOKS, RV_SETTING_TYPE_BLOB, &prefs, sizeof prefs) != RV_OK)
+        if (rv_setting_write(renew_shell->owner, KEY_BOOKS, RV_SETTING_TYPE_BLOB, &prefs, sizeof prefs) != RV_OK)
             return RV_PANEL_UNAVAILABLE;
         g_shell.settings.books = prefs;
     }
@@ -895,36 +870,36 @@ static void load_settings(void)
     unsigned bytes;
     int installed = theme_open(&g_shell);
     g_manual_light = g_shell.themes.options[g_shell.themes.active].menu_light;
-    g_return_delay = rv_setting_get_int(g_self, KEY_RETURN_DELAY);
+    g_return_delay = rv_setting_get_int(renew_shell->owner, KEY_RETURN_DELAY);
     if (g_return_delay >= RV_COUNT(return_seconds)) g_return_delay = 0;
-    g_schedule = rv_setting_get_int(g_self, KEY_SCHEDULE);
+    g_schedule = rv_setting_get_int(renew_shell->owner, KEY_SCHEDULE);
     if (g_schedule >= RV_COUNT(schedules)) g_schedule = 0;
     if (installed) {
-        if (g_schedule && rv_setting_set_int(g_self, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
+        if (g_schedule && rv_setting_set_int(renew_shell->owner, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
         style_reset();
         if (theme_save(&g_shell)) rv_setting_flush();
     }
     g_shell.themes.automatic = g_schedule != 0;
     theme_prepare(&g_shell);
-    s->reduce_motion = rv_setting_get_int(g_self, KEY_REDUCE_MOTION) == 1;
+    s->reduce_motion = rv_setting_get_int(renew_shell->owner, KEY_REDUCE_MOTION) == 1;
     uint8_t rate[2];
-    s->spoken_quarters = rv_setting_read(g_self, KEY_SPOKEN_RATE, rate, sizeof rate) == 1 &&
+    s->spoken_quarters = rv_setting_read(renew_shell->owner, KEY_SPOKEN_RATE, rate, sizeof rate) == 1 &&
                          ui_rate_label(rate[0]) ? rate[0] : 4;
     spoken_rate(s->spoken_quarters);
     uint8_t books[sizeof(s->books) + 1];
-    bytes = rv_setting_read(g_self, KEY_BOOKS, books, sizeof books);
+    bytes = rv_setting_read(renew_shell->owner, KEY_BOOKS, books, sizeof books);
     ui_shell_load_books(&g_shell, books, bytes);
     uint8_t shortcuts[sizeof(s->shortcuts) + 1];
-    bytes = rv_setting_read(g_self, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
+    bytes = rv_setting_read(renew_shell->owner, KEY_SHORTCUTS, shortcuts, sizeof shortcuts);
     ui_shell_load_shortcuts(&g_shell, shortcuts, bytes);
     uint8_t menus[sizeof(s->menus) + 1];
-    bytes = rv_setting_read(g_self, KEY_MENUS, menus, sizeof menus);
+    bytes = rv_setting_read(renew_shell->owner, KEY_MENUS, menus, sizeof menus);
     ui_shell_load_menus(&g_shell, menus, bytes);
-    s->continuous = rv_setting_get_int(g_self, KEY_PLAY_MODE) == 1;
-    s->extension_label = rv_ui_settings_label;
+    s->continuous = rv_setting_get_int(renew_shell->owner, KEY_PLAY_MODE) == 1;
+    s->system_label = rv_ui_settings_label;
     clock_format();
     uint8_t modes[2];
-    if (rv_setting_read(g_self, KEY_MODES, modes, sizeof modes) == sizeof modes &&
+    if (rv_setting_read(renew_shell->owner, KEY_MODES, modes, sizeof modes) == sizeof modes &&
         modes[0] <= 2 && modes[1] <= 2) {
         s->shuffle = modes[0];
         s->repeat = modes[1];
@@ -946,7 +921,7 @@ static void load_settings(void)
 static void save_modes(void)
 {
     const uint8_t modes[] = {g_shell.settings.shuffle, g_shell.settings.repeat};
-    rv_setting_write(g_self, KEY_MODES, RV_SETTING_TYPE_BLOB, modes, sizeof modes);
+    rv_setting_write(renew_shell->owner, KEY_MODES, RV_SETTING_TYPE_BLOB, modes, sizeof modes);
 }
 
 static void apply_setting(unsigned row)
@@ -959,8 +934,8 @@ static void apply_setting(unsigned row)
         save_modes();
         break;
     case UI_SETTING_EQ:
-        /* The extension installs the extra row. Never send it to the stock
-         * model if the provider has gone away since opening the picker. */
+        /* The equalizer owns the extra row. Never send it to the stock
+         * model if the custom editor fails to open. */
         if (s->eq_preset == UI_EQ_CUSTOM &&
             ui_panel_open(&g_shell, equalizer_panel, UI_SETTING_EQ) != RV_PANEL_OK) {
             sync_eq(PreferencesService_Get());
@@ -977,7 +952,7 @@ static void apply_setting(unsigned row)
         SettingsModel_NotifyClicker(SettingsModel_GetInstance());
         break;
     case UI_SETTING_PLAY_MODE:
-        if (rv_setting_set_int(g_self, KEY_PLAY_MODE, s->continuous) != RV_OK)
+        if (rv_setting_set_int(renew_shell->owner, KEY_PLAY_MODE, s->continuous) != RV_OK)
             notice("Could not save play mode");
         else
             rv_setting_flush();
@@ -988,13 +963,27 @@ static void apply_setting(unsigned row)
     }
 }
 
+/* A failed write must not pop straight back into the shell, or later save
+ * an interface change that we already told the listener failed. */
+static int select_interface(int classic)
+{
+    renew_owner owner = renew_shell->owner;
+    int before = rv_setting_get_int(owner, KEY_CLASSIC);
+    if (before == classic) return 1;
+    if (rv_setting_set_int(owner, KEY_CLASSIC, classic) != RV_OK) return 0;
+    if (rv_setting_commit(owner) == RV_OK) return 1;
+    rv_setting_set_int(owner, KEY_CLASSIC, before);
+    rv_setting_flush();
+    return 0;
+}
+
 static void on_open(const struct rv_context *ctx)
 {
-    g_self = ctx->self;
+    (void)ctx;
     /* A failed open pops back to the native main menu. Don't immediately
      * auto-push it again. A manual open may retry, without changing prefs. */
     g_launch_blocked = 1;
-    rv_timer_cancel(g_self, &g_launch);
+    rv_timer_cancel(renew_shell->owner, &g_launch);
     release_resources();
     renew_language_open();
 
@@ -1004,14 +993,15 @@ static void on_open(const struct rv_context *ctx)
 
     /* Allocate 320x240 RGB565 BMap on demand via rv_alloc. */
     uint32_t bmap_bytes = RV_CANVAS_BMAP_BYTES(UI_FB_W, UI_FB_H);
-    g_bmap = rv_alloc(g_self, bmap_bytes);
+    g_bmap = rv_alloc(renew_shell->owner, bmap_bytes);
     if (g_bmap)
         g_fb_pixels = rv_canvas_bmap(g_bmap, UI_FB_W, UI_FB_H);
     renew_boot_ring_push(&g_boot_ring, BOOT_STAGE_FB,
                          Clock_GetMicroseconds(), g_bmap ? bmap_bytes : 0u);
 
-    if (!g_fb_pixels || !ui_font_open(g_self)) {
-        rv_ui_pop(g_self);
+    if (!g_fb_pixels || !ui_font_open(renew_shell->owner)) {
+        release_resources();
+        rv_ui_pop(renew_shell->owner);
         return;
     }
     load_library_db();
@@ -1029,21 +1019,21 @@ static void on_open(const struct rv_context *ctx)
     /* Music and transport take precedence. A missing art worker uses the
      * ordinary themed placeholders, never a failed or empty catalog. */
     if (g_lib.total_albums) {
-        g_art_worker = rv_alloc(g_self, sizeof(*g_art_worker));
+        g_art_worker = rv_alloc(renew_shell->owner, sizeof(*g_art_worker));
         if (g_art_worker) art_worker_init(g_art_worker, NULL, NULL);
     }
     if (g_db_mounted) browse_providers(g_art_worker, notice);
-    g_shell.progress_bg = rv_alloc(g_self, PROGRESS_BYTES);
+    g_shell.progress_bg = rv_alloc(renew_shell->owner, PROGRESS_BYTES);
     if (g_art_worker) {
         /* Preserve native read-ahead, player and UI headroom. The fixed LRU
          * still works when the heap is small or fragmented. */
         uint32_t bytes = sizeof(struct art_preview) * g_lib.album_count;
         if (bytes && rv_heap_free_bytes() >= PREVIEW_HEAP_RESERVE + bytes)
-            art_worker_set_previews(g_art_worker, rv_alloc(g_self, bytes), g_lib.album_count);
+            art_worker_set_previews(g_art_worker, rv_alloc(renew_shell->owner, bytes), g_lib.album_count);
     }
     /* Reads truncate at capacity: reject both short and oversized records. */
     struct { ui_wheel_prefs_t prefs; uint8_t extra; } saved;
-    if (rv_setting_read(g_self, KEY_WHEEL, &saved, sizeof saved) == sizeof saved.prefs &&
+    if (rv_setting_read(renew_shell->owner, KEY_WHEEL, &saved, sizeof saved) == sizeof saved.prefs &&
         ui_wheel_valid(&saved.prefs))
         g_shell.settings.wheel = saved.prefs;
     uint32_t now = Clock_GetMicroseconds();
@@ -1067,16 +1057,13 @@ static void on_open(const struct rv_context *ctx)
     set_timer_period(g_art_cache.preparing ? RENEW_TICK_PREPARE_MS : RENEW_TICK_IDLE_MS);
     if (!g_timer) {
         release_resources();
-        rv_ui_pop(g_self);
+        rv_ui_pop(renew_shell->owner);
         return;
     }
     g_launch_blocked = 0;
     /* Only a successful manual entry selects RenewOS for subsequent boots. */
-    if (rv_setting_get_int(g_self, KEY_CLASSIC)) {
-        rv_setting_set_int(g_self, KEY_CLASSIC, 0);
-        rv_setting_flush();
-    }
-    if (!g_art_cache.preparing && g_library_issue) notice(g_library_issue);
+    if (!select_interface(0)) notice("Setting unavailable");
+    else if (!g_art_cache.preparing && g_library_issue) notice(g_library_issue);
     else redraw();
     renew_boot_ring_push(&g_boot_ring, BOOT_STAGE_READY,
                          Clock_GetMicroseconds(), g_timer ? 1u : 0u);
@@ -1091,9 +1078,10 @@ static void on_close(const struct rv_context *ctx)
 
 static void on_unload(void)
 {
-    rv_timer_cancel(g_self, &g_launch);
+    rv_timer_cancel(renew_shell->owner, &g_launch);
     release_resources();
     player_unload();
+    renew_shell = NULL;
 }
 
 static void render_frame(void)
@@ -1121,7 +1109,7 @@ static void on_draw(const struct rv_context *ctx, int width, int height)
         struct rv_rect r = {0, 0, (int16_t)width, (int16_t)height};
         rv_gfx_fill(&r, RV_RGB(0, 0, 0));
         rv_gfx_text(16, 16, RV_FONT_TEXT, RV_RGB(255, 255, 255),
-                    rv_text(ctx->self, RV_TEXT(low_memory)));
+                    rv_text(renew_shell->owner, RV_TEXT(low_memory)));
         return;
     }
 
@@ -1174,18 +1162,18 @@ unsigned panel_media_count(unsigned index)
     }
 }
 
-/* The bundled Settings providers use RVX pools, but some ship English
+/* System settings providers use shared text pools, but some ship English
  * only. Fill gaps in their UI labels, never third-party dynamic content. */
-static int extension_panel(struct rv_panel *p, int event, int arg)
+static int system_panel(struct rv_panel *p, int event, int arg)
 {
     static int bundled;
     if (event == RV_PANEL_OPEN) {
         const char *name = rv_ui_settings_label(arg);
         bundled = name && (!strcmp(name, "USB Mode") || !strcmp(name, "USB Debug") ||
-                           !strcmp(name, "CFW Info") || !strcmp(name, "Sorting") ||
+                           !strcmp(name, "RenewOS Info") || !strcmp(name, "Sorting") ||
                            !strcmp(name, "Playback Log"));
     }
-    int result = rv_ui_settings_panel(g_self, p, event, arg);
+    int result = rv_ui_settings_panel(renew_shell->owner, p, event, arg);
     if (bundled && event == RV_PANEL_ROW && result == RV_PANEL_OK) {
         p->label = ui_tr(p->label);
         if (p->value) {
@@ -1195,7 +1183,7 @@ static int extension_panel(struct rv_panel *p, int event, int arg)
                 columns = 10 * columns + (*suffix++ - '0');
             if (suffix != p->value && !strcmp(suffix, " Columns")) {
                 static char count[64];
-                rv_format(count, sizeof count, rv_text(g_self, RV_TEXT(column_count)), columns);
+                rv_format(count, sizeof count, rv_text(renew_shell->owner, RV_TEXT(column_count)), columns);
                 p->value = count;
             } else {
                 p->value = ui_tr(p->value);
@@ -1217,7 +1205,7 @@ static void panel_key(int event)
 {
     rv_panel_fn provider = g_shell.panel_fn;
     int result = ui_panel_event(&g_shell, event, g_shell.panel.selected);
-    if (event == RV_PANEL_SELECT && (provider == extension_panel || provider == panel_device))
+    if (event == RV_PANEL_SELECT && (provider == system_panel || provider == panel_device))
         sync_sorting();
     if (provider == panel_clock) {
         clock_format();
@@ -1227,7 +1215,7 @@ static void panel_key(int event)
     }
     if (result == RV_PANEL_CLOSE) {
         rv_setting_flush();
-        if (provider == extension_panel) sync_scrobbling(0);
+        if (provider == system_panel) sync_scrobbling(0);
         if (provider == equalizer_panel) sync_eq(PreferencesService_Get());
         if (provider == panel_letters && letter_selection() >= 0) {
             ui_shell_adjust(&g_shell, letter_selection() - ui_shell_selected(&g_shell));
@@ -1258,11 +1246,11 @@ static int start_selection(const uint16_t *order, unsigned first, unsigned count
     unsigned at = UINT32_MAX;
     count = ui_album_tracks(&g_lib, albums, NULL, track, &at);
     if (at >= count || count > UINT16_MAX) return 0;
-    uint16_t *ids = rv_alloc(g_self, count * sizeof(*ids));
+    uint16_t *ids = rv_alloc(renew_shell->owner, count * sizeof(*ids));
     if (!ids) return 0;
     ui_album_tracks(&g_lib, albums, ids, 0, NULL);
     int ok = player_start(ids, 0, count, at);
-    rv_free(g_self, ids);
+    rv_free(renew_shell->owner, ids);
     return ok;
 }
 
@@ -1277,11 +1265,11 @@ static int insert_selection(unsigned action, int once)
 
     unsigned count = ui_album_tracks(&g_lib, t, NULL, 0, NULL);
     if (!count || count > UINT16_MAX) return 0;
-    uint16_t *ids = rv_alloc(g_self, count * sizeof(*ids));
+    uint16_t *ids = rv_alloc(renew_shell->owner, count * sizeof(*ids));
     if (!ids) return 0;
     ui_album_tracks(&g_lib, t, ids, 0, NULL);
     int ok = player_insert(ids, 0, count, where[action], once);
-    rv_free(g_self, ids);
+    rv_free(renew_shell->owner, ids);
     return ok;
 }
 
@@ -1311,7 +1299,7 @@ static int panel_display(struct rv_panel *p, int event, int arg)
         unsigned next = arg == 0 ? !g_shell.settings.reduce_motion :
                         arg == 1 ? (g_return_delay + 1) % RV_COUNT(return_seconds) :
                                    (g_schedule + 1) % RV_COUNT(schedules);
-        if (rv_setting_set_int(g_self, key, next) != RV_OK) return RV_PANEL_UNAVAILABLE;
+        if (rv_setting_set_int(renew_shell->owner, key, next) != RV_OK) return RV_PANEL_UNAVAILABLE;
         if (!arg) g_shell.settings.reduce_motion = next;
         else if (arg == 1) g_return_delay = next;
         else {
@@ -1345,8 +1333,8 @@ static void select_row(void)
         else enter_panel(screens[row], row == UI_EXPLORE_PLAYLISTS ? -1 : g_shell.playback.track_index);
         return;
     }
-    if (screen == UI_SCREEN_EXTENSIONS) {
-        enter_panel(extension_panel, row);
+    if (screen == UI_SCREEN_SYSTEM) {
+        enter_panel(system_panel, row);
         return;
     }
     if (screen == UI_SCREEN_SETTINGS) {
@@ -1368,16 +1356,15 @@ static void select_row(void)
         }
         if (row == UI_SETTING_EQ)
             sync_eq(PreferencesService_Get());
-        if (row == UI_SETTING_EXTENSIONS) {
+        if (row == UI_SETTING_SYSTEM) {
             int n = 0;
             while (rv_ui_settings_label(n)) ++n;
-            g_shell.settings.extension_count = n;
+            g_shell.settings.system_count = n;
         }
     }
     if (screen == UI_SCREEN_SETTINGS && row == UI_SETTING_UI_MODE) {
-        rv_setting_set_int(g_self, KEY_CLASSIC, 1);
-        rv_setting_flush();
-        rv_ui_pop(g_self);
+        if (select_interface(1)) rv_ui_pop(renew_shell->owner);
+        else notice("Setting unavailable");
         return;
     }
     if (screen == UI_SCREEN_INSERT) {
@@ -1470,15 +1457,15 @@ static void select_row(void)
     if (screen == UI_SCREEN_MENU_EDITOR || screen == UI_SCREEN_MENU_RESET) {
         const ui_menus_t *menus = &g_shell.settings.menus;
         if (memcmp(&previous, menus, sizeof previous) &&
-            rv_setting_write(g_self, KEY_MENUS, RV_SETTING_TYPE_BLOB, menus, sizeof *menus) != RV_OK)
+            rv_setting_write(renew_shell->owner, KEY_MENUS, RV_SETTING_TYPE_BLOB, menus, sizeof *menus) != RV_OK)
             notice("Could not save menu");
     } else if (screen == UI_SCREEN_CLICK_WHEEL) {
         const ui_wheel_prefs_t *w = &g_shell.settings.wheel;
-        if (rv_setting_write(g_self, KEY_WHEEL, RV_SETTING_TYPE_BLOB, w, sizeof *w) != RV_OK)
+        if (rv_setting_write(renew_shell->owner, KEY_WHEEL, RV_SETTING_TYPE_BLOB, w, sizeof *w) != RV_OK)
             notice("Could not save click wheel");
     } else if (screen == UI_SCREEN_BUTTON_SHORTCUTS) {
         const ui_shortcuts_t *keys = &g_shell.settings.shortcuts;
-        if (rv_setting_write(g_self, KEY_SHORTCUTS, RV_SETTING_TYPE_BLOB, keys, sizeof *keys) != RV_OK)
+        if (rv_setting_write(renew_shell->owner, KEY_SHORTCUTS, RV_SETTING_TYPE_BLOB, keys, sizeof *keys) != RV_OK)
             notice("Could not save shortcuts");
     } else if (screen == UI_SCREEN_CHOICE)
         apply_setting(context);
@@ -1495,7 +1482,7 @@ static void leave_settings(ui_screen_t screen)
         screen == UI_SCREEN_BUTTON_SHORTCUTS || screen == UI_SCREEN_MENU_EDITOR ||
         screen == UI_SCREEN_MENU_RESET || screen == UI_SCREEN_PANEL)
         rv_setting_flush();
-    if (screen == UI_SCREEN_EXTENSIONS || screen == UI_SCREEN_PANEL)
+    if (screen == UI_SCREEN_SYSTEM || screen == UI_SCREEN_PANEL)
         sync_scrobbling(0);
 }
 
@@ -1558,7 +1545,7 @@ static void theme_button(unsigned button)
                 style_reset_palette();
             if (apply || key != UI_KEY_SELECT || t->row == UI_THEME_MODE || t->row == UI_THEME_RESET ||
                 (t->row == UI_THEME_BACKDROP && ui_theme_get(t, t->active)->image >= 0)) {
-                if (g_schedule && rv_setting_set_int(g_self, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
+                if (g_schedule && rv_setting_set_int(renew_shell->owner, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
                 t->automatic = g_schedule != 0;
                 g_manual_light = t->options[t->active].menu_light;
             }
@@ -1714,7 +1701,7 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
     return 1;
 }
 
-/* Never construct UI services during module entry. The native main menu has
+/* Never construct UI services during system startup. The native main menu has
  * to finish its own layout before the navigation stack can accept a push. */
 static void launch(void *arg)
 {
@@ -1723,17 +1710,17 @@ static void launch(void *arg)
     void *manager = UI_LayoutManager_Instance;
     /* The selected row may use a generated pane layout. The parent screen
      * identity stays the same for all of its layouts. */
-    if (!g_open && !g_launch_blocked && manager && !rv_setting_get_int(g_self, KEY_CLASSIC) &&
+    if (!g_open && !g_launch_blocked && manager && !rv_setting_get_int(renew_shell->owner, KEY_CLASSIC) &&
         RV_FIELD(manager, LayoutManager_screen, uint32_t) == RES_MainMenus_Main_Screen)
-        rv_ui_push(g_self, "shell", NULL);
+        rv_ui_push(renew_shell->owner, "shell", NULL);
 }
 
 static uint32_t layout_shown(void *manager, void *layout, const void *next)
 {
     uint32_t result = rv_hook_next(next, (uintptr_t)manager, (uintptr_t)layout, 0, 0, 0, 0);
     if (!g_open && !g_launch_blocked && !g_launch && manager && manager == UI_LayoutManager_Instance &&
-        !rv_setting_get_int(g_self, KEY_CLASSIC))
-        g_launch = rv_timer_start(g_self, 1, 0, launch, NULL);
+        !rv_setting_get_int(renew_shell->owner, KEY_CLASSIC))
+        g_launch = rv_timer_start(renew_shell->owner, 1, 0, launch, NULL);
     return result;
 }
 
@@ -1788,8 +1775,8 @@ static void settings_changed(uint16_t key)
     redraw();
 }
 
-static const struct rv_descriptor extension = {
-    .size = sizeof(extension),
+static const struct rv_descriptor shell = {
+    .size = sizeof shell,
     .unload = on_unload,
     .setting_changed = settings_changed,
     RV_HOOKS(hooks),
@@ -1798,8 +1785,15 @@ static const struct rv_descriptor extension = {
     RV_ENTRIES(entries),
 };
 
-const struct rv_descriptor *rv_module_entry(rv_extension_handle handle)
+const struct rv_descriptor *renew_system_entry(struct renew_system_context *context)
 {
-    g_self = handle;
-    return &extension;
+    /* A partial system must stay in the native UI, never expose a partially
+     * functional Home or save independent copies of system preferences. */
+    if (!context || !context->owner || !context->equalizer || !context->equalizer->panel ||
+        !context->sorting || !context->sorting->read || !context->sorting->set ||
+        !context->playback_log || !context->playback_log->scrobbling ||
+        !context->playback_log->set_scrobbling)
+        return NULL;
+    renew_shell = context;
+    return &shell;
 }

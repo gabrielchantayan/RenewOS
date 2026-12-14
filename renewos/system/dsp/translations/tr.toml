@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Ses efektlerinin ortak sinyal işleme bileşenleri: ileri bakışlı sınırlayıcı, filtre tasarımları, ardışık ikinci dereceden filtreler ve bunların matematiksel temelleri."

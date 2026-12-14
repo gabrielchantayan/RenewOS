@@ -5,15 +5,14 @@
 #include "rv_library_sorting.h"
 #include "ui_shell.h"
 
+#include "renew_system.h"
 #ifdef __arm__
 #include "rv_api.h"
-#else
-typedef struct rv_extension_record *rv_extension_handle;
 #endif
 
 /* The mounted DB and album-ordered library bridge must outlive these views.
  * Playlist order is borrowed until another playlist opens. */
-int browse_open(rv_extension_handle self, const struct rdb *db, ui_library_t *lib);
+int browse_open(renew_owner self, const struct rdb *db, ui_library_t *lib);
 /* Optional before first playlist discovery. Only verified negative artwork
  * entries count as missing; a cold cache says nothing about the album. */
 struct art_worker;

@@ -161,7 +161,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_explicit_target_must_match_ipsw(self):
         args = argparse.Namespace(
-            reprise=Path("reprise"),
+            renewos=Path("renewos"),
             ipsw=Path("firmware.ipsw"),
             target=["classic7g-2.0.4"],
         )

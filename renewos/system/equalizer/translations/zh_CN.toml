@@ -1,0 +1,23 @@
+custom_eq = "自定 EQ"
+edit_eq = "编辑 EQ"
+profile = "EQ 配置"
+earbuds = "平头式耳机"
+in_ear = "入耳式耳机"
+over_ear = "包耳式耳机"
+active = "已启用"
+adjust_your_sound = "调节音效"
+gain = "增益"
+frequency = "频率"
+q = "Q"
+auto_precut = "自动预衰减"
+eq_response = "EQ 频率响应"
+
+[type]
+label = "类型"
+peaking = "峰值滤波"
+low_shelf = "低架滤波器"
+high_shelf = "高架滤波器"
+
+["@manifest"]
+name = "均衡器"
+description = "防止 EQ 预设引起失真，并添加可分别调节五个频段的“自定”预设。"

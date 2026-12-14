@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Przetwarzanie sygnału wspólne dla efektów dźwiękowych: ogranicznik z wyprzedzeniem, projekty filtrów, kaskada filtrów drugiego rzędu i ich podstawy matematyczne."

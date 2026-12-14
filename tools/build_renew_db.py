@@ -81,6 +81,7 @@ ALWAYS_SKIP_DIRS: frozenset[str] = frozenset(
     {
         ".rockbox",
         "ipod_control",
+        "renewos",
         "reprise",
         "revola",
         "system volume information",

@@ -4,6 +4,7 @@
 #include "osos.h"
 #include "directory.h"
 #include "package_io.h"
+#include "renew_layout.h"
 #include "../../rvx-sdk/rv_debug.h"
 #include "native/layout.h"
 #include "runtime.h"
@@ -65,10 +66,12 @@ static int build_path(Pkg *p, const char *name, int content, int folder,
     }
     path->volume = 0;
     unsigned len = 0;
-    return append(path->text, &len,
-                  content ? "/Reprise/" : "/Reprise/Data/Extensions/") &&
-           (content || (append(path->text, &len, p->id) &&
-                        (!*name || append(path->text, &len, "/")))) &&
+    if (content)
+        return append(path->text, &len, RENEW_ROOT "/") && append(path->text, &len, name);
+    if (p->system && cfw_string_equal(p->id, "renewos"))
+        return append(path->text, &len, RENEW_DATA "/") && append(path->text, &len, name);
+    return append(path->text, &len, RENEW_DATA "/Extensions/") &&
+           append(path->text, &len, p->id) && (!*name || append(path->text, &len, "/")) &&
            append(path->text, &len, name);
 }
 
@@ -132,7 +135,7 @@ int rvx_content_open(Pkg *p, const char *name, File **out)
 
 int rvx_firmware_open(Pkg *p, File **out)
 {
-    return out ? open_path(p, "/Reprise/Firmware/reprise.bin", 1, out) : BAD_ARGUMENT;
+    return out ? open_path(p, RENEW_FIRMWARE, 1, out) : BAD_ARGUMENT;
 }
 
 int rvx_file_read(Pkg *p, File *f, void *out, u32 bytes, u32 *got)
@@ -248,7 +251,7 @@ int rvx_open_entry(Pkg *p, const struct entry *e, File **out)
         return NOT_FOUND;
     }
     f->bounded = 1;
-    f->base = e->offset;
+    f->base = p->image_offset + e->offset;
     f->size = e->stored;
     if (rvx_file_seek(p, f, 0) == OK)
         return OK;
@@ -422,7 +425,7 @@ int rvx_provider(Pkg *p, const void *new_provider)
 
 /* The runtime's own bitmaps, payload/rvx/assets/<name>.png as menu masks,
  * lz-compressed behind a header and an entry table after the runtime image
- * in /Reprise/Firmware/reprise.bin, entry offsets relative to the trailer,
+ * in /RenewOS/Firmware/renewos.bin, entry offsets relative to the trailer,
  * then its text pools raw (text.c). Read while shown, like an extension's
  * optional asset; a theme's provider sees the bitmaps as the assets of the
  * owner "reprise". */
@@ -446,7 +449,7 @@ void *rvx_core_assets(struct entry *catalog, u32 *count)
 {
     struct osos_path path;
     void *f;
-    osos_path_init(&path, "/Reprise/Firmware/reprise.bin");
+    osos_path_init(&path, RENEW_FIRMWARE);
     if (osos_file_open(&path, 1, &f))
         return NULL;
     u32 runtime = CFW_PAYLOAD_FILE_OFFSET + (u32)(__payload_limit - __payload_start);

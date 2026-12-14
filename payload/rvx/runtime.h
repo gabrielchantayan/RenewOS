@@ -2,8 +2,8 @@
 #pragma once
 #include <stdint.h>
 
-/* Loads the runtime and starts the extensions; `preferences` is what
- * Preferences_LoadFile just filled. */
+/* Loads the RenewOS runtime. System services start before optional
+ * extensions; `preferences` is what Preferences_LoadFile just filled. */
 void cfw_rvx_boot(const void *preferences);
 void cfw_rvx_flush(void);
 void cfw_rvx_register_ui(void *bank);
@@ -11,7 +11,7 @@ void cfw_rvx_menu_row(void *list, uint32_t table, uint32_t item, const void *row
                       uint32_t bytes, uint32_t metadata);
 
 /* The runtime image after the resident payload's limit in
- * /Reprise/Firmware/reprise.bin:
+ * /RenewOS/Firmware/renewos.bin:
  * its stored bytes, the bytes it takes in memory, its 16-bit relocation
  * offsets and the FNV-1a hash of the stored bytes and the offsets. */
 struct rvx_trailer_spec {
@@ -46,11 +46,11 @@ int cfw_rvx_visible_property(unsigned menu, unsigned row, uint32_t type, int sel
                              uintptr_t *out);
 void cfw_rvx_toggle_row(unsigned menu, unsigned row);
 
-/* The id hash of the extension whose code the runtime entered directly (module
- * entry, unload, changed); 0 otherwise. The runtime keeps it current. */
+/* The id hash of the component whose code the runtime entered directly
+ * (entry, unload, changed); 0 otherwise. The runtime keeps it current. */
 extern uint32_t cfw_rvx_running;
-/* Fills `out` with the extension the crash is attributed to and returns 1; 0
- * when the runtime is down or no extension owns the running marker, the
+/* Fills `out` with the component the crash is attributed to and returns 1; 0
+ * when the runtime is down or no component owns the running marker, the
  * exception LR, a saved register or a stack word. */
 struct panic_frame;
 struct cfw_crash_owner;

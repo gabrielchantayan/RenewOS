@@ -1,0 +1,19 @@
+id = "eu-volume-limit"
+name = "EU Volume Limit"
+description = "Keeps Apple's volume policy by default. Optionally raise the EU-off ceiling after restart, without changing user limits, warnings or exposure protection."
+version = "0.2.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+category = "media"
+
+[[module]]
+name = "main"
+trigger = "always"
+
+[[asset]]
+name = "settings-eu-volume-limit"
+file = "assets/settings-eu-volume-limit.png"
+kind = "icon"

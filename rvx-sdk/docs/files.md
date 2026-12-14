@@ -1,10 +1,10 @@
 # Files
 
-Each extension has a data folder, `/Reprise/Data/Extensions/<id>/`. eApp games and apps keep their data in `/Reprise/Data/Games/gamedata_RW/<id>/` and `/Reprise/Data/Apps/appdata_RW/<id>/`. The calls on this page do not reach those folders. A file name is a path inside the data folder, such as `presets/rock.bin`. A name with a `..` step returns `RV_BAD_ARGUMENT`.
+Each extension has a data folder, `/RenewOS/Data/Extensions/<id>/`. eApp games and apps keep their data in `/RenewOS/Data/Games/gamedata_RW/<id>/` and `/RenewOS/Data/Apps/appdata_RW/<id>/`. The calls on this page do not reach those folders. A file name is a path inside the data folder, such as `presets/rock.bin`. A name with a `..` step returns `RV_BAD_ARGUMENT`.
 
-For files the listener copies onto the iPod, an extension names a content folder in its manifest, `content = "Themes"` (or a list). It then reads `/Reprise/Themes/` with `rv_content_open` and `rv_content_list`, using names such as `Themes/example.rvt`. Content folders are read-only and have one owner. A second extension naming the same folder fails to start and shows Conflict in Settings > Extensions.
+For files the listener copies onto the iPod, an extension names a content folder in its manifest, `content = "Themes"` (or a list). It then reads `/RenewOS/Themes/` with `rv_content_open` and `rv_content_list`, using names such as `Themes/example.rvt`. Content folders are read-only and have one owner. A second extension naming the same folder fails to start and shows Conflict in Settings > Extensions.
 
-`rv_firmware_open` opens the booted firmware, `/Reprise/Firmware/reprise.bin`, where themes read stock artwork. Handles from `rv_content_open`, `rv_firmware_open` and `rv_asset_open` ([Assets](assets.md)) work with `rv_file_read`, `rv_file_seek` and `rv_file_close`.
+`rv_firmware_open` opens the booted firmware, `/RenewOS/Firmware/renewos.bin`, where themes read stock artwork. Handles from `rv_content_open`, `rv_firmware_open` and `rv_asset_open` ([Assets](assets.md)) work with `rv_file_read`, `rv_file_seek` and `rv_file_close`.
 
 For anything else on the disk, use Apple's file functions in `osos-2.0.5.h`, such as `File_OpenLegacyPath` and `File_ReadLegacyHandle`.
 

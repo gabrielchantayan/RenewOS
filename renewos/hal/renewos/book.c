@@ -19,7 +19,7 @@ void book_close(void)
 {
     if (book.id < 0) return;
     release_chapters();
-    if (book.files) rv_free(g_self, book.files);
+    if (book.files) rv_free(renew_shell->owner, book.files);
     memset(&book, 0, sizeof book);
     book.id = -1;
 }

@@ -1,0 +1,15 @@
+usb_debug = "USB 调试"
+debugging = "调试"
+disk_mode = "磁盘模式"
+
+[caption]
+answers_debug_requests = "响应调试请求"
+ignores_debug_requests = "忽略调试请求"
+enters_disk_mode_on_usb = "连接 USB 时进入磁盘模式"
+never_enters_disk_mode = "从不进入磁盘模式"
+debugging_with_disk_mode = "调试时启用磁盘模式"
+debugging_without_disk_mode = "调试时不启用磁盘模式"
+
+["@manifest"]
+name = "USB 调试"
+description = "开发者工具。播放音乐时，电脑可通过 USB 查看 iPod 状态并控制 iPod。请在此工具的“设置”菜单中开启“调试”。"

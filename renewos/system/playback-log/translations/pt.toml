@@ -1,0 +1,72 @@
+playback_log = "Registo de reprodução"
+save_your_listening_history = "Guardar o histórico de reprodução"
+enabled = "Ativado"
+columns = "Colunas"
+last_column = "%s (manter um)"
+column_order = "Ordem das colunas"
+podcasts = "Podcasts"
+
+[format]
+label = "Formato"
+scrobbler = "Scrobbler"
+detailed = "Detalhado"
+both = "Ambos"
+
+[format_caption]
+scrobbler = "Registo do Scrobbler para Last.fm"
+detailed = "Relatório com colunas à escolha"
+both = "Registo do Scrobbler e relatório"
+
+[file_type]
+label = "Tipo de ficheiro"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Relatório separado por tabulações"
+csv = "Relatório separado por vírgulas"
+
+[order]
+moving = "A mover"
+reset = "Repor ordem"
+custom = "Ordem personalizada"
+standard = "Ordem padrão"
+
+[columns_caption]
+all = "Todas as colunas"
+one = "1 coluna"
+n = "%u colunas"
+
+[column]
+title = "Título"
+composer = "Compositor"
+genre = "Género"
+track_number = "Número da faixa"
+disc_number = "Número do disco"
+rating = "Classificação"
+length = "Duração"
+bit_rate = "Taxa de bits"
+sample_rate = "Taxa de amostragem"
+persistent_id = "ID persistente"
+start_time = "Hora de início"
+end_time = "Hora de fim"
+start_time_utc = "Início (UTC)"
+end_time_utc = "Fim (UTC)"
+time_zone = "Fuso horário"
+session = "Sessão"
+time_listened = "Tempo de escuta"
+percent_listened = "Percentagem ouvida"
+stop_position = "Posição de paragem"
+how_it_ended = "Motivo do fim"
+counted_as = "Contado como"
+play_count = "Reproduções"
+skip_count = "Saltos"
+shuffle = "Aleatório"
+repeat = "Repetir"
+queue_position = "Posição na fila"
+queue_length = "Tamanho da fila"
+row_version = "Versão da linha"
+
+["@manifest"]
+name = "Registo de reprodução"
+description = "Crie um registo do Scrobbler e relatórios detalhados do que ouve."

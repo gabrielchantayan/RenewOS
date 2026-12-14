@@ -1,0 +1,7 @@
+album_artists = "Albüm Sanatçıları"
+album_artists_in_music = "Müzik'te Albüm Sanatçıları"
+album_artists_in_main_menu = "Ana Menüde Albüm Sanatçıları"
+
+["@manifest"]
+name = "Albüm Sanatçıları"
+description = "Müzik'ten veya ana menüden arşivi albüm sanatçısına göre tarayın. Albüm sanatçısı yoksa sanatçı bilgisi kullanılır."

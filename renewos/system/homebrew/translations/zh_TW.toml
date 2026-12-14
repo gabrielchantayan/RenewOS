@@ -1,0 +1,10 @@
+apps = "應用程式"
+app_count_one = "%d 個應用程式"
+app_count = "%d 個應用程式"
+never_opened = "從未開啟"
+opened_once = "開啟過 1 次"
+opened_times = "開啟過 %d 次"
+
+["@manifest"]
+name = "自製程式"
+description = "從「附加功能」啟動 /RenewOS/Apps 和 /RenewOS/Games 中的應用程式和遊戲，無須 Apple 簽章。"

@@ -1,0 +1,72 @@
+playback_log = "Záznam přehrávání"
+save_your_listening_history = "Ukládat historii poslechu"
+enabled = "Zapnuto"
+columns = "Sloupce"
+last_column = "%s (ponechat jen jednu položku)"
+column_order = "Pořadí sloupců"
+podcasts = "Podcasty"
+
+[format]
+label = "Formát"
+scrobbler = "Scrobbler"
+detailed = "Podrobný"
+both = "Obojí"
+
+[format_caption]
+scrobbler = "Protokol poslechu pro Last.fm"
+detailed = "Přehled s vlastními sloupci"
+both = "Protokol poslechu a přehled"
+
+[file_type]
+label = "Typ souboru"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Přehled oddělený tabulátory"
+csv = "Přehled oddělený čárkami"
+
+[order]
+moving = "Přesouvání"
+reset = "Obnovit pořadí"
+custom = "Vlastní pořadí"
+standard = "Standardní pořadí"
+
+[columns_caption]
+all = "Všechny sloupce"
+one = "1 sloupec"
+n = "Sloupců: %u"
+
+[column]
+title = "Název"
+composer = "Skladatel"
+genre = "Žánr"
+track_number = "Číslo stopy"
+disc_number = "Číslo disku"
+rating = "Hodnocení"
+length = "Délka"
+bit_rate = "Datový tok"
+sample_rate = "Vzorkovací frekvence"
+persistent_id = "Trvalé ID"
+start_time = "Čas začátku"
+end_time = "Čas konce"
+start_time_utc = "Čas začátku (UTC)"
+end_time_utc = "Čas konce (UTC)"
+time_zone = "Časové pásmo"
+session = "Relace"
+time_listened = "Doba poslechu"
+percent_listened = "Procento poslechu"
+stop_position = "Místo zastavení"
+how_it_ended = "Způsob ukončení"
+counted_as = "Započteno jako"
+play_count = "Počet přehrání"
+skip_count = "Počet přeskočení"
+shuffle = "Náhodné pořadí"
+repeat = "Opakování"
+queue_position = "Pozice ve frontě"
+queue_length = "Délka fronty"
+row_version = "Verze řádku"
+
+["@manifest"]
+name = "Záznam přehrávání"
+description = "Ukládat protokol poslechu a podrobné přehledy přehrávaných položek."

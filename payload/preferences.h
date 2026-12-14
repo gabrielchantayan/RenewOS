@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-/* Names are volume-0 paths such as "iPod_Control\\Device\\CFWPreferences".
+/* Names are volume-0 paths such as "/RenewOS/Data/Settings/CFWPreferences".
  * Record validation belongs to the caller. Short transfers are failures. */
 enum cfw_preferences_read_result {
     CFW_PREFERENCES_IO_ERROR = -2,

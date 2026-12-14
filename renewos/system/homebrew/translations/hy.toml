@@ -1,0 +1,10 @@
+apps = "Հավելվածներ"
+app_count_one = "%d հավելված"
+app_count = "%d հավելված"
+never_opened = "Երբեք չի բացվել"
+opened_once = "Բացվել է մեկ անգամ"
+opened_times = "Բացվել է %d անգամ"
+
+["@manifest"]
+name = "Սիրողական ծրագրեր"
+description = "«Հավելումներ» բաժնից գործարկեք /RenewOS/Apps և /RenewOS/Games պանակների հավելվածներն ու խաղերն առանց Apple-ի ստորագրության։"

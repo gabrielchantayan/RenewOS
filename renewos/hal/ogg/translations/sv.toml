@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Ogg Vorbis och Opus"
+description = "Spela Vorbis och Opus i Ogg-filer i mono och stereo med stöd för spolning."

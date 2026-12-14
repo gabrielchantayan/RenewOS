@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Codec"
+description = "Reproduz ficheiros com as extensões destes formatos no leitor da Apple, com um analisador e um descodificador próprios, tal como a Apple faz com os seus formatos comprimidos."

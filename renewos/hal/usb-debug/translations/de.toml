@@ -1,0 +1,15 @@
+usb_debug = "USB-Debugging"
+debugging = "Debugging"
+disk_mode = "Festplattenmodus"
+
+[caption]
+answers_debug_requests = "Beantwortet Debug-Anfragen"
+ignores_debug_requests = "Ignoriert Debug-Anfragen"
+enters_disk_mode_on_usb = "Festplattenmodus bei USB-Verbindung"
+never_enters_disk_mode = "Nie in den Festplattenmodus wechseln"
+debugging_with_disk_mode = "Fehlersuche mit Festplattenmodus"
+debugging_without_disk_mode = "Fehlersuche ohne Festplattenmodus"
+
+["@manifest"]
+name = "USB-Debugging"
+description = "Entwicklerwerkzeug. Damit kann ein Computer den iPod über USB prüfen und steuern, während Musik läuft. Aktiviere „Fehlersuche“ in den Einstellungen des Werkzeugs."

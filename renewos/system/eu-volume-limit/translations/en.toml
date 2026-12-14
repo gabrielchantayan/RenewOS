@@ -1,0 +1,7 @@
+title = "EU Volume Range"
+range = "After Restart"
+stock = "Apple Limit"
+extend = "Raise EU-Off Limit"
+warning = "Hearing Loss Risk"
+risk = "High volume damages hearing."
+user_limit = "Your own limit still applies."

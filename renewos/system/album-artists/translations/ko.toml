@@ -1,0 +1,7 @@
+album_artists = "앨범 아티스트"
+album_artists_in_music = "음악에 앨범 아티스트 표시"
+album_artists_in_main_menu = "주 메뉴에 앨범 아티스트 표시"
+
+["@manifest"]
+name = "앨범 아티스트"
+description = "음악 또는 주 메뉴에서 앨범 아티스트별로 보관함을 탐색합니다. 앨범 아티스트가 없으면 아티스트를 사용합니다."

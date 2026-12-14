@@ -1,0 +1,21 @@
+id = "codec"
+name = "Codec"
+description = "Plays the files of the format extensions through its own parser and decoder in Apple's player, the way Apple plays its own compressed formats."
+version = "0.2.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+library = true
+exports = [
+    "codec_bind",
+    "codec_bind_checked",
+    "codec_unbind",
+    "codec_read",
+    "codec_file_size",
+]
+
+[[module]]
+name = "main"
+trigger = "always"

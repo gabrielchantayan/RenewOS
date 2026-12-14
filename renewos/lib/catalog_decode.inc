@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Streaming RGB565 image decoders and tag locators adapted from the GPL
- * renew_art.c in patches/extensions/renew-ui.patch. No Apple UI objects,
- * bitmap cache, or filename policy live here. */
+/* Streaming RGB565 image decoders and tag locators adapted from RenewOS's
+ * original GPL renew_art.c. No Apple UI objects, bitmap cache, or filename
+ * policy live here. */
 /* ---- Streaming reader over a file slice [base, base + len) ---- */
 
 /* Yield between complete units of work. Also bound malformed inputs that

@@ -152,10 +152,68 @@ static const char *city_name(const uint8_t *zone)
         /* 047c */ "Դարվին", "Հոբարտ", "Մելբուռն", "Պերթ",
         /* 0480 */ "Սիդնեյ",
     };
+    static const char *const vietnamese[] = {
+        /* 03b4 */ "Asunción", "Bogotá", "Brasília", "Buenos Aires",
+        /* 03b8 */ "Caracas", "Cayenne", "Georgetown", "Guatemala",
+        /* 03bc */ "Havana", "La Paz", "Lima", "Managua",
+        /* 03c0 */ "Thành phố Mexico", "Montevideo", "Panama", "Paramaribo",
+        /* 03c4 */ "Port-au-Prince", "Quito", "Recife", "Rio de Janeiro",
+        /* 03c8 */ "San José", "San Juan", "San Salvador", "Santiago",
+        /* 03cc */ "Santo Domingo", "São Paulo", "Tegucigalpa", "Guam",
+        /* 03d0 */ "Honolulu", "Nouméa", "Pago Pago", "Wellington",
+        /* 03d4 */ "Grytviken", "Ponta Delgada", "Reykjavík", "Amsterdam",
+        /* 03d8 */ "Athens", "Belgrade", "Berlin", "Brussels",
+        /* 03dc */ "Bucharest", "Budapest", "Cardiff", "Copenhagen",
+        /* 03e0 */ "Cork", "Dublin", "Edinburgh", "Genève",
+        /* 03e4 */ "Helsinki", "Istanbul", "Kyiv", "Lisbon",
+        /* 03e8 */ "Ljubljana", "Luân Đôn", "Madrid", "Moskva",
+        /* 03ec */ "Munich", "Oslo", "Paris", "Praha",
+        /* 03f0 */ "Roma", "Sofia", "Saint Petersburg", "Stockholm",
+        /* 03f4 */ "Viên", "Volgograd", "Warsaw", "Zagreb",
+        /* 03f8 */ "Zürich", "Accra", "Addis Ababa", "Algiers",
+        /* 03fc */ "Asmara", "Bamako", "Bangui", "Cairo",
+        /* 0400 */ "Cape Town", "Conakry", "Dakar", "Dar es Salaam",
+        /* 0404 */ "Djibouti", "Douala", "Freetown", "Harare",
+        /* 0408 */ "Kampala", "Khartoum", "Kinshasa", "Lagos",
+        /* 040c */ "Luanda", "Lusaka", "Maputo", "Mogadishu",
+        /* 0410 */ "Monrovia", "Nairobi", "N'Djamena", "Nouakchott",
+        /* 0414 */ "Ouagadougou", "Rabat", "Tripoli", "Tunis",
+        /* 0418 */ "Adak", "Anchorage", "Atlanta", "Austin",
+        /* 041c */ "Boston", "Calgary", "California", "Chicago",
+        /* 0420 */ "Columbus", "Cupertino", "Dallas", "Des Moines",
+        /* 0424 */ "Denver", "Detroit", "Halifax", "Indianapolis",
+        /* 0428 */ "Knoxville", "Los Angeles", "Manchester", "Memphis",
+        /* 042c */ "Miami", "Minneapolis", "Montréal", "New York",
+        /* 0430 */ "Nuuk", "Ottawa", "Philadelphia", "Phoenix",
+        /* 0434 */ "Portland", "Regina", "Salt Lake City", "San Diego",
+        /* 0438 */ "San Francisco", "Seattle", "St. John's", "St. Louis",
+        /* 043c */ "Toronto", "Vancouver", "Washington", "Winnipeg",
+        /* 0440 */ "Abu Dhabi", "Amman", "Anadyr", "Ankara",
+        /* 0444 */ "Antananarivo", "Baghdad", "Bangkok", "Bắc Kinh",
+        /* 0448 */ "Beirut", "Quảng Châu", "Chennai", "Colombo",
+        /* 044c */ "Dhaka", "Damascus", "Doha", "Hà Nội",
+        /* 0450 */ "Hồng Kông", "Islamabad", "Jakarta", "Jerusalem",
+        /* 0454 */ "Kabul", "Kathmandu", "Kolkata", "Krasnoyarsk",
+        /* 0458 */ "Kuala Lumpur", "Kuwait", "Magadan", "Malé",
+        /* 045c */ "Manama", "Manila", "Mecca", "Mumbai",
+        /* 0460 */ "Muscat", "New Delhi", "Novosibirsk", "Omsk",
+        /* 0464 */ "Osaka", "Phnom Penh", "Port Louis", "Bình Nhưỡng",
+        /* 0468 */ "Yangon", "Riyadh", "Sana'a", "Seoul",
+        /* 046c */ "Thượng Hải", "Singapore", "Đài Bắc", "Tashkent",
+        /* 0470 */ "Tehran", "Thành phố Hồ Chí Minh", "Thiên Tân", "Tokyo",
+        /* 0474 */ "Ulaanbaatar", "Victoria", "Vladivostok", "Yakutsk",
+        /* 0478 */ "Yekaterinburg", "Adelaide", "Brisbane", "Canberra",
+        /* 047c */ "Darwin", "Hobart", "Melbourne", "Perth",
+        /* 0480 */ "Sydney",
+    };
     _Static_assert(sizeof armenian / sizeof *armenian == TimeZone_Count, "Armenian city names");
+    _Static_assert(sizeof vietnamese / sizeof *vietnamese == TimeZone_Count, "Vietnamese city names");
     uint32_t id = RV_FIELD(zone, TimeZone_city_name, uint32_t);
-    return ui_locale_armenian() ? armenian[id - 0x0dad03b4] :
-                                 ResourceService_GetString(UI_GetResourceService(), id);
+    switch (ui_locale_custom()) {
+    case UI_ARMENIAN: return armenian[id - 0x0dad03b4];
+    case UI_VIETNAMESE: return vietnamese[id - 0x0dad03b4];
+    default: return ResourceService_GetString(UI_GetResourceService(), id);
+    }
 }
 
 static const uint8_t *local_zone(void)

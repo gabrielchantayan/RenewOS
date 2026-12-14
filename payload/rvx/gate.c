@@ -4,6 +4,7 @@
 #include "native/layout.h"
 #include "osos.h"
 #include "patch.h"
+#include "../renew_layout.h"
 
 extern const unsigned char __payload_limit[], __payload_start[];
 extern void cfw_rvx_sync(const void *, const void *);
@@ -78,7 +79,7 @@ void cfw_rvx_boot(const void *preferences)
         return;
     started = 1;
     struct osos_path path;
-    osos_path_init(&path, "/Reprise/Firmware/reprise.bin");
+    osos_path_init(&path, RENEW_FIRMWARE);
     void *file;
     if (osos_file_open(&path, 1, &file))
         return;

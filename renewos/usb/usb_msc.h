@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* USB 2.0 identity: keep Apple VID/PID 0x05ac:0x1261 so `reprise debug`
+/* USB 2.0 identity: keep Apple VID/PID 0x05ac:0x1261 so `renewos debug`
  * keeps finding the device on EP0 while exposing a pure MSC BOT interface. */
 #define RENEW_USB_VID                 0x05ACu
 #define RENEW_USB_PID                 0x1261u

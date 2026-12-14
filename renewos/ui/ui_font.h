@@ -4,11 +4,12 @@
 #include <stdint.h>
 #include "ui_draw.h"
 
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
 #include "rv_api.h"
+#include "renew_system.h"
 /* Acquire the atlas before drawing the canvas, release it on close. */
-int ui_font_open(rv_extension_handle self);
-void ui_font_close(rv_extension_handle self);
+int ui_font_open(renew_owner self);
+void ui_font_close(renew_owner self);
 #endif
 
 typedef enum {

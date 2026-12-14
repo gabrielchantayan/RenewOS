@@ -1,0 +1,18 @@
+id = "flac"
+name = "FLAC"
+description = "Play FLAC files: lossless, mono and stereo, up to 32-bit at 192 kHz, with seeking."
+version = "0.1.0"
+author = "RepriseOS contributors"
+note = "Ported from Rockbox"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+category = "codecs"
+
+[libraries]
+required = ["codec"]
+
+[[module]]
+name = "main"
+trigger = "always"

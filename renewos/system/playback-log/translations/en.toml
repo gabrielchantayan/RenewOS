@@ -1,0 +1,68 @@
+playback_log = "Playback Log"
+save_your_listening_history = "Save Your Listening History"
+enabled = "Enabled"
+columns = "Columns"
+last_column = "%s (keep one)"
+column_order = "Column Order"
+podcasts = "Podcasts"
+
+[format]
+label = "Format"
+scrobbler = "Scrobbler"
+detailed = "Detailed"
+both = "Both"
+
+[format_caption]
+scrobbler = "Scrobbler Log for Last.fm"
+detailed = "Report with Your Columns"
+both = "Scrobbler Log and Report"
+
+[file_type]
+label = "File Type"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Tab-Separated Report"
+csv = "Comma-Separated Report"
+
+[order]
+moving = "Moving"
+reset = "Reset Order"
+custom = "Custom Order"
+standard = "Standard Order"
+
+[columns_caption]
+all = "All Columns"
+one = "1 Column"
+n = "%u Columns"
+
+[column]
+title = "Title"
+composer = "Composer"
+genre = "Genre"
+track_number = "Track Number"
+disc_number = "Disc Number"
+rating = "Rating"
+length = "Length"
+bit_rate = "Bit Rate"
+sample_rate = "Sample Rate"
+persistent_id = "Persistent ID"
+start_time = "Start Time"
+end_time = "End Time"
+start_time_utc = "Start Time (UTC)"
+end_time_utc = "End Time (UTC)"
+time_zone = "Time Zone"
+session = "Session"
+time_listened = "Time Listened"
+percent_listened = "Percent Listened"
+stop_position = "Stop Position"
+how_it_ended = "How It Ended"
+counted_as = "Counted As"
+play_count = "Play Count"
+skip_count = "Skip Count"
+shuffle = "Shuffle"
+repeat = "Repeat"
+queue_position = "Queue Position"
+queue_length = "Queue Length"
+row_version = "Row Version"

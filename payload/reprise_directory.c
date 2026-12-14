@@ -4,6 +4,7 @@
 
 #include "native/bindings.h"
 #include "patch.h"
+#include "renew_layout.h"
 #include "rvx/shared_path.h"
 #include "../rvx-sdk/osos-2.0.5.h"
 
@@ -22,7 +23,7 @@ struct position {
     uint32_t start, sector, slot;
 };
 
-static struct position reprise;
+static struct position system_root;
 static uint32_t generation, changes_in_progress;
 extern uint32_t cfw_rvx_lock(void);
 extern void cfw_rvx_unlock(uint32_t);
@@ -35,13 +36,11 @@ typedef struct directory_ref *(*lookup_fn)(void *, struct directory_ref *, const
                                            void *, unsigned, uint32_t);
 typedef void (*release_fn)(struct directory_ref *);
 
-static int reprise_name(const char *name)
+static int system_root_name(const char *name)
 {
-    const char *lower = "reprise";
-    while (*lower) {
-        if (((unsigned char)*name++ | 32) != (unsigned)*lower++)
+    for (const char *root = &RENEW_ROOT[1]; *root; root++)
+        if (shared_ascii_lower((uint8_t)*name++) != shared_ascii_lower((uint8_t)*root))
             return 0;
-    }
     return !*name;
 }
 
@@ -127,11 +126,11 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
                 ((release_fn)OSOS_FAT_RELEASE_DIRECTORY)(match);
         }
     }
-    if (cursor || !parent->root || !reprise_name(name))
+    if (cursor || !parent->root || !system_root_name(name))
         return lookup(cursor, parent, name, work, mode, UINT32_MAX);
 
     uint32_t irq = cfw_rvx_lock();
-    struct position saved = reprise;
+    struct position saved = system_root;
     uint32_t epoch = generation;
     cfw_rvx_unlock(irq);
 
@@ -141,7 +140,7 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
         int valid = epoch == generation && is_directory(ref) &&
                     ref->sector == saved.sector && ref->slot == saved.slot;
         if (!valid && epoch == generation)
-            reprise.volume = NULL;
+            system_root.volume = NULL;
         cfw_rvx_unlock(irq);
         if (valid)
             return ref;
@@ -154,7 +153,7 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
         uint32_t start = ref->entry->long_slots ? ref->entry->long_sector : ref->sector;
         irq = cfw_rvx_lock();
         if (epoch == generation && !changes_in_progress && start)
-            reprise = (struct position){parent->volume, start, ref->sector, ref->slot};
+            system_root = (struct position){parent->volume, start, ref->sector, ref->slot};
         cfw_rvx_unlock(irq);
     }
     return ref;
@@ -165,7 +164,7 @@ PATCH_ARM struct directory_ref *cfw_reprise_lookup(void *cursor,
 static void begin_change(void)
 {
     uint32_t irq = cfw_rvx_lock();
-    reprise.volume = NULL;
+    system_root.volume = NULL;
     if (active_scan) {
         active_scan->stale = 1;
         active_scan = NULL;

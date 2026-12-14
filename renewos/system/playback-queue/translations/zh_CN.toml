@@ -1,0 +1,23 @@
+up_next = "待播列表"
+play_next = "下一首播放"
+play_last = "最后播放"
+clear_up_next = "清空待播列表"
+no_upcoming_items = "没有待播项目"
+remove = "移除"
+file_info = "文件信息"
+up_next_in_music = "在“音乐”中显示待播列表"
+up_next_in_main_menu = "在主菜单中显示待播列表"
+
+[clear]
+label = "清空"
+question = "清空待播列表？"
+detail = "将从队列中移除当前播放项目之后的所有项目。"
+
+[browse]
+album = "浏览专辑"
+artist = "浏览艺人"
+compilation = "浏览合辑"
+
+["@manifest"]
+name = "播放队列"
+description = "使用“下一首播放”或“最后播放”将歌曲、专辑、艺人的作品或播客单集加入队列。可随时查看和编辑队列中的项目。"

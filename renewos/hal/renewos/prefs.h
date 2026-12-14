@@ -11,9 +11,11 @@ enum {
     KEY_SHORTCUTS = 6,
     /* 7 was the idle artwork cursor. Startup now checks every album. */
     KEY_MENUS = 8,
+    /* Low 16 bits: Classic language when the override was chosen.
+     * Bit 16 selects Vietnamese; legacy Armenian values have it clear. */
     KEY_ARMENIAN_BASE = 9,
     KEY_VOLUME = 10,
-    KEY_SORTING = 12,
+    /* 12 was the shell-only sorting fallback. */
     KEY_REDUCE_MOTION = 13,
     KEY_RETURN_DELAY = 14,
     KEY_SCHEDULE = 15,

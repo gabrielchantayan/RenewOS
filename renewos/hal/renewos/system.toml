@@ -1,0 +1,23 @@
+id = "renewos"
+name = "RenewOS"
+description = "RenewOS system shell, zero-copy RDB1 library, and non-blocking artwork worker."
+version = "1.0.0"
+author = "RenewOS"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.19"
+category = "system"
+
+[[module]]
+name = "main"
+trigger = "always"
+
+[[module]]
+name = "cjk"
+trigger = "manual"
+preload = "never"
+
+[[asset]]
+name = "scenery"
+file = "build/scenery.bin"
+compress = false

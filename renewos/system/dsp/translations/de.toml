@@ -1,0 +1,3 @@
+["@manifest"]
+name = "DSP"
+description = "Gemeinsame Signalverarbeitung der Audioeffekte: vorausschauender Begrenzer, Filterentwürfe, Biquad-Kaskade und die mathematischen Grundlagen."

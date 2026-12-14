@@ -23,7 +23,7 @@ manifest.toml:
                                  # Libraries: one module, no sites or content, nothing
                                  # required, loaded while an extension that lists it is
     note = "Adapted from X"      # optional: one line under the version, shown to listeners
-    content = "Themes"           # optional: a folder under /Reprise/ the extension reads, or a
+    content = "Themes"           # optional: a folder under /RenewOS/ the extension reads, or a
                                  # list of them; [A-Z][a-z0-9]{1,15}. One owner per folder: a
                                  # second enabled extension naming it does not load
     exports = ["dsp_biquad"]     # the functions a library offers, by C name; rvx-pack reads
@@ -43,7 +43,7 @@ manifest.toml:
     trigger = "screen"           # loaded while one of its screens is on the stack
     screens = ["editor"]         # ids of the extension's screens
     preload = "optional"         # always loads with main; optional and never load
-                                 # on their trigger in RepriseOS; not for main
+                                 # on their trigger in RenewOS; not for main
 
     [[site]]                     # a raw hook site, bound as RV_RAW_SITE(0)
     name = "coverflow_clear"     # a label for the site
@@ -154,7 +154,15 @@ FILE_UNSAFE = re.compile(r"[\s$#:%;\\|*?\[\]()]")
 REPOSITORY_PATTERN = re.compile(r"https://[!-~]{1,159}")
 CONTENT_PATTERN = re.compile(r"[A-Z][a-z0-9]{1,15}")
 # The core's folders; the pattern fixes the case, so an exact match covers FAT's.
-CONTENT_RESERVED = {"Extensions", "Data", "Settings", "Firmware", "Crashes"}
+CONTENT_RESERVED = {
+    "Extensions",
+    "Data",
+    "Settings",
+    "Firmware",
+    "Crashes",
+    "System",
+    "Previous",
+}
 MAX_CONTENT = 4
 MAX_LIBRARIES = 4
 LIBRARIES_KEYS = {"required", "optional"}

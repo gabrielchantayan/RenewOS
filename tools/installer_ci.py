@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Prepare the pinned desktop app and collect one signed installer per target."""
+"""Prepare the in-tree desktop app and collect one signed installer per target."""
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -12,12 +13,12 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from build_renew_installer import stage_resources
-from renew_acceptance import sha256
-from renew_sources import ROOT, stage
-from version import RENEW_VERSION, bundle_version
+from build_renew_installer import PUBLIC_RESOURCE, stage_resources
+from export_bundle import release_version
+from renew_acceptance import release_artifacts, sha256
+from renew_sources import ROOT
 
-SOURCE = ROOT / ".build/installer-ci"
+SOURCE = ROOT / "installer"
 FIRMWARE = "renewos-classic.zip"
 # Paths relative to Cargo's release directory; do not publish intermediate binaries.
 BUNDLES = {
@@ -47,10 +48,23 @@ INSTALLERS = {
 INSTALLERS.update(PREFIX + suffix + ".sig" for suffix in UPDATES)
 
 
-def release_version(tag):
-    if not tag.startswith("v") or not RENEW_VERSION.fullmatch(tag[1:]):
-        raise ValueError("Installer builds require a vVERSION.HOTFIX tag")
-    return bundle_version(tag[1:])
+def verify_package(archive, tag, *, signed):
+    manifest = json.loads(archive.read("manifest.json"))
+    release_artifacts(manifest, tag)
+    expected = {"manifest.json", *(f"{key}.blob" for key in manifest["assets"])}
+    if signed:
+        expected.add("manifest.json.sig")
+    if len(archive.infolist()) != len(expected) or set(archive.namelist()) != expected:
+        raise ValueError("Unexpected, duplicate or missing installer files")
+    if signed and archive.getinfo("manifest.json.sig").file_size != 64:
+        raise ValueError("Expected the signed RenewOS package for this tag")
+    for digest, asset in manifest["assets"].items():
+        with archive.open(f"{digest}.blob") as stream:
+            if (
+                archive.getinfo(stream.name).file_size != asset["bytes"]
+                or hashlib.file_digest(stream, "sha256").hexdigest() != digest
+            ):
+                raise ValueError(f"Installer contains a corrupt asset: {digest}")
 
 
 def prepare(package, digest, tag, pubkey, target):
@@ -58,18 +72,11 @@ def prepare(package, digest, tag, pubkey, target):
     if not pubkey.strip() or sha256(package) != digest:
         raise ValueError("Missing updater public key or mismatched firmware ZIP")
     with zipfile.ZipFile(package) as archive:
-        manifest = json.loads(archive.read("manifest.json"))
-        if (
-            manifest["version"] != version
-            or manifest["purpose"] != "release"
-            or "renewos_assets" not in manifest["components"]
-            or len(archive.read("manifest.json.sig")) != 64
-        ):
-            raise ValueError("Expected the signed RenewOS package for this tag")
-    source = stage("installer", SOURCE)
+        verify_package(archive, tag, signed=True)
+    source = SOURCE
     env, _ = stage_resources(source, package, False)
     tauri = source / "src-tauri"
-    # Keep the pinned app, Cargo lock and update feed on the same SemVer value.
+    # Keep the app, Cargo lock and update feed on the same SemVer value.
     frontend = source / "package.json"
     project = json.loads(frontend.read_text())
     old = project["version"]
@@ -87,9 +94,11 @@ def prepare(package, digest, tag, pubkey, target):
     config = json.loads(path.read_text())
     config["version"] = version
     config["bundle"]["createUpdaterArtifacts"] = True
-    if target.endswith("windows-msvc"):
-        # Both NSIS and portable executables include the firmware at compile time.
-        config["bundle"]["resources"] = []
+    # Both Windows installers embed the ZIP at compile time. Never glob local
+    # resources: a private development build may have left unrelated inputs.
+    config["bundle"]["resources"] = (
+        [] if target.endswith("windows-msvc") else [PUBLIC_RESOURCE]
+    )
     config.setdefault("plugins", {})["updater"] = {
         "pubkey": pubkey.strip(),
         "windows": {"installMode": "passive"},

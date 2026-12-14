@@ -6,17 +6,15 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from renew_sources import ROOT, stage_native_flac
+from renew_sources import ROOT, SYSTEM
 
 
 class NativeFlacTests(unittest.TestCase):
     def test_framing_seeking_and_pcm(self):
-        # Compile the shipping patch stack, never the last UI build's sources.
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
-            source = stage_native_flac(work / "source") / "extensions"
-            codec = source / "codec"
-            flac = source / "flac"
+            codec = SYSTEM / "codec"
+            flac = SYSTEM / "flac"
             decoder = flac / "libffmpegFLAC"
             with (work / "crc16-table.h").open("wb") as table:
                 subprocess.run(

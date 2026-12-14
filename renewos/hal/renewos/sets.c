@@ -7,7 +7,7 @@
 #include "../../../payload/usb_mode.h"
 
 /* RPL1, little endian. The only mutable files are two alternating directories
- * in RenewOS's RVX data folder. Each names immutable, CRC-checked streams of
+ * in /RenewOS/Data. Each names immutable, CRC-checked streams of
  * absolute NUL-terminated UTF-8 paths, one per occurrence. A stream stays
  * alive through the next commit so the older directory remains usable.
  * Keep in sync with tools/renew_playlists.py. */
@@ -30,8 +30,8 @@ static uint16_t *order;
 
 static void release_tracks(void)
 {
-    if (paths) rv_free(g_self, paths);
-    if (order) rv_free(g_self, order);
+    if (paths) rv_free(renew_shell->owner, paths);
+    if (order) rv_free(renew_shell->owner, order);
     paths = NULL;
     order = NULL;
 }
@@ -39,7 +39,7 @@ static void release_tracks(void)
 static void dispose(void)
 {
     release_tracks();
-    if (library) rv_free(g_self, library);
+    if (library) rv_free(renew_shell->owner, library);
     library = NULL;
 }
 
@@ -55,7 +55,7 @@ static int read_bytes(struct rv_file *f, void *data, unsigned n)
     uint8_t *p = data;
     while (n) {
         uint32_t got;
-        if (rv_file_read(g_self, f, p, n, &got) != RV_OK) return -1;
+        if (rv_file_read(renew_shell->owner, f, p, n, &got) != RV_OK) return -1;
         if (!got) return 0;
         n -= got;
         p += got;
@@ -98,7 +98,7 @@ static int read_slot(struct rv_file *f, unsigned slot, struct directory **out)
     if (h.magic != MAGIC || !h.generation || (h.generation & 1u) != slot || h.count > UINT16_MAX)
         return 0;
     unsigned n = h.count * sizeof(struct playlist);
-    struct directory *d = rv_alloc(g_self, sizeof h + n);
+    struct directory *d = rv_alloc(renew_shell->owner, sizeof h + n);
     if (!d) return -1;
     *d = h;
     d->crc = 0;
@@ -109,10 +109,10 @@ static int read_slot(struct rv_file *f, unsigned slot, struct directory **out)
         if (tail || rdb_crc32(d, sizeof h + n) != h.crc || !valid(d)) status = tail < 0 ? -1 : 0;
     }
     if (status == 1 && (!*out || d->generation > (*out)->generation)) {
-        if (*out) rv_free(g_self, *out);
+        if (*out) rv_free(renew_shell->owner, *out);
         d->crc = h.crc;
         *out = d;
-    } else rv_free(g_self, d);
+    } else rv_free(renew_shell->owner, d);
     return status;
 }
 
@@ -120,25 +120,25 @@ static struct directory *load(void)
 {
     struct directory *d = NULL;
     unsigned present = 0;
-    if (!cfw_disk_idle() || rv_folder_list(g_self, "", found, &present) != RV_OK) return NULL;
+    if (!cfw_disk_idle() || rv_folder_list(renew_shell->owner, "", found, &present) != RV_OK) return NULL;
     for (unsigned i = 0; i < 2; ++i) {
         struct rv_file *f;
-        int status = rv_file_open(g_self, slots[i], RV_FILE_READ, &f);
+        int status = rv_file_open(renew_shell->owner, slots[i], RV_FILE_READ, &f);
         if (status == RV_NOT_FOUND && !(present & (1u << i))) continue;
         if (status != RV_OK) goto error;
         present |= 1u << i;
         status = read_slot(f, i, &d);
-        rv_file_close(g_self, f);
+        rv_file_close(renew_shell->owner, f);
         if (status < 0) goto error;
     }
-    if (!present) d = rv_alloc(g_self, sizeof *d); /* zeroed, generation 0 */
+    if (!present) d = rv_alloc(renew_shell->owner, sizeof *d); /* zeroed, generation 0 */
     return d;
 error:
-    if (d) rv_free(g_self, d);
+    if (d) rv_free(renew_shell->owner, d);
     return NULL;
 }
 
-/* The RVX close call has no result. Reopen and check all bytes, not just the
+/* The file close call has no result. Reopen and check all bytes, not just the
  * header, before referencing a new stream or releasing a retired one. */
 static int publish(const char *file, const void *data, unsigned n)
 {
@@ -146,11 +146,11 @@ static int publish(const char *file, const void *data, unsigned n)
     if (!cfw_disk_idle()) return 0;
     /* RV_FILE_WRITE doesn't truncate. Only a new token or the *inactive*
      * directory is passed here, never a file needed by the active one. */
-    rv_file_delete(g_self, file);
-    if (rv_file_open(g_self, file, RV_FILE_WRITE, &f) != RV_OK) return 0;
-    int ok = rv_file_write(g_self, f, data, n) == RV_OK;
-    rv_file_close(g_self, f);
-    if (!ok || rv_file_open(g_self, file, RV_FILE_READ, &f) != RV_OK) return 0;
+    rv_file_delete(renew_shell->owner, file);
+    if (rv_file_open(renew_shell->owner, file, RV_FILE_WRITE, &f) != RV_OK) return 0;
+    int ok = rv_file_write(renew_shell->owner, f, data, n) == RV_OK;
+    rv_file_close(renew_shell->owner, f);
+    if (!ok || rv_file_open(renew_shell->owner, file, RV_FILE_READ, &f) != RV_OK) return 0;
     const uint8_t *src = data;
     uint8_t buf[512];
     while (n) {
@@ -160,7 +160,7 @@ static int publish(const char *file, const void *data, unsigned n)
         n -= part;
     }
     ok = !n && eof(f);
-    rv_file_close(g_self, f);
+    rv_file_close(renew_shell->owner, f);
     return ok;
 }
 
@@ -173,10 +173,10 @@ static int commit(unsigned at, unsigned dest, struct playlist *change, int rewri
     struct directory *disk = load();
     if (!disk) return 0;
     int current = disk->generation == library->generation && disk->crc == library->crc;
-    rv_free(g_self, disk);
+    rv_free(renew_shell->owner, disk);
     if (!current) return 0;
     unsigned n = sizeof *library + count * sizeof *change;
-    struct directory *next = rv_alloc(g_self, n);
+    struct directory *next = rv_alloc(renew_shell->owner, n);
     if (!next) return 0;
     next->magic = MAGIC;
     next->generation = library->generation + 1;
@@ -189,7 +189,7 @@ static int commit(unsigned at, unsigned dest, struct playlist *change, int rewri
         if (change->count) {
             filename(file, change->token);
             if (!publish(file, paths, change->bytes)) {
-                if (cfw_disk_idle()) rv_file_delete(g_self, file);
+                if (cfw_disk_idle()) rv_file_delete(renew_shell->owner, file);
                 goto fail;
             }
         }
@@ -210,18 +210,18 @@ static int commit(unsigned at, unsigned dest, struct playlist *change, int rewri
     if (!publish(slot, next, n)) {
         /* No backup exists on first use. Don't strand a torn first write
          * that would make the next open look like two corrupt directories. */
-        if (!library->generation && cfw_disk_idle()) rv_file_delete(g_self, slot);
+        if (!library->generation && cfw_disk_idle()) rv_file_delete(renew_shell->owner, slot);
         goto fail;
     }
     if (library->retired && cfw_disk_idle()) {
         filename(file, library->retired);
-        rv_file_delete(g_self, file);
+        rv_file_delete(renew_shell->owner, file);
     }
-    rv_free(g_self, library);
+    rv_free(renew_shell->owner, library);
     library = next;
     return 1;
 fail:
-    rv_free(g_self, next);
+    rv_free(renew_shell->owner, next);
     return 0;
 }
 
@@ -232,13 +232,13 @@ static int open_tracks(const struct playlist *s, int resolve)
     char name[24];
     filename(name, s->token);
     struct rv_file *f;
-    paths = rv_alloc(g_self, s->bytes);
-    if (!paths || !cfw_disk_idle() || rv_file_open(g_self, name, RV_FILE_READ, &f) != RV_OK) goto fail;
+    paths = rv_alloc(renew_shell->owner, s->bytes);
+    if (!paths || !cfw_disk_idle() || rv_file_open(renew_shell->owner, name, RV_FILE_READ, &f) != RV_OK) goto fail;
     int ok = read_bytes(f, paths, s->bytes) == 1 && eof(f);
-    rv_file_close(g_self, f);
+    rv_file_close(renew_shell->owner, f);
     if (!ok || rdb_crc32(paths, s->bytes) != s->crc) goto fail;
     if (resolve) {
-        order = rv_alloc(g_self, s->count * sizeof *order);
+        order = rv_alloc(renew_shell->owner, s->count * sizeof *order);
         if (!order) goto fail;
     }
     const char *p = paths, *end = p + s->bytes;
@@ -280,13 +280,13 @@ static int append(struct playlist *s, int id, int keep_order)
         if (len < 2 || len > 257) return 0;
         bytes += len + 1;
     }
-    char *data = rv_alloc(g_self, bytes);
+    char *data = rv_alloc(renew_shell->owner, bytes);
     if (!data) return 0;
     uint16_t *ids = NULL;
     if (keep_order) {
-        ids = rv_alloc(g_self, (s->count + count) * sizeof *ids);
+        ids = rv_alloc(renew_shell->owner, (s->count + count) * sizeof *ids);
         if (!ids) {
-            rv_free(g_self, data);
+            rv_free(renew_shell->owner, data);
             return 0;
         }
         if (s->count) memcpy(ids, order, s->count * sizeof *ids);

@@ -1,0 +1,10 @@
+apps = "Приложения"
+app_count_one = "%d приложение"
+app_count = "Приложений: %d"
+never_opened = "Нет запусков"
+opened_once = "Один запуск"
+opened_times = "Запусков: %d"
+
+["@manifest"]
+name = "Неофициальные приложения"
+description = "Запуск приложений и игр из /RenewOS/Apps и /RenewOS/Games без подписи Apple через раздел «Дополнения»."

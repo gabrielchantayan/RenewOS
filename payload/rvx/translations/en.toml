@@ -7,17 +7,17 @@
 reload_library_question = "Reload the music library?"
 reloading_media_library = "Reloading Media Library"
 
-# Settings > CFW Info; the version and build lines are made by the build
-cfw_info = "CFW Info"
+# Settings > RenewOS Info; the version and build lines are made by the build
+cfw_info = "RenewOS Info"
 
 [info]
 about = "Custom firmware for iPod."
-project = "Project:\nhttps://github.com/lgreitis/osos-lab"
-issues = "Report issues:\nhttps://github.com/lgreitis/osos-lab/issues"
+project = "Project:\nhttps://github.com/gabrielchantayan/RenewOS"
+issues = "Report issues:\nhttps://github.com/gabrielchantayan/RenewOS/issues"
 back_up = "Back up your data before installing or updating."
 warranty = "Provided \"as is\", without warranty of any kind."
 credits = "Credits"
-contributors = "RepriseOS contributors:\nlgreitis\nalexballvideos-netizen\nRaduTek\nSwimming33\nbrilliant-alien\nkayboll"
+contributors = "RenewOS by gabrielchantayan\nBased on RepriseOS by:\nlgreitis\nalexballvideos-netizen\nRaduTek\nSwimming33\nbrilliant-alien\nkayboll"
 rockbox = "Rockbox contributors - bootloader, dual-boot installer, hardware drivers.\nhttps://github.com/Rockbox/rockbox"
 wind3x = "wInd3x by Serge \"q3k\" Bazanski - BootROM exploit and DFU tooling, including code ported from Go to Rust.\nhttps://github.com/freemyipod/wInd3x"
 giek = "giek2000 - iPod firmware research and inspiration for RepriseOS.\nhttps://github.com/giek2000/ipod-classic-firmware-research"
@@ -66,3 +66,8 @@ connected = "USB Connected"
 inactive = "Inactive"
 debug_only = "Debug Only"
 debug_storage = "Debug & Disk"
+
+[system]
+ready = "System services: running"
+failed = "System services: startup failed"
+inactive = "System services: not loaded"

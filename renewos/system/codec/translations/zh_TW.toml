@@ -1,0 +1,3 @@
+["@manifest"]
+name = "編解碼器"
+description = "在 Apple 播放器中，使用專屬的解析器和解碼器播放新增格式的檔案，方式與 Apple 播放自家壓縮格式相同。"

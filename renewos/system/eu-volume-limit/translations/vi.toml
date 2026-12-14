@@ -1,0 +1,11 @@
+title = "Dải âm lượng EU"
+range = "Sau khi khởi động lại"
+stock = "Giới hạn của Apple"
+extend = "Nâng mức trần khi tắt giới hạn EU"
+warning = "Nguy cơ suy giảm thính lực"
+risk = "Âm lượng cao gây hại cho thính lực."
+user_limit = "Giới hạn bạn đặt vẫn có hiệu lực."
+
+["@manifest"]
+name = "Giới hạn âm lượng EU"
+description = "Mặc định giữ chính sách âm lượng của Apple. Khi tắt giới hạn EU, bạn có thể nâng mức trần sau khi khởi động lại mà không thay đổi giới hạn đã đặt, cảnh báo hay cơ chế bảo vệ khi tiếp xúc với âm thanh lớn."

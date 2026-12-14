@@ -1,0 +1,10 @@
+apps = "Ứng dụng"
+app_count_one = "%d ứng dụng"
+app_count = "%d ứng dụng"
+never_opened = "Chưa mở lần nào"
+opened_once = "Đã mở 1 lần"
+opened_times = "Đã mở %d lần"
+
+["@manifest"]
+name = "Ứng dụng tự phát triển"
+description = "Chạy ứng dụng và trò chơi từ /RenewOS/Apps và /RenewOS/Games trong mục Tiện ích mà không cần chữ ký của Apple."

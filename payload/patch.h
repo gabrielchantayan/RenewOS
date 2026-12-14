@@ -21,7 +21,7 @@ _Static_assert(sizeof(struct cfw_patch) == 84, "Patch metadata layout changed");
         __attribute__((used, section(".cfw.patch"), aligned(4))) = {                   \
             kind, address, expected, extra, value, symbol}
 
-/* Runtime raw hooks must leave every RepriseOS patch alone, including both jump words. */
+/* Runtime raw hooks must leave every RenewOS patch alone, including both jump words. */
 #define PATCH_WRITE(kind, address, expected, extra, value, symbol)                     \
     static const uint32_t PATCH_NAME(cfw_reserved_, __COUNTER__)                       \
         __attribute__((used, section(".cfw.reserved"))) = (address) | ((kind) == 4);   \

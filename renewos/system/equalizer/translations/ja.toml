@@ -1,0 +1,23 @@
+custom_eq = "カスタムEQ"
+edit_eq = "EQを編集"
+profile = "EQプロファイル"
+earbuds = "インナーイヤー型"
+in_ear = "カナル型"
+over_ear = "オーバーイヤー型"
+active = "有効"
+adjust_your_sound = "音質を調整"
+gain = "ゲイン"
+frequency = "周波数"
+q = "Q"
+auto_precut = "自動プリカット"
+eq_response = "EQの周波数特性"
+
+[type]
+label = "タイプ"
+peaking = "ピーキング"
+low_shelf = "ローシェルフ"
+high_shelf = "ハイシェルフ"
+
+["@manifest"]
+name = "イコライザ"
+description = "EQプリセットによる音の歪みを抑え、5つの帯域を自由に調整できるカスタムプリセットを追加します。"

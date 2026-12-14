@@ -1,0 +1,23 @@
+custom_eq = "Egendefinert EQ"
+edit_eq = "Rediger EQ"
+profile = "EQ-profil"
+earbuds = "Øreplugger"
+in_ear = "I øregangen"
+over_ear = "Rundt ørene"
+active = "Aktiv"
+adjust_your_sound = "Juster lyden"
+gain = "Forsterkning"
+frequency = "Frekvens"
+q = "Q"
+auto_precut = "Automatisk fordemping"
+eq_response = "EQ-kurve"
+
+[type]
+label = "Type"
+peaking = "Klokkefilter"
+low_shelf = "Lavfrekvent hyllefilter"
+high_shelf = "Høyfrekvent hyllefilter"
+
+["@manifest"]
+name = "Tonekontroll"
+description = "Unngå forvrengning med EQ-forvalg og legg til et eget forvalg med fem justerbare frekvensbånd."

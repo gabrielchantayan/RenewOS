@@ -1,0 +1,11 @@
+title = "EU-volumområde"
+range = "Etter omstart"
+stock = "Apples grense"
+extend = "Hev grensen når EU-grensen er av"
+warning = "Fare for hørselstap"
+risk = "Høyt volum skader hørselen."
+user_limit = "Din egen grense gjelder fortsatt."
+
+["@manifest"]
+name = "EUs volumgrense"
+description = "Apples volumregler gjelder som standard. Når EU-grensen er av, kan du heve maksvolumet etter omstart uten å endre egne grenser, varsler eller vern mot lydeksponering."

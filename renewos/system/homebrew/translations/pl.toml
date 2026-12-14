@@ -1,0 +1,10 @@
+apps = "Aplikacje"
+app_count_one = "%d aplikacja"
+app_count = "Aplikacje: %d"
+never_opened = "Nigdy nie otwierano"
+opened_once = "Otwarto raz"
+opened_times = "Otwarto %d razy"
+
+["@manifest"]
+name = "Nieoficjalne aplikacje"
+description = "W menu Dodatki uruchamiaj aplikacje i gry z /RenewOS/Apps i /RenewOS/Games bez podpisu Apple."

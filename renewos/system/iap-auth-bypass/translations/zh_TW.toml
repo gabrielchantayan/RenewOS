@@ -1,0 +1,3 @@
+["@manifest"]
+name = "略過 iAP 認證"
+description = "讓沒有 Apple 認證晶片的配件也能使用需通過認證的 iAP 指令。"

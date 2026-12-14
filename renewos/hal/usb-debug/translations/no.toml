@@ -1,0 +1,15 @@
+usb_debug = "USB-feilsøking"
+debugging = "Feilsøking"
+disk_mode = "Diskmodus"
+
+[caption]
+answers_debug_requests = "Svarer på feilsøkingsforespørsler"
+ignores_debug_requests = "Ignorerer feilsøkingsforespørsler"
+enters_disk_mode_on_usb = "Går i diskmodus ved USB-tilkobling"
+never_enters_disk_mode = "Går aldri i diskmodus"
+debugging_with_disk_mode = "Feilsøking med diskmodus"
+debugging_without_disk_mode = "Feilsøking uten diskmodus"
+
+["@manifest"]
+name = "USB-feilsøking"
+description = "Utviklerverktøy. Lar en datamaskin undersøke og styre iPoden via USB mens musikken spiller. Slå på Feilsøking under Innstillinger i verktøyet."

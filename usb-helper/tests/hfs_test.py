@@ -11,7 +11,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helper_test import INVENTORY_PRINT, INVENTORY_ROWS, MOCK, inventory_files
+from helper_test import (
+    INVENTORY_PRINT,
+    INVENTORY_ROWS,
+    LEGACY_FILES,
+    MIGRATED_FILES,
+    MOCK,
+    active_files,
+    inventory_files,
+)
 
 HERE = Path(__file__).resolve().parents[1]
 READER = HERE.parent / "loader/hfsplus"
@@ -132,6 +140,9 @@ int main(int argc, char **argv)
     bool drop = !strcmp(mode, "drop");
     bool inventory = !strcmp(mode, "inventory");
     unsigned overwrite = inventory || !strcmp(mode, "inspect") || drop ? 2 : !strcmp(mode, "remove") ? 3 :
+                         !strcmp(mode, "legacy-remove") ? REMOVE_LEGACY :
+                         !strcmp(mode, "prepare") ? PREPARE_INSTALL :
+                         !strcmp(mode, "restore") ? RESTORE_PREVIOUS :
                          !strcmp(mode, "keep") ? 0 : 1;
     bool staged = !strcmp(mode, "staged"), batch = staged || !strcmp(mode, "batch");
     uint8_t *data = NULL;
@@ -143,7 +154,7 @@ int main(int argc, char **argv)
     } else {
         memset(&c, 0, sizeof(c));
         c.overwrite = overwrite;
-        strcpy(c.path, "/Reprise/x");
+        strcpy(c.path, "/RenewOS/x");
     }
     memcpy(&upload_config, &c, sizeof(c));
     memset(test_result.nonce, 7, 16);
@@ -443,6 +454,7 @@ class HfsTests(unittest.TestCase):
         (p / "mock.h").write_text(MOCK)
         for name in [
             "config.h",
+            "crc32.h",
             "system.h",
             "file.h",
             "dir.h",
@@ -471,12 +483,14 @@ extern struct storage_result test_storage;
             f"-I{p}",
             f"-I{HERE}",
             f"-I{READER}",
+            f"-I{HERE.parent / 'payload'}",
             "-DUPLOAD_TEST_MEMORY",
             p / "harness.c",
             HERE / "file.c",
             HERE / "sha256.c",
             HERE / "hfs-upload.c",
             READER / "reader.c",
+            "-lz",
             "-o",
             p / "hfs-test",
         )
@@ -528,11 +542,11 @@ extern struct storage_result test_storage;
 
     def install(self):
         files = [
-            ("/Reprise/Firmware/loader.bin", os.urandom(129025)),
-            ("/Reprise/Firmware/reprise.bin", os.urandom(3 * 1024 * 1024 + 7)),
-            ("/Reprise/Extensions/eq.rvx", os.urandom(40000)),
-            ("/Reprise/Extensions/fx/dsp.rvx", os.urandom(70000)),
-            ("/Reprise/Extensions/fx/empty.bin", b""),
+            ("/RenewOS/Firmware/loader.bin", os.urandom(129025)),
+            ("/RenewOS/Firmware/renewos.bin", os.urandom(3 * 1024 * 1024 + 7)),
+            ("/RenewOS/Extensions/eq.rvx", os.urandom(40000)),
+            ("/RenewOS/Extensions/fx/dsp.rvx", os.urandom(70000)),
+            ("/RenewOS/Extensions/fx/empty.bin", b""),
         ]
         self.assertEqual(
             self.helper("install", files), [f"rc=0 {path}" for path, _ in files]
@@ -540,16 +554,84 @@ extern struct storage_result test_storage;
         return dict(files)
 
     @unittest.skipUnless(
-        os.environ.get("REPRISE_TEST_RVX"), "requires a local homebrew RVX"
+        os.environ.get("RENEWOS_TEST_RVX"), "requires a local homebrew RVX"
     )
     def test_extension_inventory_does_not_change_volume(self):
-        files = inventory_files(Path(os.environ["REPRISE_TEST_RVX"]).read_bytes())
-        self.assertEqual(
-            self.helper("batch", files), [f"rc=0 {path}" for path, _ in files]
-        )
+        files = inventory_files(Path(os.environ["RENEWOS_TEST_RVX"]).read_bytes())
+        self.disk.write_bytes(classic_disk(volume(self.work, dict(files))))
         before = self.disk.read_bytes()
         self.assertEqual(set(self.helper("inventory")), INVENTORY_ROWS)
         self.assertEqual(self.disk.read_bytes(), before)
+
+    def test_prepare_and_restore_keep_legacy_and_new_user_data(self):
+        live = active_files()
+        self.disk.write_bytes(classic_disk(volume(self.work, LEGACY_FILES | live)))
+        self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=207 ")
+        self.assertRegex(self.helper("prepare")[0], r"^rc=0 existing=0 ")
+        self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=335 ")
+        self.assertEqual(
+            self.helper("install", [("/RenewOS/System/system.rsi", b"partial")]),
+            ["rc=0 /RenewOS/System/system.rsi"],
+        )
+        self.assertRegex(self.helper("prepare")[0], r"^rc=0 existing=0 ")
+        self.assertRegex(self.helper("restore")[0], r"^rc=0 existing=0 ")
+        with MountedVolume(self, self.disk) as mount:
+            for path, data in (LEGACY_FILES | MIGRATED_FILES | live).items():
+                self.assertEqual((mount / path.lstrip("/")).read_bytes(), data, path)
+            self.assertFalse((mount / "RenewOS/Extensions/renewos.rvx").exists())
+        self.assertRegex(self.helper("remove")[0], r"^rc=0 existing=7 ")
+        self.assertRegex(self.helper("remove")[0], r"^rc=0 existing=0 ")
+        self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=12 ")
+
+    def test_interrupted_backup_never_loses_both_activations(self):
+        live = active_files()
+        marker = "/RenewOS/Firmware/active.bin"
+        data = live.pop(marker)
+        self.assertEqual(
+            self.helper("batch", live.items()), [f"rc=0 {p}" for p in live]
+        )
+        self.assertEqual(self.helper("install", [(marker, data)]), [f"rc=0 {marker}"])
+        original = self.disk.read_bytes()
+        command = [self.root / "hfs-test", self.disk, "prepare"]
+        result = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, HFS_TEST_COUNT="1"),
+        )
+        writes = int(result.stderr.split()[0].split("=")[1])
+        # Before backup, before the live primary header switch and after it.
+        for cut, bits in [(1, 195), (writes - 1, 451), (writes, 323)]:
+            self.disk.write_bytes(original)
+            interrupted = subprocess.run(
+                command,
+                capture_output=True,
+                env=dict(os.environ, HFS_TEST_CUT=str(cut)),
+            )
+            self.assertEqual(interrupted.returncode, 3)
+            self.assertRegex(self.helper("inspect")[0], rf"^rc=0 existing={bits} ")
+            self.assertRegex(self.helper("prepare")[0], r"^rc=0 existing=0 ")
+            self.assertRegex(self.helper("restore")[0], r"^rc=0 existing=0 ")
+            self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=451 ")
+
+    def test_activation_checks_firmware_and_cannot_replace_an_active_pair(self):
+        live = active_files()
+        marker = "/RenewOS/Firmware/active.bin"
+        data = live.pop(marker)
+        self.assertEqual(
+            self.helper("batch", live.items()), [f"rc=0 {p}" for p in live]
+        )
+        self.assertEqual(
+            self.helper("install", [(marker, bytes(16))]), [f"rc=-360 {marker}"]
+        )
+        self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=67 ")
+        self.assertEqual(self.helper("install", [(marker, data)]), [f"rc=0 {marker}"])
+        self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=195 ")
+        self.assertEqual(
+            self.helper("install", [("/RenewOS/Firmware/loader.bin", b"bad")]),
+            ["rc=-360 existing=0 free=0"],
+        )
 
     def test_upload_creates_folders_and_reads_back(self):
         files = self.install()
@@ -563,19 +645,19 @@ extern struct storage_result test_storage;
         self.install()
         new = os.urandom(5000)
         self.assertEqual(
-            self.helper("install", [("/Reprise/Firmware/reprise.bin", new)]),
-            ["rc=0 /Reprise/Firmware/reprise.bin"],
+            self.helper("install", [("/RenewOS/Firmware/renewos.bin", new)]),
+            ["rc=0 /RenewOS/Firmware/renewos.bin"],
         )
         self.assertEqual(
-            self.helper("keep", [("/Reprise/Extensions/eq.rvx", b"x")]),
+            self.helper("keep", [("/RenewOS/Extensions/eq.rvx", b"x")]),
             ["rc=-304 existing=0 free=0"],
         )
-        result = self.helper("inspect", [("/Reprise/Firmware/reprise.bin", b"x" * 100)])
+        result = self.helper("inspect", [("/RenewOS/Firmware/renewos.bin", b"x" * 100)])
         self.assertRegex(result[0], r"^rc=0 existing=3 free=\d+$")
         with MountedVolume(self, self.disk) as mount:
-            self.assertEqual((mount / "Reprise/Firmware/reprise.bin").read_bytes(), new)
+            self.assertEqual((mount / "RenewOS/Firmware/renewos.bin").read_bytes(), new)
         self.assertEqual(
-            self.helper("inspect", [("/Reprise/Firmware/reprise.bin", b"x" * 10**9)])[
+            self.helper("inspect", [("/RenewOS/Firmware/renewos.bin", b"x" * 10**9)])[
                 0
             ][:9],
             "rc=-322 e",
@@ -615,7 +697,7 @@ extern struct storage_result test_storage;
                 )
             )
         )
-        result = self.helper("remove")[0]
+        result = self.helper("legacy-remove")[0]
         self.assertTrue(result.startswith(f"rc=0 existing={2 | 64} "), result)
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(
@@ -627,14 +709,14 @@ extern struct storage_result test_storage;
                 "1",
             )
 
-    def test_attributes_of_the_reprise_folder_go_with_it(self):
+    def test_attributes_of_the_renewos_folder_go_with_it(self):
         # Files written by the helper carry no attributes, so only the
         # folder's own record needs the attributes file rebuilt.
         self.install()
-        set_attribute(self.disk, "/Reprise")
+        set_attribute(self.disk, "/RenewOS")
         self.assertRegex(self.helper("remove")[0], rf"^rc=0 existing={1 | 2 | 4} ")
         with MountedVolume(self, self.disk) as mount:
-            self.assertFalse((mount / "Reprise").exists())
+            self.assertFalse((mount / "RenewOS").exists())
 
     def test_locked_folders_keep_everything_inside(self):
         files = {
@@ -646,7 +728,9 @@ extern struct storage_result test_storage;
         self.disk.write_bytes(
             classic_disk(volume(self.work, files, locked=["/Reprise/Themes"]))
         )
-        self.assertTrue(self.helper("remove")[0].startswith(f"rc=0 existing={2 | 64} "))
+        self.assertTrue(
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={2 | 64} ")
+        )
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(
                 tree(mount),
@@ -663,7 +747,7 @@ extern struct storage_result test_storage;
             classic_disk(volume(self.work / "top", files, locked=["/Reprise"]))
         )
         self.assertTrue(
-            self.helper("remove")[0].startswith(f"rc=0 existing={32 | 64} ")
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={32 | 64} ")
         )
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(len(tree(mount)), 9)
@@ -790,7 +874,7 @@ extern struct storage_result test_storage;
             classic_disk(volume(self.work, files, locked=["/Reprise/Firmware"]))
         )
         self.assertTrue(
-            self.helper("remove")[0].startswith(f"rc=0 existing={16 | 32 | 64} ")
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={16 | 32 | 64} ")
         )
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(
@@ -842,12 +926,12 @@ extern struct storage_result test_storage;
             ).returncode
             self.assertEqual(rc, 3, cut)
             with RawVolume(self.disk) as volume:
-                size = volume.size("/Reprise/Firmware/reprise.bin")
+                size = volume.size("/RenewOS/Firmware/renewos.bin")
                 self.assertIn(size, (3 * 1024 * 1024 + 7, None), cut)
                 if not volume.check():
                     volume.repair()
                     self.assertTrue(volume.check(), cut)
-                    self.assertEqual(volume.size("/Reprise/Firmware/reprise.bin"), size)
+                    self.assertEqual(volume.size("/RenewOS/Firmware/renewos.bin"), size)
             seen.add(size is None)
             self.assertRegex(
                 self.helper("inspect")[0], rf"^rc=0 existing={3 if size else 0} ", cut
@@ -870,7 +954,7 @@ extern struct storage_result test_storage;
         }
         self.disk.write_bytes(classic_disk(volume(self.work, files)))
         self.assertTrue(
-            self.helper("remove")[0].startswith(f"rc=0 existing={1 | 2 | 4} ")
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={1 | 2 | 4} ")
         )
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(
@@ -890,7 +974,7 @@ extern struct storage_result test_storage;
             )
         )
         self.assertTrue(
-            self.helper("remove")[0].startswith(f"rc=0 existing={16 | 2 | 4} ")
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={16 | 2 | 4} ")
         )
 
     def test_both_layouts_report_each_file_once(self):
@@ -902,7 +986,7 @@ extern struct storage_result test_storage;
         }
         self.disk.write_bytes(classic_disk(volume(self.work, files)))
         self.assertTrue(
-            self.helper("remove")[0].startswith(f"rc=0 existing={1 | 2 | 4} ")
+            self.helper("legacy-remove")[0].startswith(f"rc=0 existing={1 | 2 | 4} ")
         )
         with MountedVolume(self, self.disk) as mount:
             self.assertEqual(
@@ -930,7 +1014,7 @@ extern struct storage_result test_storage;
         new = os.urandom(70000)
         local = self.work / "new"
         local.write_bytes(new)
-        item = f"{local}=/Reprise/Firmware/reprise.bin"
+        item = f"{local}=/RenewOS/Firmware/renewos.bin"
         counted = subprocess.run(
             [self.root / "hfs-test", self.disk, "install", item],
             check=True,
@@ -949,12 +1033,12 @@ extern struct storage_result test_storage;
             ).returncode
             self.assertEqual(rc, 3, cut)
             with RawVolume(self.disk) as volume:
-                size = volume.size("/Reprise/Firmware/reprise.bin")
+                size = volume.size("/RenewOS/Firmware/renewos.bin")
                 self.assertIn(size, (len(new), old), cut)
                 if not volume.check():
                     volume.repair()
                     self.assertTrue(volume.check(), cut)
-                    self.assertEqual(volume.size("/Reprise/Firmware/reprise.bin"), size)
+                    self.assertEqual(volume.size("/RenewOS/Firmware/renewos.bin"), size)
             seen.add(size == len(new))
             self.assertRegex(self.helper("inspect")[0], r"^rc=0 existing=3 ", cut)
         self.assertEqual(seen, {False, True})
@@ -962,20 +1046,20 @@ extern struct storage_result test_storage;
     def test_batch_publishes_once_and_reads_back(self):
         before = self.write_count()
         files = [
-            ("/Reprise/Firmware/loader.bin", os.urandom(129025)),
-            ("/Reprise/Firmware/reprise.bin", os.urandom(300007)),
-            ("/Reprise/Extensions/b.rvx", os.urandom(5000)),
-            ("/Reprise/Extensions/A.rvx", os.urandom(4000)),
-            ("/Reprise/Games/2048/game.bin", b""),
-            ("/Reprise/Games/2048/state/x.bin", b"x"),
+            ("/RenewOS/Firmware/loader.bin", os.urandom(129025)),
+            ("/RenewOS/Firmware/renewos.bin", os.urandom(300007)),
+            ("/RenewOS/Extensions/b.rvx", os.urandom(5000)),
+            ("/RenewOS/Extensions/A.rvx", os.urandom(4000)),
+            ("/RenewOS/Games/2048/game.bin", b""),
+            ("/RenewOS/Games/2048/state/x.bin", b"x"),
             ("/notes-2.txt", b"n"),
         ]
         self.assertEqual(self.helper("batch", files), [f"rc=0 {p}" for p, _ in files])
         self.assertEqual(self.write_count(), before + 1)
         again = [
-            ("/Reprise/Firmware/reprise.bin", os.urandom(7000)),
-            ("/Reprise/Extensions/c.rvx", b"c"),
-            ("/Reprise/Firmware/loader.bin", os.urandom(130000)),
+            ("/RenewOS/Firmware/renewos.bin", os.urandom(7000)),
+            ("/RenewOS/Extensions/c.rvx", b"c"),
+            ("/RenewOS/Firmware/loader.bin", os.urandom(130000)),
         ]
         self.assertEqual(self.helper("batch", again), [f"rc=0 {p}" for p, _ in again])
         self.assertEqual(self.write_count(), before + 2)
@@ -988,9 +1072,9 @@ extern struct storage_result test_storage;
         self.install()
         installed = self.disk.read_bytes()
         files = [
-            ("/Reprise/Firmware/reprise.bin", os.urandom(9000)),
-            ("/Reprise/New/a.bin", os.urandom(3000)),
-            ("/Reprise/New/b.bin", b"b"),
+            ("/RenewOS/Firmware/renewos.bin", os.urandom(9000)),
+            ("/RenewOS/New/a.bin", os.urandom(3000)),
+            ("/RenewOS/New/b.bin", b"b"),
         ]
         command = [self.root / "hfs-test", self.disk, "batch", *self.items(files)]
         counted = subprocess.run(
@@ -1024,21 +1108,21 @@ extern struct storage_result test_storage;
         self.assertEqual(seen, {False, True})
 
     def test_batch_limits(self):
-        many = [(f"/Reprise/Many/f{i}.bin", b"x") for i in range(65)]
+        many = [(f"/RenewOS/Many/f{i}.bin", b"x") for i in range(65)]
         result = self.helper("batch", many)
         self.assertEqual(result[:64], [f"rc=0 {p}" for p, _ in many[:64]])
-        self.assertEqual(result[64:], ["rc=-324 /Reprise/Many/f64.bin"])
-        twice = [("/Reprise/a.bin", b"1"), ("/Reprise/A.BIN", b"2")]
+        self.assertEqual(result[64:], ["rc=-324 /RenewOS/Many/f64.bin"])
+        twice = [("/RenewOS/a.bin", b"1"), ("/RenewOS/A.BIN", b"2")]
         self.assertEqual(
             self.helper("batch", twice),
-            ["rc=0 /Reprise/a.bin", "rc=-324 /Reprise/A.BIN"],
+            ["rc=0 /RenewOS/a.bin", "rc=-324 /RenewOS/A.BIN"],
         )
         self.assertEqual(
-            self.helper("staged", [("/Reprise/a.bin", b"1")]),
-            ["rc=0 /Reprise/a.bin", "rc=-318 close"],
+            self.helper("staged", [("/RenewOS/a.bin", b"1")]),
+            ["rc=0 /RenewOS/a.bin", "rc=-318 close"],
         )
         with MountedVolume(self, self.disk) as mount:
-            self.assertFalse((mount / "Reprise").exists())
+            self.assertFalse((mount / "RenewOS").exists())
 
     def test_batch_allocates_unused_catalog_ids_when_ids_are_reused(self):
         with MountedVolume(self, self.disk) as mount:
@@ -1049,13 +1133,13 @@ extern struct storage_result test_storage;
         struct.pack_into(">I", disk, header + 64, occupied)
         self.disk.write_bytes(disk)
 
-        files = [("/Reprise/a.bin", b"a"), ("/Reprise/b.bin", b"b")]
+        files = [("/RenewOS/a.bin", b"a"), ("/RenewOS/b.bin", b"b")]
         self.assertEqual(self.helper("batch", files), [f"rc=0 {p}" for p, _ in files])
         with MountedVolume(self, self.disk) as mount:
             original = mount / "notes.txt"
             self.assertEqual(original.stat().st_ino, occupied)
             self.assertEqual(original.read_bytes(), self.library["/notes.txt"])
-            ids = {occupied, (mount / "Reprise").stat().st_ino}
+            ids = {occupied, (mount / "RenewOS").stat().st_ino}
             for path, data in files:
                 target = mount / path.lstrip("/")
                 self.assertEqual(target.read_bytes(), data)

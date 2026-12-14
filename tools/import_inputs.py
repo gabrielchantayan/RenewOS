@@ -15,13 +15,13 @@ def main():
     parser.add_argument("--osos", required=True, type=Path)
     parser.add_argument("--aupd", required=True, type=Path, help="Decrypted AUPD body")
     parser.add_argument(
-        "--reprise", type=Path, default=ROOT / "host/target/release/reprise"
+        "--renewos", type=Path, default=ROOT / "host/target/release/renewos"
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     subprocess.run(
         [
-            str(args.reprise.resolve()),
+            str(args.renewos.resolve()),
             "firmware",
             "prepare",
             "--ipsw",

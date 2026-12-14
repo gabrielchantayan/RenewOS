@@ -139,6 +139,10 @@ struct rvx_package {
     struct rvx_pool *pending_pool; /* UI task only, during a language switch */
     u32 verified_generation; /* volume generation of the last full body check */
     uint8_t failure, library; /* enum rvx_failure; the manifest's library it names */
+    /* A nonzero base identifies a firmware-pinned system component; zero
+     * denotes a separately discovered, optional RVX file. */
+    u32 image_offset;
+    uint8_t system;
     char id[33], path[];
 };
 
@@ -159,7 +163,11 @@ enum rvx_failure {
     RVX_FAIL_DUPLICATE      /* an earlier file has the same id */
 };
 
-extern Pkg *rvx_packages, *rvx_rejected;
+/* Unified traversal for shared services. Only the tail after the firmware
+ * components is user-controllable and visible in extension management. */
+extern Pkg *rvx_packages, *rvx_rejected, *renew_optional_packages;
+int renew_system_start(void);
+void renew_extensions_start(void);
 
 /* Counts an Apple heap block of `bytes` to `p`, or to the core for NULL. */
 void rvx_count_alloc(Pkg *p, u32 bytes);
@@ -231,10 +239,10 @@ void *rvx_asset_load(Pkg *, const char *, u32 *);
 int rvx_asset_read(Pkg *, const char *, u32, void *, u32, u32 *);
 int rvx_package_current(Pkg *, void *handle);
 int rvx_open_entry(Pkg *, const struct entry *, File **);
-/* reprise.bin open on its asset trailer (files.c), its entries in `catalog`
+/* renewos.bin open on its asset trailer (files.c), its entries in `catalog`
  * with file offsets and their number in *count; NULL without a valid trailer.
  * Close it with osos_file_close. */
-enum { RVX_CORE_ASSETS_MAX = 16 };
+enum { RVX_CORE_ASSETS_MAX = 32 };
 void *rvx_core_assets(struct entry *catalog, u32 *count);
 int rvx_read_exact(Pkg *, File *, void *, u32);
 int32_t rvx_get_int(Pkg *, uint16_t);

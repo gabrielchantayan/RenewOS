@@ -1,4 +1,4 @@
-RepriseOS
+RenewOS, a fork of RepriseOS
 Copyright (C) lgreitis and RepriseOS contributors. GPL-3.0-only.
 The contributors are recorded in this repository's git history.
 
@@ -26,7 +26,7 @@ Third-party work included or built upon:
     ata_reset, Copyright (C) 2007 Dave Chapman.
 - wInd3x (https://github.com/freemyipod/wInd3x) by Serge "q3k" Bazanski: the
   BootROM exploit, DFU protocol and payload assembler code ported from Go to
-  Rust in host/crates/reprise-device.
+  Rust in host/crates/renewos-device.
 - giek2000 (https://github.com/giek2000/ipod-classic-firmware-research): iPod
   firmware research.
 - Khronos OpenGL ES 1.1 and KHR platform headers

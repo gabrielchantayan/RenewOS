@@ -1,0 +1,23 @@
+up_next = "Kø"
+play_next = "Afspil som næste"
+play_last = "Afspil til sidst"
+clear_up_next = "Ryd kø"
+no_upcoming_items = "Køen er tom"
+remove = "Fjern"
+file_info = "Filoplysninger"
+up_next_in_music = "Kø i Musik"
+up_next_in_main_menu = "Kø i hovedmenuen"
+
+[clear]
+label = "Ryd"
+question = "Ryd køen?"
+detail = "Alt efter det, der afspilles nu, fjernes fra køen."
+
+[browse]
+album = "Vis album"
+artist = "Vis kunstner"
+compilation = "Vis opsamlingsalbum"
+
+["@manifest"]
+name = "Afspilningskø"
+description = "Føj sange, album, kunstnere eller podcastepisoder til køen med Afspil som næste eller Afspil til sidst. Du kan altid se og redigere køen."

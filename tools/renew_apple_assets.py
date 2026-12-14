@@ -46,8 +46,7 @@ def inputs():
     font = required_path("RENEWOS_SF_ROUNDED_FONT")
     directory = required_path("RENEWOS_SF_SYMBOLS_DIR", is_directory=True)
     symbols = {
-        name: directory / f"{name}.png"
-        for name in (*sorted(set(SYMBOLS.values())), "waveform")
+        name: directory / f"{name}.png" for name in sorted(set(SYMBOLS.values()))
     }
     for path in symbols.values():
         if not path.is_file():
@@ -155,6 +154,3 @@ def add_symbols(catalog, paths, folder):
             info["palette_colors"],
             apple / f"{asset}.png",
         )
-    appearance = folder / "dark/extensions/appearance"
-    appearance.mkdir(parents=True)
-    place(masks["waveform"], 20, 14, 0, appearance / "lossless-mark.png")

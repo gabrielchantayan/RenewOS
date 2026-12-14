@@ -1,4 +1,4 @@
-# NES for RepriseOS
+# NES for RenewOS
 
 InfoNES port on the [eApp SDK](../eapp-sdk/README.md). Supports iNES mappers 0, 1,
 2, 3, 4, 7 and 66, with sound. No saves or NES 2.0 support.
@@ -12,7 +12,7 @@ python3 nes/setup.py
 make -C nes -j8 CROSS_COMPILE=../toolchains/rockbox-arm/bin/arm-elf-eabi-
 ```
 
-`nes/build/reprise-nes/` is the package. Copy it to `/Reprise/Games/reprise-nes/`
+`nes/build/reprise-nes/` is the package. Copy it to `/RenewOS/Games/reprise-nes/`
 on the iPod, where the Homebrew extension lists it. Put your `.nes` files into
 that folder or its subfolders; up to 64 ROMs are found, none are included.
 

@@ -1,0 +1,291 @@
+.aqua-button {
+  --face: linear-gradient(#c7c7c7, #dedede 48%, #cdcdcd 52%, #fff 95%);
+  --edge: #878787 #9b9b9b #999;
+  display: inline-flex;
+  position: relative;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 78px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  min-height: 23px;
+  padding: 1px 15px;
+  appearance: none;
+  user-select: none;
+  border: 1px solid;
+  border-color: var(--edge);
+  border-radius: 99px;
+  background: linear-gradient(#fffc 0%, #fff7 43%, #fff2 48%, transparent 51%), var(--face);
+  box-shadow:
+    inset 0 1px 0 #fffe,
+    inset 0 -1px 2px #0002,
+    0 1px 1px #0003;
+  color: #0b0b0b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: normal;
+  line-height: 18px;
+  text-align: center;
+  text-shadow: 0 1px #fff7;
+  cursor: default;
+}
+
+.aqua-button-compact {
+  min-width: 58px;
+  min-height: 20px;
+  padding: 1px 11px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.aqua-button-primary {
+  --edge: #34639f #447ac2 #477ab5;
+  --face: linear-gradient(#3384ed, #5fa7fa 47%, #398ff0 52%, #a4e1ff 96%);
+}
+
+.aqua-button-danger {
+  --edge: #a1322c #bb4640 #af4c44;
+  --face: linear-gradient(#dc413a, #ff8377 47%, #ed574a 52%, #ffc5b7 96%);
+}
+
+.aqua-button:enabled:active {
+  box-shadow:
+    inset 0 1px 4px #0006,
+    inset 0 0 0 20px #001a4126,
+    0 1px 0 #fff9;
+}
+
+.aqua-button:is(:disabled, [aria-disabled="true"]) {
+  --edge: #aaa;
+  --face: linear-gradient(#dedede 45%, #d7d7d7 52%, #fafafa);
+  color: #777;
+  box-shadow:
+    inset 0 1px #fff,
+    0 1px #fff8;
+}
+
+.aqua-button:focus-visible,
+.aqua-disclosure-trigger:focus-visible,
+.aqua-link:focus-visible {
+  outline: 2px solid #4d9bf5;
+  outline-offset: 1px;
+  box-shadow: 0 0 5px 2px #55acff99;
+}
+
+.aqua-progress {
+  position: relative;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: linear-gradient(#c2c2c2, #f2f2f2 55%, white);
+  box-shadow: 0 1px 0 #fff;
+}
+
+.aqua-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px #0005,
+    inset 0 2px 3px #0003;
+}
+
+.aqua-progress-fill {
+  --stripe: #fff3;
+  height: 100%;
+  background:
+    linear-gradient(
+      -45deg,
+      var(--stripe) 25%,
+      transparent 25% 50%,
+      var(--stripe) 50% 75%,
+      transparent 75%
+    )
+    0 0 / 20px 20px,
+    linear-gradient(#3781d9, #8fcaff 23%, #5aa9ff 45%, #1678eb 52%, #62cdff 91%, #246dc5);
+  box-shadow: inset -1px 0 #2169b9;
+}
+
+.aqua-progress-fill[data-indeterminate] {
+  --stripe: #fff6;
+}
+
+.aqua-spinner {
+  flex-shrink: 0;
+}
+
+.aqua-symbol {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 0 #0006) drop-shadow(0 2px 1px #0003);
+}
+
+.aqua-check-list {
+  margin-inline: auto;
+  background: white;
+  border: 1px solid #a6a6a6;
+  box-shadow: inset 0 1px 2px #0002;
+}
+
+.aqua-check-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 25px;
+  padding: 3px 9px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.aqua-check-item:nth-child(even) {
+  background: #edf3fe;
+}
+
+.aqua-check-item[data-status="checking"] {
+  background: #d6e7ff;
+}
+
+.aqua-check-item[data-status="failed"] {
+  color: var(--color-error);
+}
+
+.aqua-check-label {
+  flex: 1;
+}
+
+.aqua-check-result {
+  max-width: 60%;
+  text-align: right;
+  font-size: 12px;
+}
+
+.aqua-check-item:is([data-status="pending"], [data-status="skipped"]),
+.aqua-check-item[data-status="passed"] .aqua-check-result {
+  color: var(--color-muted);
+}
+
+.aqua-check-status {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-inline: 1px;
+  border-radius: 50%;
+  background: linear-gradient(#fff9, transparent 49%), linear-gradient(#cacaca, #eee);
+  box-shadow:
+    inset 0 0 0 1px #0004,
+    inset 0 1px 2px #0002,
+    0 1px 0 #fff9;
+  color: #5b5b5b;
+}
+
+.aqua-check-status[data-status="passed"] {
+  color: white;
+  background: linear-gradient(#97db76, #47a62f 48%, #1c8415 52%, #68bb3e);
+}
+
+.aqua-check-status[data-status="failed"] {
+  color: white;
+  background: linear-gradient(#ff9c8b, #ee463a 48%, #bc180a 52%, #ef6348);
+}
+
+.aqua-disclosure {
+  margin-top: 10px;
+  text-align: left;
+}
+
+.aqua-disclosure-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border-radius: 2px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.aqua-disclosure-trigger::before {
+  content: "";
+  border-block: 5px solid transparent;
+  border-left: 8px solid #666;
+}
+
+.aqua-disclosure-trigger[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+.aqua-disclosure-panel {
+  overflow: hidden;
+  height: var(--collapsible-panel-height);
+}
+
+.aqua-disclosure-panel:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+}
+
+.aqua-disclosure-content {
+  margin-top: 5px;
+  padding: 9px 12px;
+  border: 1px solid #b4b4b4;
+  background: #f6f6f6;
+  box-shadow: inset 0 1px 2px #0001;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.aqua-disclosure-content p + p {
+  margin-top: 7px;
+}
+
+.aqua-link {
+  color: #1657b7;
+  text-decoration: underline;
+  text-underline-offset: 1px;
+}
+
+.aqua-link:active {
+  color: #a52219;
+}
+
+@keyframes aqua-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes aqua-stripes {
+  to {
+    background-position:
+      20px 0,
+      0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aqua-spinner {
+    animation: aqua-spin 0.9s steps(12) infinite;
+  }
+
+  .aqua-progress-fill[data-indeterminate] {
+    animation: aqua-stripes 0.65s linear infinite;
+  }
+
+  .aqua-progress-fill[data-progressing] {
+    transition: width 120ms linear;
+  }
+
+  .aqua-disclosure-trigger::before {
+    transition: transform 120ms;
+  }
+
+  .aqua-disclosure-panel {
+    transition: height 150ms ease-out;
+  }
+}

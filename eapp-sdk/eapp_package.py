@@ -14,7 +14,7 @@ name the app reads it by (sounds/beep.wav stays sounds/beep.wav), and every
 --picture FORMAT PNG as an image file (art/tiles.png becomes art/tiles.eimg),
 every --pack NAME FORMAT PNG ... as one NAME.epak holding those pictures;
 --images-header writes a C header with their names, indexes and sizes. The
-folder goes to /Reprise/Games/hello/ (--kind game) or /Reprise/Apps/hello/
+folder goes to /RenewOS/Games/hello/ (--kind game) or /RenewOS/Apps/hello/
 (--kind app). --zip also writes build/hello.zip with the folder under that root.
 --names names.toml gives the name per language, one `locale = "name"` line
 each; the host lists that name when the iPod's language matches and --name
@@ -41,7 +41,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-ROOTS = {"game": "Reprise/Games", "app": "Reprise/Apps"}
+ROOTS = {"game": "RenewOS/Games", "app": "RenewOS/Apps"}
 ICON_SIDE = 55
 ICON_STRIDE = ICON_SIDE * 2 + 2
 # What Manifest.plist says about the package besides its name and version:

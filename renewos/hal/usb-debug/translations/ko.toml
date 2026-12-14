@@ -1,0 +1,15 @@
+usb_debug = "USB 디버깅"
+debugging = "디버깅"
+disk_mode = "디스크 모드"
+
+[caption]
+answers_debug_requests = "디버그 요청에 응답"
+ignores_debug_requests = "디버그 요청 무시"
+enters_disk_mode_on_usb = "USB 연결 시 디스크 모드로 전환"
+never_enters_disk_mode = "디스크 모드로 전환 안 함"
+debugging_with_disk_mode = "디스크 모드 사용 디버깅"
+debugging_without_disk_mode = "디스크 모드 없이 디버깅"
+
+["@manifest"]
+name = "USB 디버깅"
+description = "개발자용 도구입니다. 음악 재생 중에도 USB로 연결된 컴퓨터에서 iPod 상태를 확인하고 제어할 수 있습니다. 이 도구의 설정 메뉴에서 디버깅을 켜세요."

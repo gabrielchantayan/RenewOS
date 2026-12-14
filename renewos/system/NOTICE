@@ -1,0 +1,99 @@
+RenewOS native services, optional packages and theme compiler
+Imported from https://github.com/RepriseOS/extensions:
+- 73380bfc83c82719cef2a023c0dd03a4ad1f9488 (services, optional packages,
+  shared code and themes; see themes/NOTICE)
+- bebcc8f99be126a27d3368b17535246139533f52 (codec and flac)
+Modified by RenewOS contributors. The upstream notices below cover the
+original project, of which only a subset is included.
+
+The Vietnamese in the services' translations/vi.toml files is based on
+RepriseOS pull request #37 by MeowIce
+(https://github.com/RepriseOS/repriseos/pull/37). GPL-3.0-only.
+
+RepriseOS extensions
+Copyright (C) lgreitis and RepriseOS contributors. GPL-3.0-only.
+The contributors are recorded in this repository's git history.
+
+Files that carry an "Adapted from" or copyright header keep that header.
+
+Extensions derived from the RepriseOS core and related work:
+
+- Album Artists derives from Album Artists by lgreitis.
+- File Info derives from File Info by lgreitis.
+- Playback Queue derives from Play Next and Play Last by lgreitis and
+  brilliant-alien. Its Up Next screen derives from Up Next by Alex Ball.
+- The DSP library's coefficient and math routines derive from the EQ
+  coefficients by lgreitis.
+- Equalizer derives from Custom EQ by lgreitis. Its Settings icon is the
+  core's settings-eq art.
+- Clicker Modes derives from the clicker modes by Alex Ball and lgreitis.
+- iAP Auth Bypass derives from the iAP auth bypass by RaduTek.
+- Homebrew derives from the homebrew patch by lgreitis.
+- Appearance derives from Dark Mode by lgreitis and Alex Ball. The Classic
+  theme it carries is built by the rvt compiler in themes/ (see themes/NOTICE).
+- Night Shift derives from kayboll's RepriseOS work.
+- Playback Log derives from the work of brilliant-alien and lgreitis in
+  osos-lab. Its Settings artwork is from osos-lab commit 10485fa.
+- The Codec library and the format extensions' playback through Apple's
+  player (FLAC, Hi-Res WAV/AIFF, Opus, Vorbis and WavPack) are based on
+  native codec playback by morgenman, RepriseOS pull request #110
+  (https://github.com/RepriseOS/repriseos/pull/110).
+  extensions/vorbis/qsort.c is adapted from its payload/codecs/runtime.c.
+
+Third-party work included or built upon:
+
+- Rockbox (https://github.com/Rockbox/rockbox), GPL-2.0-or-later. Each file
+  taken from it keeps its Rockbox copyright lines and a modification notice.
+  Ported files stay GPL-2.0-or-later. Files based on it are GPL-3.0-only.
+  - lib/rbcodec/dsp/crossfeed.c, Copyright (C) 2006 Thom Johansen, 2010
+    Bertrik Sikken, 2012 Michael Sevakis: ported in Crossfeed's
+    crossfeed.c. It is the basis of Crossfeed's design.c and response.c.
+    Crossfeed's Simple mode models Jan Meier's passive crossfeed circuit.
+  - lib/rbcodec/dsp/dsp_filter.c, Copyright (C) 2006-2007 Thom Johansen: the
+    basis of the shelving filters in the DSP library and Crossfeed.
+  - lib/rbcodec/dsp/channel_mode.c, Copyright (C) 2006 Thom Johansen, 2012
+    Michael Sevakis: ported in Channels.
+  - lib/rbcodec/dsp/compressor.c, Copyright (C) 2009 Jeffrey Goode: ported in
+    Compressor.
+  - lib/rbcodec/dsp/afr.c, Copyright (C) 2014 Chiwen Chang: ported in Fatigue
+    Reduction.
+  - lib/rbcodec/dsp/pbe.c, Copyright (C) 2014 Chiwen Chang: the basis of Bass
+    Enhancement.
+  - lib/rbcodec/dsp/surround.c, Copyright (C) 2014 Chiwen Chang: the basis of
+    Surround.
+  - Rockbox's audio decoders, each in the extension that plays the format.
+    They keep their own licences:
+    - lib/rbcodec/codecs/libffmpegFLAC in extensions/flac/libffmpegFLAC:
+      FFmpeg's FLAC decoder by Alex Beregszaszi and Michael Niedermayer,
+      LGPL-2.0-or-later and LGPL-2.1-or-later (see
+      extensions/flac/libffmpegFLAC/COPYING); its ARM routines by Thom
+      Johansen, Michael Giacomelli and Ciro Iriarte, GPL-2.0-or-later.
+    - lib/rbcodec/codecs/libopus in extensions/opus/libopus: Xiph.Org
+      Foundation, Skype Limited, CSIRO, Jean-Marc Valin, Timothy B.
+      Terriberry, Gregory Maxwell and contributors, BSD-2-Clause and
+      BSD-3-Clause, with royalty-free patent licences (see
+      extensions/opus/libopus/COPYING); its Rockbox ARM and FFT routines by
+      Michael Giacomelli under the same BSD terms.
+    - lib/rbcodec/codecs/libtremor in extensions/vorbis/libtremor and its ARM
+      and lookup headers in extensions/vorbis/lib: Xiph.Org Foundation,
+      BSD-3-Clause (see extensions/vorbis/libtremor/COPYING). Rockbox's MDCT
+      in extensions/vorbis/lib: the FFmpeg Project, Fabrice Bellard, Loren
+      Merritt, Dave Hooper, Mohamed Tarek and Michael Giacomelli,
+      LGPL-2.0-or-later, LGPL-2.1-or-later (see extensions/vorbis/lib/COPYING)
+      and GPL-2.0-or-later.
+    - lib/rbcodec/codecs/libwavpack in extensions/wavpack/libwavpack: Conifer
+      Software, BSD-3-Clause (see extensions/wavpack/libwavpack/LICENSE); its
+      ARM routines by David Bryant, GPL-2.0-or-later.
+- Cupertino Icons (https://github.com/flutter/packages): the icons of Album
+  Artists, Appearance, Chapter Marks, Chapter Menu, Clicker Modes, Cover Grid,
+  EU Volume Limit, Extension Info, Fast Seek, Fatigue Reduction, File Info,
+  FLAC, Hi-Res WAV/AIFF, Homebrew, iAP Auth Bypass, Library Sorting, Long Audio
+  Fix, Night Shift, Opus, Playback Queue, Progress Indicator, Sleep Timer,
+  Sound Menu, USB Debug, Vorbis and WavPack. MIT, see
+  assets/LICENSE.cupertino-icons in each of these extensions.
+- The Classic theme's dark background, carried by the Appearance extension, is
+  RepriseOS's themes/dark/background-dark-image.png by lgreitis (5ec8799).
+  GPL-3.0-only.
+
+No Apple firmware ships in this repository or its builds. Building reads the
+firmware from an IPSW the user supplies.

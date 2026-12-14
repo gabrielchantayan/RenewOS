@@ -1,0 +1,10 @@
+apps = "Apit"
+app_count_one = "%d appi"
+app_count = "%d appia"
+never_opened = "Ei avattu koskaan"
+opened_once = "Avattu kerran"
+opened_times = "Avattu %d kertaa"
+
+["@manifest"]
+name = "Omatekoiset apit ja pelit"
+description = "Käynnistä kansioiden /RenewOS/Apps ja /RenewOS/Games apit ja pelit Ekstrat-valikosta ilman Applen allekirjoitusta."

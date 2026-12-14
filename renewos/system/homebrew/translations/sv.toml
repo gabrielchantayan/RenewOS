@@ -1,0 +1,10 @@
+apps = "Appar"
+app_count_one = "%d app"
+app_count = "%d appar"
+never_opened = "Aldrig öppnad"
+opened_once = "Öppnad en gång"
+opened_times = "Öppnad %d gånger"
+
+["@manifest"]
+name = "Egenutvecklade appar"
+description = "Appar och spel från /RenewOS/Apps och /RenewOS/Games visas under Extra och startas utan signatur från Apple."

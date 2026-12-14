@@ -1,0 +1,7 @@
+album_artists = "Umělci alb"
+album_artists_in_music = "Interpreti alb v nabídce Hudba"
+album_artists_in_main_menu = "Interpreti alb v hlavní nabídce"
+
+["@manifest"]
+name = "Umělci alb"
+description = "V nabídce Hudba nebo v hlavní nabídce můžete procházet knihovnu podle interpreta alba. Pokud chybí, použije se interpret skladby."

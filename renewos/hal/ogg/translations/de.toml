@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Ogg Vorbis und Opus"
+description = "Ogg-Dateien mit Vorbis- oder Opus-Ton in Mono und Stereo abspielen und darin vor- und zurückspulen."

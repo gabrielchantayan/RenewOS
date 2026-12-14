@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Kodek"
+description = "Spiller av filer i tilleggsformatene med egen filtolker og dekoder i Apples spiller, slik Apple spiller av sine egne komprimerte formater."

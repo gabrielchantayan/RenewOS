@@ -315,6 +315,7 @@ static void invalid_settings(struct expectation *expected)
         "database scan paths: //",
         "database scan paths: /Bad\\Path",
         "database scan paths: /.rockbox:/iPod_Control",
+        "database scan paths: /ReNeWoS/Data:/Reprise:/Revola",
         "database scan paths: /Music:/bad\x01",
         "database scan paths: /Music:/\xc0\xaf",
         "database scan paths: /a:/b:/c:/d:/e:/f:/g:/h:/i:/j:/k:/l:/m",
@@ -392,7 +393,7 @@ int main(int argc, char **argv)
     char long_names[2][244], long_dirs[2][258], deepest[18][41], allowed[266];
     const char *bounded[] = {allowed, NULL};
     static const struct listing custom[] = {
-        {"", {"Archive", "Music", "iPod_Control"}, 7},
+        {"", {"Archive", "Music", "iPod_Control", "ReNeWoS", "Reprise", "Revola"}, 63},
         {"/Archive", {"Live"}, 1},
         {"/Archive/Live", {"original.flac"}, 0},
         {"/Music", {"first.mp3"}, 0},
@@ -533,7 +534,7 @@ int main(int argc, char **argv)
         fixture = custom;
         if (!strcmp(argv[1], "configured-roots"))
             config = "\xef\xbb\xbf \tDaTaBaSe ScAn PaThS \t: /Archive/Live : \t/Archive :"
-                     " /Music/ : /mUSIC : /iPod_Control \t\rvolume: -12";
+                     " /Music/ : /mUSIC : /iPod_Control : /ReNeWoS/Data \t\rvolume: -12";
         else if (!strcmp(argv[1], "absent-key"))
             config = "# database scan paths: /Archive\nvolume: -12\r\n";
         else if (!strcmp(argv[1], "volume-root"))

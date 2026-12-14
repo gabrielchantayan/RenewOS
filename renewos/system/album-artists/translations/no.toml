@@ -1,0 +1,7 @@
+album_artists = "Albumartister"
+album_artists_in_music = "Albumartister i Musikk"
+album_artists_in_main_menu = "Albumartister i hovedmenyen"
+
+["@manifest"]
+name = "Albumartister"
+description = "Bla i biblioteket etter albumartist fra Musikk eller hovedmenyen. Hvis albumartist mangler, brukes artist."

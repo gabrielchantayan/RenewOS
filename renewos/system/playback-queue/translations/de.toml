@@ -1,0 +1,24 @@
+# German, with Apple Music's terms; Play Next from RepriseOS pull request 28 by zandercodes.
+up_next = "Als Nächstes"
+play_next = "Als Nächstes wiedergeben"
+play_last = "Zuletzt wiedergeben"
+clear_up_next = "Als Nächstes leeren"
+no_upcoming_items = "Keine weiteren Titel"
+remove = "Entfernen"
+file_info = "Dateiinformationen"
+up_next_in_music = "Als Nächstes in Musik"
+up_next_in_main_menu = "Als Nächstes im Hauptmenü"
+
+[clear]
+label = "Leeren"
+question = "„Als Nächstes“ leeren?"
+detail = "Die Titel nach dem aktuellen werden aus der Warteschlange entfernt."
+
+[browse]
+album = "Zum Album"
+artist = "Zum Interpreten"
+compilation = "Zur Compilation"
+
+["@manifest"]
+name = "Wiedergabe-Warteschlange"
+description = "Reiht Titel, Alben, Interpreten oder Podcast-Folgen mit „Als Nächstes wiedergeben“ oder „Zuletzt wiedergeben“ ein. Die Warteschlange lässt sich jederzeit ansehen und ändern."

@@ -1,0 +1,72 @@
+playback_log = "Çalma Günlüğü"
+save_your_listening_history = "Dinleme Geçmişinizi Kaydedin"
+enabled = "Etkin"
+columns = "Sütunlar"
+last_column = "%s (birini tut)"
+column_order = "Sütun Sırası"
+podcasts = "Podcast'ler"
+
+[format]
+label = "Biçim"
+scrobbler = "Scrobbler"
+detailed = "Ayrıntılı"
+both = "Her İkisi"
+
+[format_caption]
+scrobbler = "Last.fm için Scrobbler Günlüğü"
+detailed = "Seçtiğiniz Sütunlarla Rapor"
+both = "Scrobbler Günlüğü ve Rapor"
+
+[file_type]
+label = "Dosya Türü"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Sekmeyle Ayrılmış Rapor"
+csv = "Virgülle Ayrılmış Rapor"
+
+[order]
+moving = "Taşınıyor"
+reset = "Sırayı Sıfırla"
+custom = "Özel Sıra"
+standard = "Standart Sıra"
+
+[columns_caption]
+all = "Tüm Sütunlar"
+one = "1 Sütun"
+n = "%u Sütun"
+
+[column]
+title = "Başlık"
+composer = "Besteci"
+genre = "Tür"
+track_number = "Parça Numarası"
+disc_number = "Disk Numarası"
+rating = "Puan"
+length = "Süre"
+bit_rate = "Bit Hızı"
+sample_rate = "Örnekleme Hızı"
+persistent_id = "Kalıcı Kimlik"
+start_time = "Başlangıç Saati"
+end_time = "Bitiş Saati"
+start_time_utc = "Başlangıç Saati (UTC)"
+end_time_utc = "Bitiş Saati (UTC)"
+time_zone = "Saat Dilimi"
+session = "Oturum"
+time_listened = "Dinleme Süresi"
+percent_listened = "Dinlenen Yüzde"
+stop_position = "Durma Konumu"
+how_it_ended = "Bitiş Şekli"
+counted_as = "Sayılma Şekli"
+play_count = "Çalma Sayısı"
+skip_count = "Atlama Sayısı"
+shuffle = "Karıştır"
+repeat = "Yinele"
+queue_position = "Sıradaki Konum"
+queue_length = "Sıra Uzunluğu"
+row_version = "Satır Sürümü"
+
+["@manifest"]
+name = "Çalma Günlüğü"
+description = "Dinledikleriniz için bir Scrobbler günlüğü ve ayrıntılı dinleme raporları oluşturun."

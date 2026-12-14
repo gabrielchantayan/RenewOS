@@ -104,15 +104,15 @@ An optional library's function is NULL when the library is missing, failed to lo
 
 ## The `reprise` library
 
-The core answers the library id `reprise` itself. List it under `optional`. `reprise.toml` declares it and `reprise.h` declares its functions.
+RenewOS provides the compatibility library `reprise` itself. List it under `optional`. `reprise.toml` declares it and `reprise.h` declares its functions. RenewOS also provides the `codec` and `dsp` libraries through the system image. Do not install standalone copies.
 
 | Function | Returns |
 |---|---|
 | `reprise_legacy_preference(key, data, capacity)` | the stored value of an old firmware preference, copied into `data`; the bytes copied, 0 when absent |
-| `reprise_extension_count()` | the number of installed extensions, refused files included |
+| `reprise_extension_count()` | the number of optional extensions, refused files included; built-in services are never counted |
 | `reprise_extension(index, &out)` | an installed extension: its manifest texts, its state or the reason it fails to start, and the heap it holds and has held at most; 0 past the last |
 | `reprise_extension_library(index, n, &optional)` | the id of manifest library `n` of extension `index`, required ones first; NULL past the last |
-| `reprise_core_bytes()` | the heap of the runtime image and its own screens |
+| `reprise_core_bytes()` | the heap of the runtime image, built-in services and their screens |
 
 The Extension Info extension shows these in Settings > Extensions.
 

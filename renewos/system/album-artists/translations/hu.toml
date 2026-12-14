@@ -1,0 +1,7 @@
+album_artists = "Albumelőadók"
+album_artists_in_music = "Albumelőadók a Zene menüben"
+album_artists_in_main_menu = "Albumelőadók a főmenüben"
+
+["@manifest"]
+name = "Albumelőadók"
+description = "A Zene menüből vagy a főmenüből albumelőadó szerint böngészhetsz a zenetárban. Ha nincs albumelőadó megadva, az előadó neve számít."

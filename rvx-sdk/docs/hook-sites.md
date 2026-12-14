@@ -8,13 +8,13 @@ A named site's id is the 32-bit FNV-1a hash of its name, such as `Preferences_Lo
 
 ## Site rows
 
-`payload/rvx/site_table.inc` in the RepriseOS repository lists the named sites. Each row is `{id, address, stock word, kind, chain, argc, copy}`, with the site name in a comment.
+`payload/rvx/site_table.inc` in the RenewOS repository lists the named sites. Each row is `{id, address, stock word, kind, chain, argc, copy}`, with the site name in a comment.
 
 | Field | Meaning |
 |---|---|
 | id | the site id |
 | address | the patched word |
-| stock word | the word Apple has there; the first bind refuses any other word, except at a word the RepriseOS core patches itself |
+| stock word | the word Apple has there; the first bind refuses any other word, except at a word the RenewOS core patches itself |
 | kind | what the word is, see [Kinds](#kinds) |
 | chain | 1 when several filters may share the site, 0 for an exclusive site |
 | argc | Apple's register arguments in the low four bits, its stack arguments in the high four; `20` (0x14) is four register arguments and one stack argument |
@@ -55,7 +55,7 @@ A manifest declares up to eight [raw sites](raw-sites.md). They are exclusive. [
 
 ## Adding a named site
 
-Propose a named site to the RepriseOS repository when other extensions could use it too:
+Propose a named site to the RenewOS repository when other extensions could use it too:
 
 1. Name the function and the patch site in `rvx-sdk/osos-2.0.5.h` and `osos-2.0.5.ld`.
 2. Add the row to `payload/rvx/site_table.inc` with the FNV-1a id and the name in its comment. The core has 256 hook vectors. The named sites take one each. Raw sites bind to the rest.

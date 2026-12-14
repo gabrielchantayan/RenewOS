@@ -10,8 +10,18 @@
 #define PATCH_ARM
 #include "fake_files.h"
 
-#define STORE_FILE "iPod_Control\\Device\\CFWPreferences"
+#define STORE_FILE "/RenewOS/Data/Settings/CFWPreferences"
 #define BACKUP_FILE STORE_FILE ".bak"
+#define OLD_FILE "iPod_Control\\Device\\CFWPreferences"
+
+static int fake_directory(const char *name, uint32_t volume)
+{
+    assert(!strcmp(name, "/RenewOS/Data/Settings") && !volume);
+    return 0;
+}
+
+#undef OSOS_DIRECTORY_CREATE_WITH_PARENTS
+#define OSOS_DIRECTORY_CREATE_WITH_PARENTS ((uintptr_t)fake_directory)
 
 #include "../../../payload/preferences.c"
 #include "../../../payload/store.c"
@@ -231,9 +241,56 @@ static void check_read_failures(void)
     assert(migrating && !blocked);
 }
 
+static void check_upgrade(void)
+{
+    empty_disk();
+    boot();
+    uint32_t value = 7;
+    cfw_store_set(1, &value, sizeof value);
+    cfw_store_flush();
+    struct fake_file saved = *store_file();
+    fake_put(OLD_FILE, saved.data, saved.size);
+    store_file()->exists = 0;
+
+    /* A read error must not make this look like a fresh installation. */
+    fake_fail_read = OLD_FILE;
+    boot();
+    cfw_store_flush();
+    assert(!store_file() && blocked);
+    fake_fail_read = NULL;
+    boot();
+    assert(cfw_store_get(1, &value, sizeof value) == sizeof value && value == 7);
+    fake_partial_write = 9;
+    cfw_store_flush();
+    fake_partial_write = -1;
+    boot();
+    cfw_store_flush();
+    assert(!dirty && !memcmp(store_file()->data, saved.data, saved.size));
+
+    /* A reset takes precedence over old settings without changing the
+     * source of the import, even when a legacy backup exists. */
+    fake_put(OLD_FILE ".bak", saved.data, saved.size);
+    cfw_store_clear();
+    cfw_store_flush();
+    boot();
+    assert(!cfw_store_get(1, &value, sizeof value));
+    assert(!memcmp(fake_find(OLD_FILE, 0)->data, saved.data, saved.size));
+
+    /* Preserve a legacy backup if its primary was torn. */
+    store_file()->exists = 0;
+    fake_find(BACKUP_FILE, 0)->exists = 0;
+    fake_find(OLD_FILE, 0)->size = 3;
+    boot();
+    cfw_store_flush();
+    assert(!memcmp(store_file()->data, saved.data, saved.size));
+    assert(fake_find(OLD_FILE, 0)->size == 3 && !fake_deletes);
+    assert(!memcmp(fake_find(OLD_FILE ".bak", 0)->data, saved.data, saved.size));
+}
+
 int main(void)
 {
     check_records();
+    check_upgrade();
     check_recovery();
     check_read_failures();
     return 0;

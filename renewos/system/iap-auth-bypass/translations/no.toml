@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Omgå iAP-autentisering"
+description = "La tilbehør bruke iAP-kommandoer som krever autentisering, uten en autentiseringsbrikke fra Apple."

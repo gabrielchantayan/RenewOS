@@ -1,0 +1,14 @@
+id = "clicker-modes"
+name = "Clicker Modes"
+description = "Choose where the click wheel sound plays: the iPod's speaker, headphones, both or off."
+version = "0.2.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.12"
+stability = "beta"
+category = "system"
+
+[[module]]
+name = "main"
+trigger = "always"

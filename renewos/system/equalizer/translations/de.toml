@@ -1,0 +1,24 @@
+# German; Custom EQ, Peaking, Low shelf, High shelf, Type, Frequency and Gain from RepriseOS pull request 28 by zandercodes.
+custom_eq = "Eigener EQ"
+edit_eq = "EQ bearbeiten"
+profile = "EQ-Profil"
+earbuds = "Ohrhörer"
+in_ear = "In-Ear"
+over_ear = "Over-Ear"
+active = "Aktiv"
+adjust_your_sound = "Klang anpassen"
+gain = "Verstärkung"
+frequency = "Frequenz"
+q = "Q"
+auto_precut = "Auto-Vorabsenkung"
+eq_response = "Frequenzgang"
+
+[type]
+label = "Typ"
+peaking = "Glockenfilter"
+low_shelf = "Tiefen-Shelving"
+high_shelf = "Höhen-Shelving"
+
+["@manifest"]
+name = "Equalizer"
+description = "Verhindert Verzerrungen der EQ-Voreinstellungen und ergänzt eine eigene Voreinstellung mit fünf frei formbaren Bändern."

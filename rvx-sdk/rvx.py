@@ -37,6 +37,7 @@ import tomllib
 import translations
 
 MAGIC = 0x30585652  # RVX0
+SYSTEM_MAGIC = 0x314D5352  # RSM1: only valid inside the firmware's system image
 FORMAT = 1
 HEADER = struct.Struct("<7I")
 ENTRY = struct.Struct("<IBBBBIII")
@@ -326,16 +327,19 @@ def relocations(prefix, elf, imported=None):
     )
 
 
-def module_image(values, image, offsets, imports=(), exports=()):
+def module_image(
+    values, image, offsets, imports=(), exports=(), *, entry_name=SYMBOLS[-1]
+):
     """The payload of one module: struct rvx_module, text and data, then the
     relocation, import and export tables. `values` are its symbols, `image`
     the raw binary from address 0, `imports` (offset, library id, name)
     triples of words linked as 0 that the core points at the library's
     function, `exports` the names of its own functions a library offers."""
-    for name in SYMBOLS:
+    required = (*SYMBOLS[:-1], entry_name)
+    for name in required:
         if name not in values:
             raise ValueError(f"missing symbol {name}")
-    data_start, data_end, bss_end, entry = (values[n] for n in SYMBOLS)
+    data_start, data_end, bss_end, entry = (values[n] for n in required)
     if (
         not 0 <= data_start <= data_end <= bss_end
         or data_start % 4
@@ -424,7 +428,7 @@ def manifest_module_classes(compiled):
     ]
 
 
-def pack_extension(compiled, modules, assets, api, firmware):
+def pack_extension(compiled, modules, assets, api, firmware, *, magic=MAGIC):
     """The .rvx bytes and its entries in catalog order. `modules` are
     (name, payload) pairs in manifest order; `assets` are dictionaries with
     name, kind, data, preload (a PRELOAD name) and compress."""
@@ -499,7 +503,7 @@ def pack_extension(compiled, modules, assets, api, firmware):
     payloads = b"".join(padded(entries[index]["stored"]) for index in order)
     body = padded(compiled) + catalog + payloads
     header = HEADER.pack(
-        MAGIC,
+        magic,
         FORMAT,
         api,
         firmware,
@@ -510,13 +514,13 @@ def pack_extension(compiled, modules, assets, api, firmware):
     return header + body, entries
 
 
-def unpack(data):
+def unpack(data, *, magic=MAGIC):
     """Header and catalog of a .rvx, checked as the core checks them; module
     entries carry their struct rvx_module fields."""
     if len(data) < HEADER.size:
         raise ValueError("short header")
     header = dict(zip(HEADER_FIELDS, HEADER.unpack_from(data)))
-    if header["magic"] != MAGIC or header["format"] != FORMAT:
+    if header["magic"] != magic or header["format"] != FORMAT:
         raise ValueError(f"not an rvx format {FORMAT} file")
     compiled = data[HEADER.size : HEADER.size + header["manifest"]]
     count = manifest_modules(compiled)
@@ -612,13 +616,15 @@ def stale_literals(payload, catalog, folders=()):
     )
 
 
-def read_module(prefix, elf, scratch, imported=None, exports=()):
+def read_module(
+    prefix, elf, scratch, imported=None, exports=(), *, entry_name=SYMBOLS[-1]
+):
     values = symbols(prefix, elf)
     run([prefix + "objcopy", "-O", "binary", elf, scratch])
     image = scratch.read_bytes()
     scratch.unlink()
     offsets, imports = relocations(prefix, elf, imported)
-    return module_image(values, image, offsets, imports, exports)
+    return module_image(values, image, offsets, imports, exports, entry_name=entry_name)
 
 
 def imported_names(document, libraries):
@@ -656,6 +662,12 @@ def warnings(toml, document):
 
 def pack(prefix, out, toml, elves, api, firmware, libraries=()):
     document = tomllib.loads(toml.read_text())
+    system = out.suffix == ".rsm"
+    shell = toml.name == "system.toml"
+    if shell != (system and document.get("id") == "renewos"):
+        raise ValueError("The system shell requires system.toml and an RSM output")
+    magic = SYSTEM_MAGIC if system else MAGIC
+    entry_name = "renew_system_entry" if shell else "rv_module_entry"
     compiled = manifest.compile_manifest(document)
     checked_assets = manifest.assets(document)
     wanted = manifest.api_word(document["api"])
@@ -693,7 +705,10 @@ def pack(prefix, out, toml, elves, api, firmware, libraries=()):
     modules = []
     for name, elf in zip(names, elves):
         check_text_count(prefix, elf, catalog)
-        modules.append((name, read_module(prefix, elf, scratch, imported, exports)))
+        module = read_module(
+            prefix, elf, scratch, imported, exports, entry_name=entry_name
+        )
+        modules.append((name, module))
     folders = manifest.content_folders(document)
     for name, payload in modules:
         for text in stale_literals(payload, catalog, folders):
@@ -716,8 +731,10 @@ def pack(prefix, out, toml, elves, api, firmware, libraries=()):
                 "compress": False,
             }
         )
-    packed, entries = pack_extension(compiled, modules, assets, api, firmware)
-    checked_entries = unpack(packed)[1]
+    packed, entries = pack_extension(
+        compiled, modules, assets, api, firmware, magic=magic
+    )
+    checked_entries = unpack(packed, magic=magic)[1]
     classes = manifest_module_classes(compiled)
     out.write_bytes(packed)
     for index, (entry, checked) in enumerate(zip(entries, checked_entries)):

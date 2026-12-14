@@ -16,7 +16,7 @@ static enum usb_debug_mode debug_mode(void)
 
 void rvx_usb_mode_bind(void)
 {
-    for (Pkg *p = rvx_packages; p; p = p->next) {
+    for (Pkg *p = rvx_packages; p && p->system; p = p->next) {
         if (p->state == 2 && cfw_string_equal(p->id, "usb-debug")) {
             usb_debug = p;
             cfw_usb_mode_set_debug_override(debug_mode);

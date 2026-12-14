@@ -1,0 +1,23 @@
+custom_eq = "Egen EQ"
+edit_eq = "Rediger EQ"
+profile = "EQ-profil"
+earbuds = "Øretelefoner"
+in_ear = "I øregangen"
+over_ear = "Omkring øret"
+active = "Aktiv"
+adjust_your_sound = "Tilpas lyden"
+gain = "Forstærkning"
+frequency = "Frekvens"
+q = "Q"
+auto_precut = "Automatisk fordæmpning"
+eq_response = "EQ-kurve"
+
+[type]
+label = "Type"
+peaking = "Klokkefilter"
+low_shelf = "Basfilter"
+high_shelf = "Diskantfilter"
+
+["@manifest"]
+name = "Equalizer"
+description = "Undgå forvrængning med de faste EQ-indstillinger, og tilføj din egen indstilling med fem justerbare frekvensbånd."

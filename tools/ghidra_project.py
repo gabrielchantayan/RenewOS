@@ -64,8 +64,8 @@ def check_project(args):
     if args.command == "import":
         if args.project.exists():
             raise ValueError(f"Import requires a new project directory: {args.project}")
-        if not args.reprise.is_file() or not os.access(args.reprise, os.X_OK):
-            raise ValueError("Build reprise-cli in release mode or supply --reprise")
+        if not args.renewos.is_file() or not os.access(args.renewos, os.X_OK):
+            raise ValueError("Build renewos-cli in release mode or supply --renewos")
     else:
         if not (args.project / f"{args.name}.gpr").is_file():
             raise ValueError(f"Missing project: {args.project / args.name}")

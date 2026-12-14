@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 # RPL1: renewos/hal/renewos/sets.c. A path is a lookup key, never a host file.
-DATA = Path("Reprise/Data/Extensions/renewos")
+DATA = Path("RenewOS/Data")
 SLOTS = ("playlists.a", "playlists.b")
 HEADER = struct.Struct("<4s4I")
 ENTRY = struct.Struct("<64sIIIHH")

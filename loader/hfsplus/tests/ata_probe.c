@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "reader.h"
+#include "../../../payload/renew_layout.h"
 #include <string.h>
 #define REG(off) (*(volatile unsigned *)(0x38700000 + (off)))
 
@@ -68,8 +69,7 @@ __attribute__((noinline, noreturn)) void done(void)
 void entry(void)
 {
     struct hfs_disk disk = {read_disk, 0, DISK_BYTES};
-    const char *paths[] = {"/Reprise/Firmware/reprise.bin",
-                           "/Reprise/Firmware/loader.bin"};
+    const char *paths[] = {RENEW_FIRMWARE, RENEW_LOADER};
     unsigned addr[] = {0x0b000000, 0x0bc00000};
     for (int i = 0; i < 2; i++) {
         size_t len;

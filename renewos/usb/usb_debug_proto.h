@@ -152,8 +152,8 @@ void renew_dbg_init(struct renew_dbg_ctx *ctx, const struct renew_dbg_ops *ops,
 /* Append bytes into the chronological boot-log ring buffer. */
 void renew_dbg_log_write(struct renew_dbg_ctx *ctx, const uint8_t *data, size_t len);
 
-/* Validate a relative target path (no leading/trailing slash, no empty
- * segments, no "." or "..", no ':', no control chars, fits with ".tmp"). */
+/* Validate a writable volume-relative RenewOS path, including room for
+ * the staging suffix. Previous installations are read-only. */
 bool renew_dbg_validate_path(const char *path, size_t len);
 
 /* Dispatch an EP0 vendor control transfer.

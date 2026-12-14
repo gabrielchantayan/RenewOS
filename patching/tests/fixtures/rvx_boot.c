@@ -61,7 +61,7 @@ u32 rvx_next(const void *next, u32 manager, u32 layout, u32 c, u32 d, u32 e, u32
 
 int main(void)
 {
-    const char *path = "/Reprise/boot_stage.txt";
+    const char *path = "/RenewOS/boot_stage.txt";
     char prior[256] = {0};
     fake_put(path, prior, sizeof prior);
     assert(rvx_boot_log_active());

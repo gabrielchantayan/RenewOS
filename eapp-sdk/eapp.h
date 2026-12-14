@@ -236,8 +236,8 @@ uint32_t eapp_file_size(const struct eapp_file *file);
 uint32_t eapp_file_position(const struct eapp_file *file);
 void eapp_file_close(struct eapp_file *file);
 
-/* Files of the package's data folder, /Reprise/Data/Games/gamedata_RW/<id>/ for
- * a game and /Reprise/Data/Apps/appdata_RW/<id>/ for an app under RepriseOS, by
+/* Files of the package's data folder, /RenewOS/Data/Games/gamedata_RW/<id>/ for
+ * a game and /RenewOS/Data/Apps/appdata_RW/<id>/ for an app under RenewOS, by
  * path inside it with the package's path rules. Writing creates the folder and
  * replaces the file; the handle takes write, seek and close. The new contents
  * go to `<name>.tmp` beside the file and take its name when the handle is

@@ -1,0 +1,15 @@
+usb_debug = "Debugowanie USB"
+debugging = "Debugowanie"
+disk_mode = "Tryb dysku"
+
+[caption]
+answers_debug_requests = "Odpowiada na żądania debugowania"
+ignores_debug_requests = "Ignoruje żądania debugowania"
+enters_disk_mode_on_usb = "Włącza tryb dysku po podłączeniu USB"
+never_enters_disk_mode = "Nigdy nie włącza trybu dysku"
+debugging_with_disk_mode = "Debugowanie z trybem dysku"
+debugging_without_disk_mode = "Debugowanie bez trybu dysku"
+
+["@manifest"]
+name = "Debugowanie USB"
+description = "Narzędzie dla programistów. Umożliwia sprawdzanie stanu iPoda i sterowanie nim z komputera przez USB podczas odtwarzania muzyki. Włącz debugowanie w menu Ustawienia tego narzędzia."

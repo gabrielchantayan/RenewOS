@@ -1,0 +1,72 @@
+playback_log = "播放記錄"
+save_your_listening_history = "儲存聆聽記錄"
+enabled = "已啟用"
+columns = "欄位"
+last_column = "%s（保留一份）"
+column_order = "欄位順序"
+podcasts = "Podcast"
+
+[format]
+label = "格式"
+scrobbler = "聆聽紀錄器"
+detailed = "詳細"
+both = "兩者"
+
+[format_caption]
+scrobbler = "Last.fm 聆聽記錄檔"
+detailed = "自訂欄位報表"
+both = "聆聽記錄檔和報表"
+
+[file_type]
+label = "檔案類型"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "以定位字元分隔的報表"
+csv = "以逗號分隔的報表"
+
+[order]
+moving = "移動中"
+reset = "重置順序"
+custom = "自訂順序"
+standard = "標準順序"
+
+[columns_caption]
+all = "所有欄位"
+one = "1 欄"
+n = "%u 欄"
+
+[column]
+title = "標題"
+composer = "作曲者"
+genre = "音樂類型"
+track_number = "音軌編號"
+disc_number = "光碟編號"
+rating = "評分"
+length = "長度"
+bit_rate = "位元率"
+sample_rate = "取樣率"
+persistent_id = "永久 ID"
+start_time = "開始時間"
+end_time = "結束時間"
+start_time_utc = "開始時間（UTC）"
+end_time_utc = "結束時間（UTC）"
+time_zone = "時區"
+session = "工作階段"
+time_listened = "已聆聽時間"
+percent_listened = "已聆聽百分比"
+stop_position = "停止位置"
+how_it_ended = "結束方式"
+counted_as = "計入類別"
+play_count = "播放次數"
+skip_count = "略過次數"
+shuffle = "隨機播放"
+repeat = "重複播放"
+queue_position = "佇列位置"
+queue_length = "佇列長度"
+row_version = "列版本"
+
+["@manifest"]
+name = "播放記錄"
+description = "將播放內容寫入聆聽記錄檔，並產生詳細的聆聽報表。"

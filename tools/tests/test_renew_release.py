@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import bundle
+import export_bundle
 import installer_ci
 import renew_release as release
 
@@ -17,6 +19,8 @@ class RenewReleaseTests(unittest.TestCase):
     def test_tag_order_and_resume(self):
         tags = ["v0.5.3", "v1.9", "v1.10", "v2.0.1", "v2.0-beta"]
         self.assertEqual(release.plan("hotfix", ["v0.5.3"], []), ("1.0", None, False))
+        with self.assertRaisesRegex(ValueError, "installer 0.4.0"):
+            release.plan("0.3", [], [])
         self.assertEqual(release.plan("hotfix", tags, []), ("1.11", "1.10", False))
         self.assertEqual(release.plan("next", tags, []), ("2.0", "1.10", False))
         self.assertEqual(release.plan("2.4", tags, []), ("2.4", "1.10", False))
@@ -120,8 +124,15 @@ class RenewReleaseTests(unittest.TestCase):
             digest = hashlib.sha256(b"new").hexdigest()
             manifest = json.dumps(
                 {
+                    "schema": 2,
+                    "purpose": "release",
+                    "compatibility": {"target": "classic"},
+                    "minimum_installer_version": bundle.MINIMUM_INSTALLER_VERSION,
                     "version": "1.0.0",
-                    "components": {"renewos_assets": {"files": {"renewos": digest}}},
+                    "components": {
+                        group: {"format": fmt, "files": dict.fromkeys(paths, digest)}
+                        for group, (fmt, paths) in export_bundle.COMPONENTS.items()
+                    },
                     "assets": {digest: {"bytes": 3}},
                 }
             ).encode()

@@ -17,7 +17,7 @@ def generate(host):
     ui = Path(__file__).resolve().parent
     stock = tomllib.loads((ui / "native_strings.toml").read_text(encoding="utf-8"))
     catalog = Catalog(ui.parent / "hal/renewos/translations")
-    # The simulator has no RVX core. Give it the same catalogs and fallback
+    # The simulator has no firmware text service. Give it the same catalogs and fallback
     # order as the device. Apple resources stay on the iPod.
     extras = {
         text: index if host else f"RV_TEXT({key})"
@@ -42,8 +42,13 @@ def generate(host):
     print("static const struct label labels[] = {")
     for text in sorted(stock.keys() | extras.keys()):
         if text in stock:
-            resource, armenian = stock[text]
-            print(f"    {{{quote(text)}, {resource:#x}, {quote(armenian)}}},")
+            resource, armenian, vietnamese = stock[text]
+            if not armenian or not vietnamese:
+                raise ValueError(f"Missing native label for {text!r}")
+            print(
+                f"    {{{quote(text)}, {resource:#x}, &(const struct native_text)"
+                f"{{{quote(armenian)}, {quote(vietnamese)}}}}},"
+            )
         else:
             print(f"    {{{quote(text)}, {extras[text]}, NULL}},")
     print("};")

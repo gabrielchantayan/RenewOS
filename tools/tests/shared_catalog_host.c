@@ -17,9 +17,9 @@
 static const char *local(const struct osos_path *p)
 {
     assert(!p->volume);
-    if (!strcmp(p->text, "/Reprise/shared_catalog.idx"))
+    if (!strcmp(p->text, "/RenewOS/shared_catalog.idx"))
         return "shared_catalog.idx";
-    assert(!strcmp(p->text, "/Reprise/shared_catalog.bak"));
+    assert(!strcmp(p->text, "/RenewOS/shared_catalog.bak"));
     return "shared_catalog.bak";
 }
 static unsigned writes, short_write;
@@ -103,6 +103,7 @@ struct song {
 };
 static const struct song *songs, *current;
 static unsigned song_count;
+static int expected_codecs;
 static enum rvx_music_tree_result tree_result;
 Pkg *rvx_packages;
 
@@ -219,8 +220,10 @@ enum rvx_music_tree_result rvx_music_tree_walk(rvx_music_tree_visit_fn visit,
                                               void *context, rvx_music_tree_filter_fn filter)
 {
     (void)cancelled;
-    const char *excluded[] = {"cover.jpg", "skip.flac", "off.ogg", "off.opus", "._song.mp3",
-                              "._book.m4b", "protected.m4p", "movie.m4v"};
+    assert(filter(context, "audio.flac", 10, 6) == !!(expected_codecs & SHARED_ALLOW_FLAC));
+    assert(filter(context, "audio.ogg", 9, 6) == !!(expected_codecs & SHARED_ALLOW_OGG));
+    assert(filter(context, "audio.opus", 10, 6) == !!(expected_codecs & SHARED_ALLOW_OGG));
+    const char *excluded[] = {"cover.jpg", "._song.mp3", "._book.m4b", "protected.m4p", "movie.m4v"};
     for (unsigned i = 0; i < sizeof excluded / sizeof *excluded; i++) {
         const char *s = excluded[i];
         assert(!filter(context, s, strlen(s), strrchr(s, '.') + 1 - s));
@@ -354,6 +357,22 @@ static void import_history(void)
     assert(s.strings_reused == 8 && s.strings_inserted == 10);
     s = run_import(files, 3);
     assert(!writes && !audio_opens && clock_reads == 1 && s.hits == 3 && s.utf8_us);
+
+    /* A matching optional id cannot add codec support. At the same time,
+     * a first-party decoder works with no optional extensions installed. */
+    Pkg ogg = {.id = "ogg", .state = 2};
+    Pkg flac = {.id = "flac", .state = 2, .system = 1, .next = &ogg};
+    rvx_packages = &flac;
+    expected_codecs = SHARED_ALLOW_FLAC;
+    run_import(files, 3);
+    ogg.system = 1;
+    expected_codecs |= SHARED_ALLOW_OGG;
+    run_import(files, 3);
+    flac.state = 3;
+    expected_codecs = SHARED_ALLOW_OGG;
+    run_import(files, 3);
+    rvx_packages = NULL;
+    expected_codecs = 0;
     files[0].revision++;
     files[0].compilation = 0;
     s = run_import(files, 4);

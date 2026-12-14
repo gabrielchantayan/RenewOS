@@ -1,0 +1,23 @@
+custom_eq = "自訂 EQ"
+edit_eq = "編輯 EQ"
+profile = "EQ 設定檔"
+earbuds = "耳塞式"
+in_ear = "入耳式"
+over_ear = "耳罩式"
+active = "已啟用"
+adjust_your_sound = "調整音效"
+gain = "增益"
+frequency = "頻率"
+q = "Q"
+auto_precut = "自動預衰減"
+eq_response = "EQ 頻率響應"
+
+[type]
+label = "類型"
+peaking = "峰值濾波"
+low_shelf = "低頻棚架式"
+high_shelf = "高頻棚架式"
+
+["@manifest"]
+name = "等化器"
+description = "避免 EQ 預設值造成失真，並新增可自行調整五個頻段的「自訂」預設值。"

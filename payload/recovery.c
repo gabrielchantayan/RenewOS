@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "recovery.h"
+#include "renew_layout.h"
 #include "osos.h"
 #include "store.h"
 #include "usb_mode.h"
@@ -17,7 +18,8 @@
 #define WHEEL_BUTTONS_VALUE 0x8000023au
 #define WHEEL_CENTER 0x1u
 #define WARM_BOOT_NONE 0u
-#define COMMIT 0x31524352u /* RCR1 */
+#define COMMIT 0x31434e52u /* RNC1: do not replay a legacy firmware panic. */
+#define CRASH_DIR RENEW_ROOT "/Crashes"
 #define REPORT_BYTES 1280u
 
 enum { FILE_NOT_FOUND = -43, FILE_EOF = -39 };
@@ -106,7 +108,7 @@ void cfw_recovery_backlight(const uint32_t result[4])
 
 void cfw_recovery_path(char *out, uint32_t id)
 {
-    const char *prefix = "/Reprise/Crashes/";
+    const char *prefix = CRASH_DIR "/";
     while (*prefix)
         *out++ = *prefix++;
     for (int shift = 28; shift >= 0; shift -= 4)
@@ -146,13 +148,13 @@ static char *word(char *out, const char *key, uint32_t value)
 
 static uint32_t format(char *buffer)
 {
-    char *p = append(buffer, "RepriseOS crash report v1\n");
+    char *p = append(buffer, "RenewOS crash report v1\n");
     p = word(p, "Report", CFW_CRASH_RECORD->report_id);
     p = word(p, "Firmware", CFW_CRASH_RECORD->firmware);
     const volatile struct cfw_crash_owner *owner = &CFW_CRASH_RECORD->owner;
     p = word(p, "Attributed owner", owner->hash);
-    p = field(p, "Extension", owner->name, sizeof owner->name);
-    p = field(p, "Extension ID", owner->id, sizeof owner->id);
+    p = field(p, owner->hash ? "Extension" : "System service", owner->name, sizeof owner->name);
+    p = field(p, owner->hash ? "Extension ID" : "Service ID", owner->id, sizeof owner->id);
     p = field(p, "File", owner->file, sizeof owner->file);
     p = word(p, "File size", owner->size);
     static const char *const labels[] = {
@@ -170,10 +172,10 @@ static uint32_t format(char *buffer)
     p = word(p, "I2C clock gates", CFW_CRASH_RECORD->backlight[1]);
     p = word(p, "I2C status", CFW_CRASH_RECORD->backlight[2]);
     p = word(p, "I2C control", CFW_CRASH_RECORD->backlight[3]);
-    if (owner->repository[0])
+    if (owner->hash && owner->repository[0])
         p = field(p, "Repository", owner->repository, sizeof owner->repository);
     else
-        p = append(p, "Issue: https://github.com/RepriseOS/repriseos/issues\n");
+        p = append(p, "Issue: https://github.com/gabrielchantayan/RenewOS/issues\n");
     return (uint32_t)(p - buffer);
 }
 
@@ -312,7 +314,7 @@ void cfw_recovery_prepare(void)
     if (!cfw_disk_owned())
         return;
     int directory =
-        !((directory_fn)OSOS_DIRECTORY_CREATE_WITH_PARENTS)("/Reprise/Crashes", 0);
+        !((directory_fn)OSOS_DIRECTORY_CREATE_WITH_PARENTS)(CRASH_DIR, 0);
     if (valid) {
         if (!CFW_CRASH_RECORD->report_id) {
             if (!directory)

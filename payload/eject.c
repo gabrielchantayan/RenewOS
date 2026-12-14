@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "osos.h"
 #include "patch.h"
+#include "renew_layout.h"
 
 int cfw_reprise_reload_database(void *database);
 
@@ -22,7 +23,7 @@ PATCH_ARM int cfw_disk_mode_reload(void *database)
 {
     int result = cfw_reprise_reload_database(database);
     struct osos_path path;
-    osos_path_init(&path, "iPod_Control\\Device\\RepriseReboot1.req");
+    osos_path_init(&path, RENEW_ROOT "/RenewOSReboot1.req");
     void *file;
     if (osos_file_open(&path, 1, &file))
         return result;

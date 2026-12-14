@@ -1,0 +1,11 @@
+title = "EU 음량 범위"
+range = "재시동 후"
+stock = "Apple 상한"
+extend = "EU 제한 해제 시 상한 높이기"
+warning = "청력 손상 위험"
+risk = "높은 음량은 청력을 손상시킵니다."
+user_limit = "직접 설정한 음량 제한은 유지됩니다."
+
+["@manifest"]
+name = "EU 음량 제한"
+description = "기본적으로 Apple의 음량 정책을 따릅니다. EU 제한이 꺼져 있을 때 재시동 후 음량 상한을 높일 수 있습니다. 사용자 설정 제한, 경고 및 소음 노출 보호 기능은 그대로 유지됩니다."

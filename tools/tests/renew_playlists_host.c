@@ -11,7 +11,7 @@ static int owned = 1;
 #define cfw_disk_idle() owned
 #include "renewos/hal/renewos/sets.c"
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static int allocations, fail_write, fail_read, writes, captured, shown, reversed, missing;
 static struct rv_panel panel;
 static const char *const filenames[] = {"/Music/A.mp3", "/Music/B-long.flac"};

@@ -482,9 +482,6 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
             assert(sh.settings.scrobbling == 1);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(sh.settings.scrobbling == 0);
-            sh.settings.scrobbling = -1;
-            ui_shell_handle_key(&sh, UI_KEY_SELECT);
-            assert(sh.settings.scrobbling == -1);
             assert(ui_shell_adjust(&sh, 1) && ui_shell_scroll(&sh) == 1);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(ui_shell_screen(&sh) == UI_SCREEN_APPEARANCE);
@@ -1575,13 +1572,7 @@ static void test_equalizer_choices(void)
     down(&sh, UI_SETTING_EQ);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     ui_shell_adjust(&sh, 100);
-    assert(ui_shell_selected(&sh) == UI_EQ_CUSTOM - 1);
-    ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    assert(sh.settings.eq_preset == UI_EQ_CUSTOM - 1);
-
-    sh.settings.eq_custom_available = 1;
-    ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    down(&sh, 1);
+    /* Custom is part of the system, including before any optional packages load. */
     assert(ui_shell_selected(&sh) == UI_EQ_CUSTOM);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(sh.settings.eq_preset == UI_EQ_CUSTOM);

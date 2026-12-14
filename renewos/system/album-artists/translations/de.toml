@@ -1,0 +1,7 @@
+album_artists = "Albuminterpreten"
+album_artists_in_music = "Albuminterpreten in „Musik“"
+album_artists_in_main_menu = "Albuminterpreten im Hauptmenü"
+
+["@manifest"]
+name = "Albuminterpreten"
+description = "Unter „Musik“ oder im Hauptmenü die Mediathek nach Albuminterpret durchsuchen. Fehlt dieser, wird der Interpret verwendet."

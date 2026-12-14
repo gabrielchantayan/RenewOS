@@ -1,0 +1,15 @@
+usb_debug = "Depuração USB"
+debugging = "Depuração"
+disk_mode = "Modo de disco"
+
+[caption]
+answers_debug_requests = "Responde a pedidos de depuração"
+ignores_debug_requests = "Ignora pedidos de depuração"
+enters_disk_mode_on_usb = "Entra em modo de disco ao ligar por USB"
+never_enters_disk_mode = "Nunca entra em modo de disco"
+debugging_with_disk_mode = "Depuração com modo de disco"
+debugging_without_disk_mode = "Depuração sem modo de disco"
+
+["@manifest"]
+name = "Depuração USB"
+description = "Ferramenta de desenvolvimento. Permite a um computador inspecionar e controlar o iPod por USB durante a reprodução de música. Ative a depuração no menu Definições da ferramenta."

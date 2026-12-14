@@ -1,0 +1,23 @@
+custom_eq = "Özel EQ"
+edit_eq = "EQ'yu Düzenle"
+profile = "EQ Profili"
+earbuds = "Klasik Kulaklık"
+in_ear = "Kulak İçi"
+over_ear = "Kulak Çevreleyen"
+active = "Etkin"
+adjust_your_sound = "Sesi Ayarla"
+gain = "Kazanç"
+frequency = "Frekans"
+q = "Q"
+auto_precut = "Otomatik ön kısma"
+eq_response = "EQ tepkisi"
+
+[type]
+label = "Tür"
+peaking = "Çan Tipi"
+low_shelf = "Bas raf filtresi"
+high_shelf = "Tiz raf filtresi"
+
+["@manifest"]
+name = "Ekolayzır"
+description = "Hazır EQ ayarlarının seste bozulmaya yol açmasını önleyin ve beş bandını kendiniz ayarlayabileceğiniz bir Özel ayar ekleyin."

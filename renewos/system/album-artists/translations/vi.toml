@@ -1,0 +1,7 @@
+album_artists = "Nghệ sĩ chính"
+album_artists_in_music = "Nghệ sĩ album trong Nhạc"
+album_artists_in_main_menu = "Nghệ sĩ album ở trình đơn chính"
+
+["@manifest"]
+name = "Nghệ sĩ chính"
+description = "Từ Nhạc hoặc trình đơn chính, duyệt thư viện theo nghệ sĩ album. Nếu thiếu, dùng tên nghệ sĩ."

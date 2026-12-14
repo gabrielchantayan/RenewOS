@@ -1,0 +1,15 @@
+usb_debug = "USB 偵錯"
+debugging = "偵錯"
+disk_mode = "磁碟模式"
+
+[caption]
+answers_debug_requests = "回應除錯要求"
+ignores_debug_requests = "忽略除錯要求"
+enters_disk_mode_on_usb = "連接 USB 時進入磁碟模式"
+never_enters_disk_mode = "永不進入磁碟模式"
+debugging_with_disk_mode = "除錯時啟用磁碟模式"
+debugging_without_disk_mode = "除錯時不啟用磁碟模式"
+
+["@manifest"]
+name = "USB 偵錯"
+description = "開發者工具。播放音樂時，電腦可透過 USB 檢查及控制 iPod。請在此工具的「設定」選單中開啟「除錯」。"

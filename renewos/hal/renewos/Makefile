@@ -50,6 +50,8 @@ EXTRA_CFLAGS := \
 	-ffunction-sections \
 	-fdata-sections
 
+SYSTEM := 1
+SYSTEM_ENTRY := renew_system_entry
 SDK := $(abspath ../../../rvx-sdk)
 include $(SDK)/rv.mk
 
@@ -68,5 +70,5 @@ $(OUT)/main/ui_theme.c.o: $(OUT)/theme_data.inc
 $(OUT)/main/ui_theme.c.o: CFLAGS += -I$(OUT)
 
 $(OUT)/main/ui_locale.c.o: $(OUT)/ui_locale.inc
-$(OUT)/main/ui_locale.c.o: CFLAGS += -I$(OUT) -DRENEW_RVX
-$(OUT)/main/main.c.o $(OUT)/main/ui_font.c.o $(OUT)/main/ui_shell.c.o: CFLAGS += -DRENEW_RVX
+$(OUT)/main/ui_locale.c.o: CFLAGS += -I$(OUT) -DRENEW_DEVICE_SHELL
+$(OUT)/main/main.c.o $(OUT)/main/ui_font.c.o $(OUT)/main/ui_shell.c.o: CFLAGS += -DRENEW_DEVICE_SHELL

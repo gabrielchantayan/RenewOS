@@ -549,7 +549,7 @@ function openDialog(action,index){
     const fail=checks.find(([,ratio])=>ratio<4.5);
     body='<h2>Export palette</h2><p>RenewOS supports background and accent colors in both modes. Illustrations, picker designs and layout changes are preview concepts only.</p>'+
       checks.map(([name,ratio])=>`<div class="field ${ratio<4.5?'bad':''}">${name} · text contrast<span>${ratio.toFixed(2)}:1</span></div>`).join('')+
-      (fail?`<p class="bad">Use Customize to increase ${fail[0].toLowerCase()} mode contrast to at least 4.5:1.</p>`:'<p>Copy the .rnp file to <b>/Reprise/Data/Extensions/renewos/Styles/</b>, eject, then select it in Settings → Custom Style → Palette.</p>');
+      (fail?`<p class="bad">Use Customize to increase ${fail[0].toLowerCase()} mode contrast to at least 4.5:1.</p>`:'<p>Copy the .rnp file to <b>/RenewOS/Data/Styles/</b>, eject, then select it in Settings → Custom Style → Palette.</p>');
     confirm='Download .rnp';disabled=!!fail;
   }
   $('#formBody').innerHTML=body;$('#confirm').textContent=confirm;$('#confirm').disabled=disabled;

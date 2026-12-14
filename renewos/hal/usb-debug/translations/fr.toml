@@ -1,0 +1,15 @@
+usb_debug = "Débogage USB"
+debugging = "Débogage"
+disk_mode = "Mode disque"
+
+[caption]
+answers_debug_requests = "Répond aux requêtes de débogage"
+ignores_debug_requests = "Ignore les requêtes de débogage"
+enters_disk_mode_on_usb = "Passe en mode disque à la connexion USB"
+never_enters_disk_mode = "Ne passe jamais en mode disque"
+debugging_with_disk_mode = "Débogage avec mode disque"
+debugging_without_disk_mode = "Débogage sans mode disque"
+
+["@manifest"]
+name = "Débogage USB"
+description = "Outil de développement. Permet à un ordinateur d’inspecter et de contrôler l’iPod via USB pendant la lecture de musique. Activez le débogage dans le menu Réglages de l’outil."

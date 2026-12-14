@@ -1,0 +1,23 @@
+up_next = "Phát tiếp"
+play_next = "Phát tiếp theo"
+play_last = "Phát sau cùng"
+clear_up_next = "Xóa danh sách phát tiếp"
+no_upcoming_items = "Không có mục phát tiếp"
+remove = "Gỡ bỏ"
+file_info = "Thông tin tệp"
+up_next_in_music = "Phát tiếp trong mục Nhạc"
+up_next_in_main_menu = "Phát tiếp trong trình đơn chính"
+
+[clear]
+label = "Xóa"
+question = "Xóa danh sách phát tiếp?"
+detail = "Các mục sau mục đang phát sẽ bị gỡ khỏi hàng đợi."
+
+[browse]
+album = "Duyệt album"
+artist = "Duyệt nghệ sĩ"
+compilation = "Duyệt tuyển tập"
+
+["@manifest"]
+name = "Hàng đợi phát"
+description = "Chọn Phát tiếp hoặc Phát cuối để thêm bài hát, album, nghệ sĩ hoặc tập podcast vào hàng đợi. Bạn có thể xem và sửa hàng đợi bất cứ lúc nào."

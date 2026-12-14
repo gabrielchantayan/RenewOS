@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 144 144" stroke-linejoin="round">
+  <defs>
+    <radialGradient id="shadow">
+      <stop stop-color="#21160a" stop-opacity=".55" />
+      <stop offset=".7" stop-color="#261a0e" stop-opacity=".24" />
+      <stop offset="1" stop-color="#261a0e" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#ffe9b6" />
+      <stop offset=".6" stop-color="#daa25d" />
+      <stop offset="1" stop-color="#ad6c30" />
+    </linearGradient>
+    <linearGradient id="inside" x2="0" y2="1">
+      <stop stop-color="#4c2610" />
+      <stop offset="1" stop-color="#ae6d36" />
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1=".85" x2="1" y2=".15">
+      <stop stop-color="#525963" />
+      <stop offset=".19" stop-color="#eaf6ff" />
+      <stop offset=".34" stop-color="#a4acb4" />
+      <stop offset=".52" stop-color="#778596" />
+      <stop offset=".69" stop-color="#e9eef2" />
+      <stop offset=".79" stop-color="#fff" />
+      <stop offset="1" stop-color="#778592" />
+    </linearGradient>
+    <linearGradient
+      id="spectrum"
+      gradientUnits="userSpaceOnUse"
+      x1="-38"
+      y1="-8"
+      x2="-21"
+      y2="-34"
+    >
+      <stop stop-color="#7ebaff" stop-opacity="0" />
+      <stop offset=".14" stop-color="#9285ff" />
+      <stop offset=".3" stop-color="#6adbff" />
+      <stop offset=".46" stop-color="#c2ffd6" />
+      <stop offset=".57" stop-color="#fffda1" />
+      <stop offset=".71" stop-color="#ffbb88" />
+      <stop offset=".85" stop-color="#f79cd2" />
+      <stop offset="1" stop-color="#b39fff" stop-opacity="0" />
+    </linearGradient>
+    <radialGradient id="grooves">
+      <stop offset=".4" stop-color="#fff" stop-opacity="0" />
+      <stop offset=".82" stop-color="#fff" stop-opacity=".28" />
+      <stop offset=".94" stop-color="#c8edff" stop-opacity=".05" />
+      <stop offset="1" stop-color="#465269" stop-opacity=".55" />
+    </radialGradient>
+    <linearGradient id="front" x1=".25" y1="0" x2="0" y2="1">
+      <stop stop-color="#6a3614" />
+      <stop offset=".37" stop-color="#a76228" />
+      <stop offset=".61" stop-color="#d79852" />
+      <stop offset="1" stop-color="#f3c27e" />
+    </linearGradient>
+    <linearGradient id="side" x1=".68" y1=".14" x2="1" y2="1">
+      <stop stop-color="#492309" />
+      <stop offset=".4" stop-color="#794017" />
+      <stop offset=".72" stop-color="#af692c" />
+      <stop offset="1" stop-color="#c5803b" />
+    </linearGradient>
+    <linearGradient id="flap" x1=".2" y1=".85" x2=".4" y2="0">
+      <stop stop-color="#efb66b" />
+      <stop offset=".5" stop-color="#ffe1a4" />
+      <stop offset="1" stop-color="#ffeec6" />
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1=".2" x2=".72" y2="1">
+      <stop stop-color="#f2bc76" />
+      <stop offset=".5" stop-color="#e4a75a" />
+      <stop offset="1" stop-color="#c5823d" />
+    </linearGradient>
+    <pattern id="paper" width="9" height="7" patternUnits="userSpaceOnUse">
+      <path
+        d="m1 1 2 .5m2 3 1-.3M.5 6l1-.5M7 1h1"
+        stroke="#6f3811"
+        stroke-width=".5"
+        opacity=".24"
+      />
+      <path d="m3 5 1 .7M6 2h1.5M2 3l1-.4" stroke="#fff6d6" stroke-width=".6" opacity=".45" />
+    </pattern>
+  </defs>
+
+  <ellipse cx="73" cy="119" rx="70" ry="17" fill="url(#shadow)" />
+  <ellipse cx="79" cy="133" rx="35" ry="10" fill="url(#shadow)" />
+
+  <!-- Folded back flaps and the inside of the carton. -->
+  <g stroke="#995b28" stroke-width="1.2">
+    <path d="m17 55-13-13 48-16 12 13 11-12 64 15-12 12-44 21Z" fill="url(#back)" />
+    <path d="m17 55 47-16 63 15-44 21Z" fill="url(#inside)" />
+    <path d="m6 42 46-15m24 1 61 14" stroke="#fff2ca" />
+  </g>
+
+  <!-- The hub is open so that the inside of the box shows through. -->
+  <g transform="translate(70 46) rotate(-14) scale(.96 1)">
+    <path
+      fill-rule="evenodd"
+      d="M0-42a42 42 0 1 0 0 84 42 42 0 1 0 0-84M0-5a5 5 0 1 0 0 10 5 5 0 1 0 0-10"
+      fill="url(#silver)"
+      stroke="#65707c"
+      stroke-width="1.3"
+    />
+    <path d="M-14-3-39-7A39.6 39.6 0 0 1-19-34.7L-7-12Z" fill="url(#spectrum)" />
+    <path
+      d="M-14-3-39-7A39.6 39.6 0 0 1-19-34.7L-7-12Z"
+      transform="rotate(166)"
+      fill="url(#spectrum)"
+      opacity=".86"
+    />
+    <path
+      d="m-4-13-8-25q6-2 13-1.5L0-14Zm16 6 21-15q3 4 5 10L13-4Zm-25 12-26 3 4 11 23-12Z"
+      fill="#fff"
+      opacity=".58"
+    />
+    <path
+      d="m4-13 6-25 5 1-10 24ZM13 1l26 2-2 10-24-9Zm-26-2-26-4v5Z"
+      fill="#465572"
+      opacity=".38"
+    />
+    <circle r="39.6" fill="url(#grooves)" stroke="#667587" stroke-width=".7" />
+    <g fill="none">
+      <circle r="41" stroke="#fff" stroke-width="1.5" />
+      <circle r="38.5" stroke="#fff" stroke-opacity=".67" />
+      <circle r="36.9" stroke="#687187" stroke-width=".45" stroke-opacity=".46" />
+      <circle r="15" stroke="#545e6c" stroke-width="1.6" />
+      <circle r="14" stroke="#fff" stroke-width="1.4" />
+      <circle r="10" stroke="#dce5ed" stroke-width="6" stroke-opacity=".74" />
+      <circle r="11.7" stroke="#929fad" stroke-width=".7" />
+      <circle r="7.2" stroke="#606672" stroke-width="1.1" />
+      <circle r="6" stroke="#fff" stroke-width="1.4" />
+    </g>
+  </g>
+
+  <g stroke="#7e471e" stroke-width="1.2">
+    <path d="m17 55 66 20-1 62-61-27Z" fill="url(#front)" />
+    <path d="m83 75 44-21-3 57-42 26Z" fill="url(#side)" />
+  </g>
+  <path d="m18 56 65 19 43-20-3 55-41 26-60-27Z" fill="url(#paper)" />
+  <path d="m82.5 76-1 59-59-26-3-42" fill="none" stroke="#ffde99" stroke-opacity=".65" />
+  <path d="m84 76-1 59 40-25" fill="none" stroke="#683414" stroke-opacity=".65" />
+  <path d="m19 82 49 19 15-25-66-20Zm64-6 17 25 25-16 2-30Z" fill="#542604" opacity=".25" />
+
+  <!-- Ink stamp follows the angle of the front panel. -->
+  <g transform="matrix(.96 .39 0 1 48 103)" fill="#4b301e" opacity=".88">
+    <circle r="12.5" fill="none" stroke="#553421" stroke-width="1.4" />
+    <path d="M-4.5-5 6-8V4c0 3.6-6.5 4.4-6.5 1.2 0-2.1 2.6-3.2 4.6-3v-6.4l-6.7 2V6c0 3.7-6.5 4.4-6.5 1.2 0-2.1 2.5-3.2 4.6-3Z" />
+  </g>
+
+  <g stroke="#9a5d2a" stroke-width="1.2">
+    <path d="m17 55 66 20-15 21L3 72v-2Z" fill="url(#flap)" />
+    <path d="m83 75 44-21 14 15v2L99 95Z" fill="url(#fold)" />
+  </g>
+  <path d="M4 70 17 56l65 19-14 19Zm80 5 43-20 13 14-41 24Z" fill="url(#paper)" />
+  <path
+    d="M4 70 17 56l65 19-14 19Zm80 5 43-20 13 14-41 24Z"
+    fill="none"
+    stroke="#fff4ce"
+    stroke-opacity=".8"
+  />
+  <path d="m4 71 64 24m31-1 41-24" stroke="#b57a40" stroke-width="1.3" stroke-dasharray="1 1.6" />
+</svg>

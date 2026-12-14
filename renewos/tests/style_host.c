@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Host RVX file adapters. Run inside the temporary volume made by
+/* Host file service adapters. Run inside the temporary volume made by
  * test_build_renew_style.py, with the production panel, font and locale. */
 #include "style.h"
 #include "prefs.h"
 #include "rv_api.h"
+#include "renew_system.h"
 #include "rv_libc.h"
 #include "ui_font.h"
 #include "ui_figma_spec.h"
@@ -15,12 +16,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-rv_extension_handle g_self;
+const struct renew_system_context *renew_shell = &(const struct renew_system_context){0};
 static int mounted = 1, blocks;
 
 int cfw_disk_idle(void) { return mounted; }
 
-void *rv_alloc(rv_extension_handle self, uint32_t bytes)
+void *rv_alloc(renew_owner self, uint32_t bytes)
 {
     (void)self;
     assert(bytes <= 256 * 1024);
@@ -28,7 +29,7 @@ void *rv_alloc(rv_extension_handle self, uint32_t bytes)
     return calloc(1, bytes);
 }
 
-void rv_free(rv_extension_handle self, void *block)
+void rv_free(renew_owner self, void *block)
 {
     (void)self;
     if (block) --blocks;
@@ -44,7 +45,7 @@ uint32_t rv_format(char *out, uint32_t size, const char *fmt, ...)
     return n;
 }
 
-int rv_folder_list(rv_extension_handle self, const char *name,
+int rv_folder_list(renew_owner self, const char *name,
                    void (*each)(const char *, int, void *), void *arg)
 {
     (void)self;
@@ -61,7 +62,7 @@ int rv_folder_list(rv_extension_handle self, const char *name,
     return RV_OK;
 }
 
-int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode mode,
+int rv_file_open(renew_owner self, const char *name, enum rv_file_mode mode,
                  struct rv_file **file)
 {
     (void)self;
@@ -71,7 +72,7 @@ int rv_file_open(rv_extension_handle self, const char *name, enum rv_file_mode m
     return *file ? RV_OK : RV_NOT_FOUND;
 }
 
-int rv_file_read(rv_extension_handle self, struct rv_file *f, void *data,
+int rv_file_read(renew_owner self, struct rv_file *f, void *data,
                  uint32_t bytes, uint32_t *got)
 {
     (void)self;
@@ -80,13 +81,13 @@ int rv_file_read(rv_extension_handle self, struct rv_file *f, void *data,
     return ferror((FILE *)f) ? RV_NOT_FOUND : RV_OK;
 }
 
-void rv_file_close(rv_extension_handle self, struct rv_file *file)
+void rv_file_close(renew_owner self, struct rv_file *file)
 {
     (void)self;
     fclose((FILE *)file);
 }
 
-uint32_t rv_setting_read(rv_extension_handle self, uint16_t key, void *out, uint32_t size)
+uint32_t rv_setting_read(renew_owner self, uint16_t key, void *out, uint32_t size)
 {
     (void)self;
     assert(mounted && key == KEY_STYLE);
@@ -97,7 +98,7 @@ uint32_t rv_setting_read(rv_extension_handle self, uint16_t key, void *out, uint
     return got;
 }
 
-int rv_setting_write(rv_extension_handle self, uint16_t key, uint8_t type,
+int rv_setting_write(renew_owner self, uint16_t key, uint8_t type,
                      const void *data, uint32_t size)
 {
     (void)self;

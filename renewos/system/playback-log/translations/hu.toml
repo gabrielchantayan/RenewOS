@@ -1,0 +1,72 @@
+playback_log = "Lejátszási napló"
+save_your_listening_history = "Hallgatási előzmények mentése"
+enabled = "Bekapcsolva"
+columns = "Oszlopok"
+last_column = "%s (egy megtartása)"
+column_order = "Oszlopsorrend"
+podcasts = "Podcastok"
+
+[format]
+label = "Formátum"
+scrobbler = "Scrobbler"
+detailed = "Részletes"
+both = "Mindkettő"
+
+[format_caption]
+scrobbler = "Lejátszási napló a Last.fm-hez"
+detailed = "Jelentés egyéni oszlopokkal"
+both = "Lejátszási napló és jelentés"
+
+[file_type]
+label = "Fájltípus"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Tabulátorral tagolt jelentés"
+csv = "Vesszővel tagolt jelentés"
+
+[order]
+moving = "Áthelyezés"
+reset = "Sorrend visszaállítása"
+custom = "Egyéni sorrend"
+standard = "Normál sorrend"
+
+[columns_caption]
+all = "Összes oszlop"
+one = "1 oszlop"
+n = "%u oszlop"
+
+[column]
+title = "Cím"
+composer = "Zeneszerző"
+genre = "Műfaj"
+track_number = "Sávszám"
+disc_number = "Lemezszám"
+rating = "Értékelés"
+length = "Hossz"
+bit_rate = "Bitsebesség"
+sample_rate = "Mintavételi frekvencia"
+persistent_id = "Állandó azonosító"
+start_time = "Kezdési idő"
+end_time = "Befejezési idő"
+start_time_utc = "Kezdési idő (UTC)"
+end_time_utc = "Befejezési idő (UTC)"
+time_zone = "Időzóna"
+session = "Munkamenet"
+time_listened = "Hallgatási idő"
+percent_listened = "Meghallgatott hányad"
+stop_position = "Leállítás helye"
+how_it_ended = "Befejezés módja"
+counted_as = "Elszámolás módja"
+play_count = "Lejátszások száma"
+skip_count = "Kihagyások száma"
+shuffle = "Keverés"
+repeat = "Ismétlés"
+queue_position = "Hely a sorban"
+queue_length = "Sor hossza"
+row_version = "Sorverzió"
+
+["@manifest"]
+name = "Lejátszási napló"
+description = "Lejátszási napló és részletes hallgatási jelentések készítése a lejátszott tartalmakról."

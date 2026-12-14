@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Omitir autenticación iAP"
+description = "Permite que los accesorios usen comandos iAP que requieren autenticación sin un chip de autenticación de Apple."

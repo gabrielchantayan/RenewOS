@@ -14,7 +14,7 @@ static inline int package_read_exact(void *handle, u32 *offset, void *out, u32 b
         /* OSOS can report EOF (-39) with the final bytes. Never accept a
          * truncated range, a stalled read, or data accompanied by an I/O error. */
         if ((status && !(status == -39 && got == bytes)) || !got || got > bytes) {
-            rvx_boot_log_pair("EXT READ OFFSET/STATUS:", *offset, (u32)status);
+            rvx_boot_log_pair("READ OFFSET/STATUS:", *offset, (u32)status);
             return 0;
         }
         *offset += got;

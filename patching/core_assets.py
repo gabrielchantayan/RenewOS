@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The runtime's own bitmaps, payload/rvx/assets/<name>.png as Settings pane
 icons (menu masks), lz-compressed behind a header and an rvx entry table after
-the runtime in reprise.bin, then its text pools raw. Entry offsets are relative
+the runtime in renewos.bin, then its text pools raw. Entry offsets are relative
 to the trailer; the runtime reads an icon while it is shown and a pool at boot
 and on a language switch."""
 
@@ -15,7 +15,7 @@ import rvx
 
 MAGIC = 0x41435652  # RVCA
 HEADER = struct.Struct("<4I")  # magic, count, bytes, reserved
-MAX_COUNT = 16  # RVX_CORE_ASSETS_MAX in payload/rvx/internal.h
+MAX_COUNT = 32  # RVX_CORE_ASSETS_MAX in payload/rvx/internal.h
 
 
 def build(folder, pools=()):

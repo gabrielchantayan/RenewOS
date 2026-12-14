@@ -1,0 +1,72 @@
+playback_log = "Dziennik odtwarzania"
+save_your_listening_history = "Zapisuj historię słuchania"
+enabled = "Włączone"
+columns = "Kolumny"
+last_column = "%s (zachowaj jeden)"
+column_order = "Kolejność kolumn"
+podcasts = "Podcasty"
+
+[format]
+label = "Format"
+scrobbler = "Scrobbler"
+detailed = "Szczegółowy"
+both = "Oba"
+
+[format_caption]
+scrobbler = "Dziennik odtworzeń dla Last.fm"
+detailed = "Raport z wybranymi kolumnami"
+both = "Dziennik odtworzeń i raport"
+
+[file_type]
+label = "Typ pliku"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Raport z tabulatorami"
+csv = "Raport z przecinkami"
+
+[order]
+moving = "Przenoszenie"
+reset = "Resetuj kolejność"
+custom = "Własna kolejność"
+standard = "Standardowa kolejność"
+
+[columns_caption]
+all = "Wszystkie kolumny"
+one = "1 kolumna"
+n = "Kolumn: %u"
+
+[column]
+title = "Tytuł"
+composer = "Kompozytor"
+genre = "Gatunek"
+track_number = "Numer ścieżki"
+disc_number = "Numer płyty"
+rating = "Ocena"
+length = "Czas trwania"
+bit_rate = "Szybkość transmisji"
+sample_rate = "Częstotliwość próbkowania"
+persistent_id = "Stały identyfikator"
+start_time = "Czas rozpoczęcia"
+end_time = "Czas zakończenia"
+start_time_utc = "Czas rozpoczęcia (UTC)"
+end_time_utc = "Czas zakończenia (UTC)"
+time_zone = "Strefa czasowa"
+session = "Sesja"
+time_listened = "Czas słuchania"
+percent_listened = "Odsłuchany procent"
+stop_position = "Miejsce zatrzymania"
+how_it_ended = "Sposób zakończenia"
+counted_as = "Zaliczono jako"
+play_count = "Liczba odtworzeń"
+skip_count = "Liczba pominięć"
+shuffle = "Mieszaj"
+repeat = "Powtarzaj"
+queue_position = "Pozycja w kolejce"
+queue_length = "Długość kolejki"
+row_version = "Wersja wiersza"
+
+["@manifest"]
+name = "Dziennik odtwarzania"
+description = "Zapisuj dziennik odtworzeń i szczegółowe raporty o tym, czego słuchasz."

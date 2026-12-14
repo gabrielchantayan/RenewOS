@@ -1,0 +1,23 @@
+custom_eq = "Egyéni EQ"
+edit_eq = "EQ szerkesztése"
+profile = "EQ-profil"
+earbuds = "Hagyományos fülhallgató"
+in_ear = "Hallójárati fülhallgató"
+over_ear = "Fület körülölelő fejhallgató"
+active = "Aktív"
+adjust_your_sound = "Hangzás beállítása"
+gain = "Erősítés"
+frequency = "Frekvencia"
+q = "Q"
+auto_precut = "Automatikus előcsillapítás"
+eq_response = "EQ átviteli görbéje"
+
+[type]
+label = "Típus"
+peaking = "Haranggörbe"
+low_shelf = "Mélypolcszűrő"
+high_shelf = "Magaspolcszűrő"
+
+["@manifest"]
+name = "Hangszínszabályzó"
+description = "Megelőzi a gyári EQ-beállítások okozta torzítást, és egy egyéni beállítást is kínál öt külön szabályozható sávval."

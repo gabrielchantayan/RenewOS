@@ -132,7 +132,7 @@ static void changed(uint16_t key)
 {
     if (key != RV_SETTING_KEY_ALL) return;
     assert(cfw_rvx_running == shell.owner && !native && !stored && !usb);
-    assert(!records[1][KEY_VOLUME].size && !records[0][KEY_SORTING].size);
+    assert(!records[1][KEY_VOLUME].size && !records[0][KEY_STYLE].size);
     uint8_t flags = 0;
     rvx_read_setting(&shell, KEY_VOLUME, &flags, 1);
     live_limit = flags;
@@ -154,7 +154,7 @@ static void check_commit(void)
 {
     uint8_t blob[UINT8_MAX] = {0x42};
     blob[UINT8_MAX - 1] = 0x5a;
-    assert(rvx_write_setting(&shell, KEY_SORTING, RV_SETTING_TYPE_BLOB, blob, sizeof blob) == OK);
+    assert(rvx_write_setting(&shell, KEY_STYLE, RV_SETTING_TYPE_BLOB, blob, sizeof blob) == OK);
     fail_write = 1;
     assert(rvx_commit(&shell) == NOT_FOUND);
     fail_write = 0;
@@ -166,17 +166,54 @@ static void check_commit(void)
     fail_open = 1;
     assert(rvx_commit(&shell) == NO_MEMORY);
     fail_open = 0;
-    records[0][KEY_SORTING].size = 0;
+    records[0][KEY_STYLE].size = 0;
     assert(rvx_commit(&shell) == OK);
     unsigned before = writes;
     assert(rvx_commit(&shell) == OK && writes == before);
     reboot(&shell);
     fail_open = 1;
     uint8_t out[sizeof blob];
-    assert(!rvx_read_setting(&shell, KEY_SORTING, out, sizeof out));
+    assert(!rvx_read_setting(&shell, KEY_STYLE, out, sizeof out));
     fail_open = 0;
-    assert(rvx_read_setting(&shell, KEY_SORTING, out, sizeof out) == sizeof out);
+    assert(rvx_read_setting(&shell, KEY_STYLE, out, sizeof out) == sizeof out);
     assert(!memcmp(blob, out, sizeof blob));
+}
+
+static void check_sort_upgrade(void)
+{
+    static struct rvx_module module;
+    Pkg *sort = &inactive;
+    sort->modules = &module;
+    sort->state = 2;
+    sort->system = 1;
+    strcpy(sort->id, "library-sorting");
+    enum { OLD_SORT = 12 };
+    struct rv_sort_choices orders = {{RV_FLOW_NAME, RV_ALBUM_NEWEST,
+                                      RV_ARTIST_ADDED, RV_SONG_ARTIST}};
+    assert(rvx_set_int(sort, RV_SORT_ALBUMS + 1, RV_ALBUM_NAME) == OK);
+    assert(rvx_write_setting(&shell, OLD_SORT, RV_SETTING_TYPE_BLOB, &orders, sizeof orders) == OK);
+    cfw_rvx_flush();
+    reboot(sort);
+    reboot(&shell);
+    unsigned before = writes;
+    assert(rvx_get_int(sort, RV_SORT_FLOW + 1) == RV_FLOW_NAME);
+    assert(rvx_get_int(sort, RV_SORT_ALBUMS + 1) == RV_ALBUM_NAME);
+    assert(rvx_get_int(sort, RV_SORT_BY_ARTIST + 1) == RV_ARTIST_ADDED);
+    assert(rvx_get_int(sort, RV_SORT_SONGS + 1) == RV_SONG_ARTIST);
+    cfw_rvx_flush();
+    assert(writes == before);
+    assert(rvx_set_int(sort, RV_SORT_SONGS + 1, RV_SONG_YEAR) == OK);
+    cfw_rvx_flush();
+    reboot(sort);
+    assert(rvx_get_int(sort, RV_SORT_SONGS + 1) == RV_SONG_YEAR);
+    assert(!memcmp(records[0][OLD_SORT].data + 2, &orders, sizeof orders));
+
+    cfw_rvx_reset();
+    reboot(sort);
+    reboot(&shell);
+    assert(!rvx_get_int(sort, RV_SORT_FLOW + 1) && !rvx_get_int(sort, RV_SORT_SONGS + 1));
+    reboot(sort);
+    reboot(&shell);
 }
 
 int main(void)
@@ -185,6 +222,7 @@ int main(void)
     static struct rvx_module module = {.desc = &desc};
     strcpy(shell.id, "renewos");
     shell.owner = 77;
+    shell.system = 1;
     shell.modules = &module;
     shell.state = 2;
     shell.next = &inactive;
@@ -224,4 +262,5 @@ int main(void)
     cfw_settings_reset(&native); /* a positive native cap is not a software mute */
     assert(!live_limit && !records[0][KEY_VOLUME].size);
     reboot(&shell);
+    check_sort_upgrade();
 }

@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Contournement de l’auth. iAP"
+description = "Autorisez les accessoires sans puce d’authentification Apple à utiliser les commandes iAP qui exigent une authentification."

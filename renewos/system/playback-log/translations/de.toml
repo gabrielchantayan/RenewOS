@@ -1,0 +1,72 @@
+playback_log = "Wiedergabeprotokoll"
+save_your_listening_history = "Hörverlauf speichern"
+enabled = "Aktiviert"
+columns = "Spalten"
+last_column = "%s (eins behalten)"
+column_order = "Spaltenreihenfolge"
+podcasts = "Podcasts"
+
+[format]
+label = "Format"
+scrobbler = "Scrobbler"
+detailed = "Detailliert"
+both = "Beides"
+
+[format_caption]
+scrobbler = "Scrobbler-Protokoll für Last.fm"
+detailed = "Bericht mit eigenen Spalten"
+both = "Scrobbler-Protokoll und Bericht"
+
+[file_type]
+label = "Dateityp"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Bericht mit Tabulatoren als Trennzeichen"
+csv = "Bericht mit Kommas als Trennzeichen"
+
+[order]
+moving = "Verschieben"
+reset = "Reihenfolge zurücksetzen"
+custom = "Eigene Reihenfolge"
+standard = "Standardreihenfolge"
+
+[columns_caption]
+all = "Alle Spalten"
+one = "1 Spalte"
+n = "%u Spalten"
+
+[column]
+title = "Titel"
+composer = "Komponist"
+genre = "Genre"
+track_number = "Titelnummer"
+disc_number = "CD-Nummer"
+rating = "Wertung"
+length = "Dauer"
+bit_rate = "Bitrate"
+sample_rate = "Abtastrate"
+persistent_id = "Permanente ID"
+start_time = "Startzeit"
+end_time = "Endzeit"
+start_time_utc = "Startzeit (UTC)"
+end_time_utc = "Endzeit (UTC)"
+time_zone = "Zeitzone"
+session = "Sitzung"
+time_listened = "Hördauer"
+percent_listened = "Gehörter Anteil"
+stop_position = "Stopp-Position"
+how_it_ended = "Grund für das Ende"
+counted_as = "Gezählt als"
+play_count = "Wiedergaben"
+skip_count = "Übersprungen"
+shuffle = "Zufallswiedergabe"
+repeat = "Wiederholen"
+queue_position = "Position in Warteschlange"
+queue_length = "Länge der Warteschlange"
+row_version = "Zeilenversion"
+
+["@manifest"]
+name = "Wiedergabeprotokoll"
+description = "Ein Scrobbler-Protokoll und ausführliche Berichte über deinen Hörverlauf erstellen."

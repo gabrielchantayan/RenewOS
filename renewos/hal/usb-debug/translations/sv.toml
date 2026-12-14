@@ -1,0 +1,15 @@
+usb_debug = "USB-felsökning"
+debugging = "Felsökning"
+disk_mode = "Diskläge"
+
+[caption]
+answers_debug_requests = "Besvarar felsökningsförfrågningar"
+ignores_debug_requests = "Ignorerar felsökningsförfrågningar"
+enters_disk_mode_on_usb = "Aktiverar diskläge vid USB-anslutning"
+never_enters_disk_mode = "Aktiverar aldrig diskläge"
+debugging_with_disk_mode = "Felsökning med diskläge"
+debugging_without_disk_mode = "Felsökning utan diskläge"
+
+["@manifest"]
+name = "USB-felsökning"
+description = "Utvecklarverktyg. Låter en dator granska och styra iPod via USB medan musik spelas. Slå på Felsökning i verktygets meny Inställningar."

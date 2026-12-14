@@ -1,0 +1,23 @@
+up_next = "Seuraavaksi"
+play_next = "Toista seuraavaksi"
+play_last = "Toista viimeisenä"
+clear_up_next = "Tyhjennä jono"
+no_upcoming_items = "Jonossa ei ole kohteita"
+remove = "Poista"
+file_info = "Tiedoston tiedot"
+up_next_in_music = "Seuraavaksi Musiikki-valikossa"
+up_next_in_main_menu = "Seuraavaksi päävalikossa"
+
+[clear]
+label = "Tyhjennä"
+question = "Tyhjennetäänkö jono?"
+detail = "Nykyisen kohteen jälkeiset kohteet poistetaan jonosta."
+
+[browse]
+album = "Selaa albumia"
+artist = "Selaa artistin musiikkia"
+compilation = "Selaa kokoelmaa"
+
+["@manifest"]
+name = "Toistojono"
+description = "Lisää kappaleita, albumeita, artisteja tai podcast-jaksoja jonoon valitsemalla Toista seuraavaksi tai Toista viimeisenä. Voit tarkastella ja muokata jonoa milloin tahansa."

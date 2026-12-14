@@ -1,0 +1,23 @@
+up_next = "Nästa på tur"
+play_next = "Spela härnäst"
+play_last = "Spela sist"
+clear_up_next = "Töm Nästa på tur"
+no_upcoming_items = "Inget på tur"
+remove = "Ta bort"
+file_info = "Filinformation"
+up_next_in_music = "Nästa på tur i Musik"
+up_next_in_main_menu = "Nästa på tur i huvudmenyn"
+
+[clear]
+label = "Töm"
+question = "Töm Nästa på tur?"
+detail = "Allt efter det som spelas nu tas bort från kön."
+
+[browse]
+album = "Visa album"
+artist = "Visa artist"
+compilation = "Visa samlingsalbum"
+
+["@manifest"]
+name = "Uppspelningskö"
+description = "Köa låtar, album, artister eller poddavsnitt med Spela härnäst eller Spela sist. Du kan visa och ändra kön när som helst."

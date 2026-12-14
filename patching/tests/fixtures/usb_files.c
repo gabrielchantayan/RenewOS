@@ -34,7 +34,7 @@ static uint32_t gate;
 _Alignas(uint32_t) uint8_t AudioOutputQueue[AudioOutputQueue_underruns + 4];
 #include "../../../renewos/hal/usb-debug/events.c"
 
-#define TEST_PATH "/Reprise/test"
+#define TEST_PATH "/RenewOS/test"
 #define LARGE (FILE_TRANSFER * 20 + 13)
 static uint32_t now, read_time;
 static unsigned opened, closed, deleted, reads, flushes, fail_flush;
@@ -43,7 +43,7 @@ static struct image {
     uint8_t data[LARGE];
     uint32_t bytes, pos;
     int exists;
-} live, part, saved, bootstrap, installed;
+} live, part, saved;
 
 static struct image *lookup(void *p)
 {
@@ -51,10 +51,8 @@ static struct image *lookup(void *p)
     const char *name = ((struct path *)p)->text;
     if (!strcmp(name, TEST_PATH)) return &live;
     if (!strcmp(name, TEST_PATH ".rvpart")) return &part;
-    if (!strcmp(name, TEST_PATH ".rvbak")) return &saved;
-    if (!strcmp(name, BOOTSTRAP)) return &bootstrap;
-    assert(!strcmp(name, CANONICAL));
-    return &installed;
+    assert(!strcmp(name, TEST_PATH ".rvbak"));
+    return &saved;
 }
 
 static int flush_fs(void *fs)
@@ -154,7 +152,7 @@ int File_WriteLegacyHandle(void *f, const void *buf, uint32_t bytes, uint32_t fl
 
 static void request(uint16_t kind, uint16_t nonce)
 {
-    static const char path[] = "/Reprise/test";
+    static const char path[] = TEST_PATH;
     uint32_t header[] = {4, 0};
     unsigned prefix = kind == OPEN_WRITE ? sizeof header : 0;
     memcpy(files_buffer(), header, prefix);
@@ -386,20 +384,22 @@ static void commit_test(void)
     lose_on_read = 0;
 }
 
-static void retirement_test(void)
+static void migration_test(void)
 {
-    bootstrap.exists = installed.exists = 1;
-    bootstrap.bytes = installed.bytes = LARGE;
-    memcpy(bootstrap.data, new_data, LARGE);
-    memcpy(installed.data, new_data, LARGE);
-    for (int different = 1; different >= 0; --different) {
-        installed.data[LARGE - 1] ^= 1;
-        assert(files_command(RETIRE, 9));
-        unsigned turns = 0;
-        while (files_apply(1))
-            assert(++turns < 32 && bootstrap.exists);
-        assert(turns > 1 && bootstrap.exists == different && installed.exists);
-        assert((int32_t)status()[1] == (different ? DIFFERENT_BOOTSTRAP : 0));
+    static const char *const read_only[] = {
+        "/Reprise/Data/Extensions/renewos/library.db", "/Revola/Data/catalog",
+        "/RenewOS/Previous/Firmware/renewos.bin", "/RenewOS/PREVIOUS/active.bin", "/.scrobbler.log"
+    };
+    unsigned before = deleted;
+    assert(!files_command(9, 9)); /* The old bootstrap removal command is retired. */
+    for (unsigned i = 0; i < sizeof read_only / sizeof read_only[0]; ++i) {
+        const char *name = read_only[i];
+        size_t n = strlen(name);
+        assert(renew_debug_path((const uint8_t *)name + 1, n - 1, true));
+        memcpy(files_buffer() + 8, name, n);
+        assert(files_receive(OPEN_WRITE, 9, n + 8, 1));
+        assert(!files_apply(1) && !files_active() && state == FAILED);
+        assert(error == BAD_TRANSFER && deleted == before);
     }
 }
 
@@ -452,7 +452,7 @@ int main(void)
 {
     session_test();
     commit_test();
-    retirement_test();
+    migration_test();
     monitor_test();
     return 0;
 }

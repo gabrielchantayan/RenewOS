@@ -51,11 +51,11 @@ static struct entry *entry(unsigned file, unsigned id, int create)
         unsigned n = file == HISTORY ? music_count() : media_count();
         if (file == PROGRESS) n -= music_count();
         s->capacity = (n + PAGE - 1) / PAGE;
-        s->pages = rv_alloc(g_self, s->capacity * sizeof(*s->pages));
+        s->pages = rv_alloc(renew_shell->owner, s->capacity * sizeof(*s->pages));
         if (!s->pages) return NULL;
     }
     struct entry **block = &s->pages[id / PAGE];
-    if (!*block && create) *block = rv_alloc(g_self, PAGE * sizeof(**block));
+    if (!*block && create) *block = rv_alloc(renew_shell->owner, PAGE * sizeof(**block));
     return *block ? *block + id % PAGE : NULL;
 }
 
@@ -64,8 +64,8 @@ static void discard(unsigned file)
     struct store *s = &stores[file];
     if (s->pages) {
         for (unsigned i = 0; i < s->capacity; ++i)
-            if (s->pages[i]) rv_free(g_self, s->pages[i]);
-        rv_free(g_self, s->pages);
+            if (s->pages[i]) rv_free(renew_shell->owner, s->pages[i]);
+        rv_free(renew_shell->owner, s->pages);
     }
     *s = (struct store){0};
 }
@@ -110,7 +110,7 @@ static int read_store(unsigned file, struct rv_file *f, uint8_t *buf)
     unsigned left = 0;
     for (;;) {
         uint32_t got;
-        if (rv_file_read(g_self, f, buf + left, READ_BYTES - left, &got) != RV_OK) return 0;
+        if (rv_file_read(renew_shell->owner, f, buf + left, READ_BYTES - left, &got) != RV_OK) return 0;
         if (!got) {
             s->tail = left;
             return 1;
@@ -137,12 +137,12 @@ static int load(unsigned file)
     if (stores[file].loaded) return 1;
     if (!cfw_disk_idle()) return 0;
     struct rv_file *f;
-    int status = rv_file_open(g_self, names[file], RV_FILE_READ, &f);
+    int status = rv_file_open(renew_shell->owner, names[file], RV_FILE_READ, &f);
     if (status == RV_OK) {
-        uint8_t *buf = rv_alloc(g_self, READ_BYTES);
+        uint8_t *buf = rv_alloc(renew_shell->owner, READ_BYTES);
         int ok = buf && read_store(file, f, buf);
-        rv_file_close(g_self, f);
-        if (buf) rv_free(g_self, buf);
+        rv_file_close(renew_shell->owner, f);
+        if (buf) rv_free(renew_shell->owner, buf);
         if (!ok) {
             discard(file);
             return 0;
@@ -184,10 +184,10 @@ static int save(unsigned file, unsigned id, struct entry *e, unsigned count, uns
         data = &r;
     }
     struct rv_file *f;
-    if (rv_file_open(g_self, names[file], RV_FILE_WRITE, &f) != RV_OK) return 0;
-    int ok = (!at || rv_file_seek(g_self, f, at) == RV_OK) &&
-             rv_file_write(g_self, f, data, bytes) == RV_OK;
-    rv_file_close(g_self, f);
+    if (rv_file_open(renew_shell->owner, names[file], RV_FILE_WRITE, &f) != RV_OK) return 0;
+    int ok = (!at || rv_file_seek(renew_shell->owner, f, at) == RV_OK) &&
+             rv_file_write(renew_shell->owner, f, data, bytes) == RV_OK;
+    rv_file_close(renew_shell->owner, f);
     if (!ok) {
         if (!e->offset) s->tail = bytes;
         return 0;
@@ -388,13 +388,13 @@ void listening_update(void)
 static uint16_t *rows;
 static void release_rows(void)
 {
-    if (rows) rv_free(g_self, rows);
+    if (rows) rv_free(renew_shell->owner, rows);
     rows = NULL;
 }
 
 void listening_open(void)
 {
-    enabled = rv_setting_get_int(g_self, KEY_HISTORY) == 1;
+    enabled = rv_setting_get_int(renew_shell->owner, KEY_HISTORY) == 1;
     current.id = -1;
     resume.serial = player_seek_serial();
 }
@@ -402,7 +402,7 @@ void listening_open(void)
 void listening_close(void)
 {
     /* Live settings reset can revoke consent before the shell closes. */
-    if (current.dirty && !is_spoken(current.id) && rv_setting_get_int(g_self, KEY_HISTORY) != 1)
+    if (current.dirty && !is_spoken(current.id) && rv_setting_get_int(renew_shell->owner, KEY_HISTORY) != 1)
         current.dirty = 0;
     end_play();
     resume.state = NO_SEEK;
@@ -552,7 +552,7 @@ static int open_list(struct rv_panel *p, enum page list)
     } else {
         count = collect(list, NULL);
         if (count) {
-            rows = rv_alloc(g_self, count * sizeof(*rows));
+            rows = rv_alloc(renew_shell->owner, count * sizeof(*rows));
             if (!rows) return RV_PANEL_UNAVAILABLE;
             collect(list, rows);
         }
@@ -604,10 +604,10 @@ static int confirm(struct rv_panel *p, int yes)
         if (yes) {
             if (!cfw_disk_idle()) return RV_PANEL_UNAVAILABLE;
             struct rv_file *f;
-            int status = rv_file_open(g_self, names[HISTORY], RV_FILE_READ, &f);
+            int status = rv_file_open(renew_shell->owner, names[HISTORY], RV_FILE_READ, &f);
             if (status == RV_OK) {
-                rv_file_close(g_self, f);
-                if (rv_file_delete(g_self, names[HISTORY]) != RV_OK) return RV_PANEL_UNAVAILABLE;
+                rv_file_close(renew_shell->owner, f);
+                if (rv_file_delete(renew_shell->owner, names[HISTORY]) != RV_OK) return RV_PANEL_UNAVAILABLE;
             } else if (status != RV_NOT_FOUND) return RV_PANEL_UNAVAILABLE;
             discard(HISTORY);
             if (!is_spoken(current.id)) current = (struct progress){.id = -1};
@@ -656,7 +656,7 @@ int panel_listening(struct rv_panel *p, int event, int arg)
             if (enabled != arg) {
                 if (!cfw_disk_idle()) return RV_PANEL_UNAVAILABLE;
                 if (!is_spoken(current.id)) checkpoint();
-                if (rv_setting_set_int(g_self, KEY_HISTORY, arg) != RV_OK) return RV_PANEL_UNAVAILABLE;
+                if (rv_setting_set_int(renew_shell->owner, KEY_HISTORY, arg) != RV_OK) return RV_PANEL_UNAVAILABLE;
                 if (!is_spoken(current.id)) current = (struct progress){.id = -1};
                 enabled = arg;
                 unsaved = 0;

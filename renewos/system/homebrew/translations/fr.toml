@@ -1,0 +1,10 @@
+apps = "Apps"
+app_count_one = "%d app"
+app_count = "%d apps"
+never_opened = "Jamais ouverte"
+opened_once = "Ouverte une fois"
+opened_times = "Ouverte %d fois"
+
+["@manifest"]
+name = "Apps non officielles"
+description = "Lancez depuis Extras les apps et les jeux de /RenewOS/Apps et /RenewOS/Games sans signature Apple."

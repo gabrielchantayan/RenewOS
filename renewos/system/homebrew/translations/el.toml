@@ -1,0 +1,10 @@
+apps = "Εφαρμογές"
+app_count_one = "%d εφαρμογή"
+app_count = "%d εφαρμογές"
+never_opened = "Δεν άνοιξε ποτέ"
+opened_once = "Άνοιξε μία φορά"
+opened_times = "Άνοιξε %d φορές"
+
+["@manifest"]
+name = "Ανεπίσημες εφαρμογές"
+description = "Εφαρμογές και παιχνίδια από τους φακέλους /RenewOS/Apps και /RenewOS/Games εμφανίζονται στα «Πρόσθετα» και εκτελούνται χωρίς υπογραφή της Apple."

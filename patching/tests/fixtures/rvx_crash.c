@@ -90,8 +90,8 @@ static u32 at(unsigned image, unsigned offset)
 
 int main(void)
 {
-    Pkg *a = make(0, "alpha", "Alpha Tools", "/Reprise/Extensions/alpha.rvx");
-    Pkg *b = make(1, "beta", "Beta", "/Reprise/Extensions/beta.rvx");
+    Pkg *a = make(0, "alpha", "Alpha Tools", "/RenewOS/Extensions/alpha.rvx");
+    Pkg *b = make(1, "beta", "Beta", "/RenewOS/Extensions/beta.rvx");
     a->next = b;
     rvx_packages = a;
     struct panic_frame f = {0};
@@ -197,6 +197,19 @@ int main(void)
     stored_bytes = 8;
     rvx_quarantine();
     assert(releases == 4 && a->state == 2);
+
+    /* Even an exact stale fingerprint cannot quarantine a system service.
+     * Diagnosis retains the component id and image, never an extension hash. */
+    a->system = 1;
+    a->failure = RVX_RUNNING;
+    strcpy(a->path, "/RenewOS/System/system.rsi");
+    stored_marks[0] = stored_marks[1];
+    stored_bytes = sizeof *stored_marks;
+    rvx_quarantine();
+    assert(a->state == 2 && !a->failure && released == a->owner && releases == 5);
+    f.exception_lr = at(1, 0);
+    assert(rvx_crash_owner(&f, &out) && !out.hash && !strcmp(out.id, "alpha") &&
+           !strcmp(out.file, "system.rsi"));
     puts("PASS: crash owner lookup order, texts, quarantine marks");
     return 0;
 }

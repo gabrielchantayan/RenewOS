@@ -1,0 +1,7 @@
+album_artists = "專輯藝人"
+album_artists_in_music = "在「音樂」中顯示專輯藝人"
+album_artists_in_main_menu = "在主選單顯示專輯藝人"
+
+["@manifest"]
+name = "專輯藝人"
+description = "從「音樂」或主選單依專輯藝人瀏覽音樂資料庫。若未指定專輯藝人，則改用藝人。"

@@ -200,6 +200,9 @@ def prepare_source(out, rockbox):
         ("return_blob.h", "return_blob.h"),
     ]:
         shutil.copyfile(out / src, source / "bootloader" / dst)
+    shutil.copyfile(
+        HERE.parent / "payload/renew_layout.h", source / "bootloader/renew_layout.h"
+    )
     for name in ("hfs-upload.c", "hfs-upload.h"):
         shutil.copyfile(HERE / name, source / "bootloader" / name)
     for name in ("reader.c", "reader.h"):
@@ -284,6 +287,7 @@ def write_image(out, symbols, blob, cold_offset):
         schema=3,
         storage_inspection=True,
         extension_inventory=True,
+        renewos_migration=True,
         file_removal=True,
         batch_upload=True,
         hfs_batches=True,

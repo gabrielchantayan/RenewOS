@@ -1,0 +1,22 @@
+id = "playback-log"
+name = "Playback Log"
+description = "Write a scrobbler log and detailed listening reports of what you play."
+version = "0.4.0"
+author = "RepriseOS contributors"
+license = "GPL-3.0-only"
+repository = "https://github.com/gabrielchantayan/RenewOS"
+api = "2.19"
+stability = "beta"
+category = "media"
+
+[libraries]
+optional = ["reprise"]
+
+[[module]]
+name = "main"
+trigger = "always"
+
+[[asset]]
+name = "settings-playback-log"
+file = "assets/settings-playback-log.png"
+kind = "icon"

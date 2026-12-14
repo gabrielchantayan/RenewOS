@@ -1,0 +1,3 @@
+["@manifest"]
+name = "FLAC"
+description = "播放單聲道和立體聲 FLAC 無損音訊檔，最高支援 32-bit、192 kHz，可跳至指定位置播放。"

@@ -4,27 +4,26 @@
 #include <string.h>
 #include "ui_font.h"
 
-#ifdef RENEW_RVX
-#define UI_CJK_MODULE
+#ifdef RENEW_DEVICE_SHELL
 #include "ui_font_cjk.h"
 
 static int available, loaded;
 static const struct ui_cjk_atlas *service;
 
-int rv_module_load(rv_extension_handle self, uint32_t module) {
+int rv_module_load(renew_owner self, uint32_t module) {
     (void)self;
     assert(module == 1 && !loaded);
     loaded = available;
     return loaded ? RV_OK : RV_NOT_FOUND;
 }
 
-const void *rv_module_service(rv_extension_handle self, uint32_t module) {
+const void *rv_module_service(renew_owner self, uint32_t module) {
     (void)self;
     assert(module == 1 && loaded);
     return service;
 }
 
-void rv_module_unload(rv_extension_handle self, uint32_t module) {
+void rv_module_unload(renew_owner self, uint32_t module) {
     (void)self;
     assert(module == 1 && loaded);
     loaded = 0;
@@ -386,13 +385,14 @@ static void custom_font(void) {
     assert(ui_font_measure(UI_FONT_20, "曲") == 20);
 }
 
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
 static void font_lifetime(void) {
     /* The slide-out draw after an unsuccessful reopen must not jump
      * through the unloaded atlas, even for ordinary French punctuation. */
     const char *label = "Artistes de l’album";
+    struct renew_system_context context = {0};
     available = 1;
-    service = &embedded_cjk;
+    service = renew_system_entry(&context)->service;
     assert(ui_font_open(NULL));
     reset();
     int width = ui_font_draw(&b, UI_FONT_16, 0, 0, INK, label);
@@ -406,13 +406,13 @@ static void font_lifetime(void) {
     static const struct ui_cjk_atlas empty;
     service = &empty;
     assert(!ui_font_open(NULL) && !loaded);
-    service = &embedded_cjk;
+    service = renew_system_entry(&context)->service;
     assert(ui_font_open(NULL) && ui_font_measure(UI_FONT_16, "曲") == 16);
 }
 #endif
 
 int main(int argc, char **argv) {
-#ifdef RENEW_RVX
+#ifdef RENEW_DEVICE_SHELL
     font_lifetime();
 #endif
     const int em[] = {12, 14, 16, 20};

@@ -1,0 +1,3 @@
+["@manifest"]
+name = "Obejít ověření iAP"
+description = "Povolit příslušenství bez ověřovacího čipu Apple používat příkazy iAP vyžadující ověření."

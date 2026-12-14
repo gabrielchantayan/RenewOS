@@ -1,0 +1,72 @@
+playback_log = "Avspillingslogg"
+save_your_listening_history = "Lagre lyttehistorikken"
+enabled = "Aktivert"
+columns = "Kolonner"
+last_column = "%s (behold én)"
+column_order = "Kolonnerekkefølge"
+podcasts = "Podkaster"
+
+[format]
+label = "Format"
+scrobbler = "Scrobbler"
+detailed = "Detaljert"
+both = "Begge"
+
+[format_caption]
+scrobbler = "Skrobbellogg for Last.fm"
+detailed = "Rapport med egne kolonner"
+both = "Skrobbellogg og rapport"
+
+[file_type]
+label = "Filtype"
+tsv = "TSV"
+csv = "CSV"
+
+[file_type_caption]
+tsv = "Tabulatordelt rapport"
+csv = "Kommadelt rapport"
+
+[order]
+moving = "Flytter"
+reset = "Nullstill rekkefølge"
+custom = "Egen rekkefølge"
+standard = "Standardrekkefølge"
+
+[columns_caption]
+all = "Alle kolonner"
+one = "1 kolonne"
+n = "%u kolonner"
+
+[column]
+title = "Tittel"
+composer = "Komponist"
+genre = "Sjanger"
+track_number = "Spornummer"
+disc_number = "Platenummer"
+rating = "Vurdering"
+length = "Varighet"
+bit_rate = "Bitfrekvens"
+sample_rate = "Samplingsfrekvens"
+persistent_id = "Permanent ID"
+start_time = "Starttid"
+end_time = "Sluttid"
+start_time_utc = "Starttid (UTC)"
+end_time_utc = "Sluttid (UTC)"
+time_zone = "Tidssone"
+session = "Økt"
+time_listened = "Lyttetid"
+percent_listened = "Prosent avspilt"
+stop_position = "Stopposisjon"
+how_it_ended = "Årsak til stopp"
+counted_as = "Talt som"
+play_count = "Antall avspillinger"
+skip_count = "Antall hopp"
+shuffle = "Bland"
+repeat = "Gjenta"
+queue_position = "Plass i køen"
+queue_length = "Kølengde"
+row_version = "Radversjon"
+
+["@manifest"]
+name = "Avspillingslogg"
+description = "Lag en skrobbellogg og detaljerte lytterapporter over det du spiller av."

@@ -9,13 +9,14 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import core_extensions
+import bundle
 import release_assets
 import renew_acceptance as acceptance
+from test_release_assets import collect_fixture, export_fixture
 
 
 def digest(text):
@@ -45,19 +46,21 @@ def attachment(path):
 
 
 def package_files(built, ui):
-    core = {
-        key.replace("-", "_"): ui / f"Extensions/{key}.rvx"
-        for key in json.loads(core_extensions.PINS.read_text())
-        if key != "appearance"
-    }
-    extras = {
-        key.replace("-", "_"): ui / f"Extensions/{key}.rvx"
-        for key in core_extensions.RENEW_EXTRAS
-    }
-    extras["theme"] = ui / "Themes/renew-dark.rvt"
     return {
-        "extensions": ("renewos-core-extensions", core),
-        "renewos_assets": ("renewos-assets", extras),
+        "extensions": (
+            "renewos-core-extensions",
+            {
+                "homebrew": ui / "Extensions/homebrew.rvx",
+                "iap_auth_bypass": ui / "Extensions/iap-auth-bypass.rvx",
+            },
+        ),
+        "renewos_assets": (
+            "renewos-system-v1",
+            {
+                "system": ui / "System/system.rsi",
+                "theme": ui / "Themes/renew-dark.rvt",
+            },
+        ),
         "osos": (
             "reprise-osos-recipe-v2",
             {"recipe": built / "osos.json", "data": built / "osos.data"},
@@ -87,11 +90,19 @@ def package_files(built, ui):
 def device_facts(candidate, components):
     artifacts = candidate["artifacts"]
     assets = components["renewos_assets"]["files"]
-    all_packages = components["extensions"]["files"] | assets
     managed = {
-        key: artifacts[key] for key in (*assets, "album_artists", "playback_queue")
+        **assets,
+        "osos": digest("installed"),
+        "loader": digest("loader"),
+        "active": digest("marker"),
     }
-    prior = {key: digest("old " + key) for key in (*managed, "loader", "osos", "dsp")}
+    prior = {key: digest("old " + key) for key in (*managed, "homebrew")}
+    migrated = {key: digest(key) for key in ("settings", "playlists", "themes")}
+    legacy = migrated | {"reprise": digest("reprise"), "revola": digest("revola")}
+    mixed = {
+        key: digest("combined " + key)
+        for key in ("music", "apple_index", "rockbox", "markers", "playlists")
+    }
     original = {
         "music": digest("automatic_rockbox_library"),
         "apple_index": digest(""),
@@ -109,6 +120,48 @@ def device_facts(candidate, components):
         "cold_boot": {
             "events": ["power_off", "physical_power_on", "renewos_home"],
             "readback_osos": digest("installed"),
+            "readback_system": artifacts["system"],
+            "installed_extensions": [],
+        },
+        "zero_extensions": {
+            "installed_extensions": [],
+            "readback": managed.copy(),
+            "events": [
+                "cold_boot",
+                "renewos_home",
+                "browse",
+                "play",
+                "settings",
+                "artwork",
+                "cover_flow",
+                "change_theme",
+                "classic",
+                "renewos",
+            ],
+        },
+        "legacy_migration": {
+            "before": legacy,
+            "after": legacy.copy(),
+            "migrated": migrated,
+            "readback_system": artifacts["system"],
+            "booted_home": True,
+        },
+        "interrupted_upgrade": {
+            "staged_system": artifacts["system"],
+            "recovered_readback": prior.copy(),
+            "events": ["stage", "interrupt", "restart", "recover", "prior_home"],
+        },
+        "combined_library": {
+            "before": mixed,
+            "after": mixed.copy(),
+            "library_sha256": mixed["music"],
+            "apple_tracks": 250,
+            "shared_tracks": 60,
+            "visible_tracks": 310,
+            "automatic": True,
+            "roots_and_markers_honored": True,
+            "copied_tracks": 0,
+            "transcoded_tracks": 0,
         },
         "debug_restart": {"boot_sequences": [140, 141, 142]},
         "debug_put_readback": transfer,
@@ -118,7 +171,7 @@ def device_facts(candidate, components):
         },
         "rollback": {
             "from_osos": digest("installed"),
-            "backup": prior.copy(),
+            "backup": {key: prior[key] for key in managed},
             "restored_readback": prior.copy(),
             "prior_core": 321,
             "restored_core": 321,
@@ -178,21 +231,22 @@ def device_facts(candidate, components):
         },
     }
     for name, before, packages in (
-        ("fresh_install", {}, all_packages),
-        ("upgrade", prior, managed | {"dsp": prior["dsp"]}),
+        ("fresh_install", {}, {}),
+        ("upgrade", prior, {"homebrew": prior["homebrew"]}),
     ):
         facts[name] = {
             "before": before,
-            "readback": packages
-            | {"osos": digest("installed"), "loader": digest("loader")},
+            "readback": managed | packages,
+            "activation_marker": digest("marker"),
             "assembled_osos": digest("installed"),
             "personalized_loader": digest("loader"),
-            "running": {key: 0 for key in packages if key != "theme"},
+            "running": dict.fromkeys(packages, 0),
             "native_hearing_protection": True,
         }
     for codec in acceptance.CODECS:
         facts[f"native_{codec}"] = {
             "player": "apple",
+            "installed_extensions": [],
             "probed_codec": codec,
             "source_sha256": original[codec],
             "start_ms": 1000,
@@ -212,14 +266,14 @@ class RenewAcceptanceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.built = self.root / "classic"
-        self.ui = self.root / "Reprise"
+        self.ui = self.root / "RenewOS"
         self.package = self.built / "package"
         self.package.mkdir(parents=True)
         self.manifest = {
             "schema": 2,
             "version": "1.2.0",
             "purpose": "release",
-            "minimum_installer_version": "0.3.6",
+            "minimum_installer_version": bundle.MINIMUM_INSTALLER_VERSION,
             "compatibility": {
                 "target": "classic",
                 "hardware_versions": [1245184],
@@ -240,10 +294,10 @@ class RenewAcceptanceTests(unittest.TestCase):
                 self.manifest["assets"][sha] = {"bytes": len(payload)}
                 files[key] = sha
             self.manifest["components"][name] = {"format": fmt, "files": files}
-        self.appearance = self.ui / "Extensions.disabled/appearance.rvx"
-        self.appearance.parent.mkdir()
-        self.appearance.write_bytes(b"disabled")
         self.candidate = self.identify()
+        self.prepare_evidence()
+
+    def prepare_evidence(self):
         self.record = copy.deepcopy(self.candidate)
         self.record_path = self.root / "device.json"
         self.results = self.record["results"] = {}
@@ -329,7 +383,7 @@ class RenewAcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "schema 2"):
             self.verify()
 
-    def test_manifest_and_every_input_including_disabled_appearance_must_match(self):
+    def test_manifest_and_every_input_must_match(self):
         for name in tuple(self.record["artifacts"]):
             previous = self.record["artifacts"].pop(name)
             with (
@@ -341,26 +395,22 @@ class RenewAcceptanceTests(unittest.TestCase):
         self.manifest["minimum_installer_version"] = "2.3.4"
         with self.assertRaisesRegex(ValueError, "different bytes"):
             self.verify(self.identify())
-        self.manifest.pop("minimum_installer_version")
-        self.appearance.write_bytes(b"updated")
-        with self.assertRaisesRegex(ValueError, "different bytes"):
-            self.verify(self.identify())
-        (self.ui / "Extensions/appearance.rvx").write_bytes(b"enabled")
-        with self.assertRaisesRegex(ValueError, "must be disabled"):
-            self.identify()
+        for version in ("0.3.99", "0.4.0-rc.1", "0.4", None):
+            self.manifest["minimum_installer_version"] = version
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                self.identify()
 
     def test_rebuilt_inputs_and_corrupt_packaged_blobs_are_rejected(self):
         for group, (_, paths) in self.files.items():
             for key, path in paths.items():
                 original = path.read_bytes()
-                if (group, key) != ("nor", "descriptor"):
-                    path.write_bytes(b"changed")
-                    with (
-                        self.subTest(path=path),
-                        self.assertRaisesRegex(ValueError, "Different bytes"),
-                    ):
-                        self.identify()
-                    path.write_bytes(original)
+                path.write_bytes(b"changed")
+                with (
+                    self.subTest(path=path),
+                    self.assertRaisesRegex(ValueError, "Different bytes"),
+                ):
+                    self.identify()
+                path.write_bytes(original)
                 blob = self.package / f"{acceptance.sha256(path)}.blob"
                 blob.write_bytes(b"?" * len(original))
                 with (
@@ -373,8 +423,10 @@ class RenewAcceptanceTests(unittest.TestCase):
     def test_cannot_omit_packaged_extensions_or_installer_components(self):
         components = self.manifest["components"]
         for group, key in (
-            ("extensions", "album_artists"),
-            ("renewos_assets", "renewos"),
+            ("extensions", "homebrew"),
+            ("extensions", "iap_auth_bypass"),
+            ("renewos_assets", "system"),
+            ("renewos_assets", "theme"),
             ("nor", "uninstaller"),
             ("usb_helper", "image"),
             ("companion", "data"),
@@ -388,11 +440,28 @@ class RenewAcceptanceTests(unittest.TestCase):
                 self.identify()
             files[key] = sha
 
+    def test_cannot_promote_split_system_or_legacy_extension_inventory(self):
+        for group, key in (("extensions", "appearance"), ("renewos_assets", "renewos")):
+            files = self.manifest["components"][group]["files"]
+            files[key] = digest(key)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Unknown"):
+                self.identify()
+            del files[key]
+        self.manifest["components"]["renewos_assets"]["format"] = "renewos-assets"
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            self.identify()
+
     def test_all_outcomes_and_files_must_be_reviewable(self):
         for key in (
             "cold_boot",
             "cover_flow_glide",
             "native_flac",
+            "native_vorbis",
+            "native_opus",
+            "zero_extensions",
+            "combined_library",
+            "legacy_migration",
+            "interrupted_upgrade",
             "debug_restart",
             "performance",
         ):
@@ -485,10 +554,25 @@ class RenewAcceptanceTests(unittest.TestCase):
             ("rollback", "kernel_panics", None, "Rollback"),
             ("rollback", "events", ["restore", "prior_home"], "Rollback"),
             ("rollback", "from_osos", digest("different"), "Rollback"),
+            ("rollback", "backup", {}, "Rollback"),
             ("rollback", "restored_readback", {}, "Rollback"),
             ("rollback", "restored_core", 0xABCDEF12, "Rollback"),
             ("language_persistence", "events", ["en", "hy", "fr"], "language"),
-            ("fresh_install", "running", {}, "extensions"),
+            ("fresh_install", "running", {"homebrew": 0}, "extensions"),
+            ("zero_extensions", "installed_extensions", ["homebrew"], "zero-extension"),
+            ("zero_extensions", "readback", {}, "zero-extension"),
+            ("zero_extensions", "events", ["cold_boot"], "zero-extension"),
+            ("cold_boot", "readback_system", digest("old"), "physical"),
+            ("cold_boot", "installed_extensions", ["homebrew"], "physical"),
+            ("legacy_migration", "migrated", {}, "migration"),
+            ("legacy_migration", "after", {}, "migration"),
+            ("interrupted_upgrade", "recovered_readback", {}, "Interrupted"),
+            ("combined_library", "visible_tracks", 60, "combined"),
+            ("combined_library", "apple_tracks", 0, "combined"),
+            ("combined_library", "copied_tracks", 1, "combined"),
+            ("combined_library", "after", {}, "combined"),
+            ("native_vorbis", "installed_extensions", ["ogg"], "playback"),
+            ("native_opus", "probed_codec", "vorbis", "playback"),
             ("upgrade", "native_hearing_protection", False, "Hearing protection"),
             ("native_aac", "audio_heard", False, "playback"),
             ("native_mp3", "end_ms", 1000, "playback"),
@@ -508,6 +592,22 @@ class RenewAcceptanceTests(unittest.TestCase):
             ):
                 self.verify()
             row[key] = old
+            self.write_report(name)
+
+    def test_absent_indexes_and_legacy_roots_do_not_prove_migration(self):
+        for name, keys, message in (
+            ("combined_library", ("apple_index",), "combined"),
+            ("legacy_migration", ("reprise", "revola"), "migration"),
+        ):
+            item = self.facts[name]
+            before = item["before"].copy()
+            for key in keys:
+                item["before"][key] = item["after"][key] = digest("")
+            self.write_report(name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                self.verify()
+            item["before"] = before
+            item["after"] = before.copy()
             self.write_report(name)
 
     def test_before_after_digests_and_actual_extension_inventories(self):
@@ -533,18 +633,19 @@ class RenewAcceptanceTests(unittest.TestCase):
         self.write_report(name)
         for name, key, change, message in (
             ("fresh_install", "readback", {"theme": digest("private")}, "bytes differ"),
-            ("fresh_install", "running", {"flac": 1}, "failing"),
+            ("fresh_install", "readback", {"active": digest("stale")}, "bytes differ"),
+            ("upgrade", "running", {"homebrew": 1}, "failing"),
             ("upgrade", "running", {"appearance": 0}, "extensions"),
             (
                 "upgrade",
                 "readback",
-                {"dsp": digest("overwritten optional")},
+                {"homebrew": digest("overwritten optional")},
                 "bytes differ",
             ),
             (
                 "upgrade",
                 "readback",
-                {"renewos": digest("stale managed")},
+                {"system": digest("stale managed")},
                 "bytes differ",
             ),
             ("rollback", "restored_readback", {"theme": digest("stale")}, "Rollback"),
@@ -630,79 +731,38 @@ class RenewAcceptanceTests(unittest.TestCase):
                 )
 
     def test_tagged_receipt_signs_without_evidence_and_demands_it_when_recorded(self):
-        reprise = release_assets.ROOT / "host/target/debug/reprise"
-        for name in (
-            "osos-lab-source.tar.gz",
-            "rockbox-source.tar.gz",
-            f"{release_assets.sdk_name()}.tar.gz",
-        ):
-            (self.root / name).write_bytes(b"test source archive")
-        helper = release_assets.ROOT / "usb-helper/tests/fixtures"
-        descriptor = json.loads((helper / "manifest.json").read_text())
-        descriptor["extension_inventory"] = True
-        descriptor["batch_upload"] = True
-        (self.root / "helper.json").write_text(json.dumps(descriptor))
-        built = {"format": "reprise-upload-v3", "files": {}}
-        for field, name in (("image", "upload.dfu"), ("descriptor", "manifest.json")):
-            payload = (
-                self.root / "helper.json" if field == "descriptor" else helper / name
-            ).read_bytes()
-            sha = hashlib.sha256(payload).hexdigest()
-            (self.package / f"{sha}.blob").write_bytes(payload)
-            self.manifest["assets"][sha] = {"bytes": len(payload)}
-            built["files"][field] = sha
-        self.manifest["assets"] = {
-            digest: asset
-            for digest, asset in self.manifest["assets"].items()
-            if digest not in self.manifest["components"]["usb_helper"]["files"].values()
-            or digest in built["files"].values()
-        }
-        self.manifest["components"]["usb_helper"] = built
-        (self.package / "manifest.json").write_text(json.dumps(self.manifest))
-        self.manifest["compatibility"]["bootrom_sha256"] = descriptor["rom_sha256"]
-        (self.package / "manifest.json").write_text(json.dumps(self.manifest))
-        seed, key = self.root / "seed", self.root / "key"
-        seed.write_text("17" * 32)
-        key.write_text(
-            release_assets.invoke(
-                reprise, "sign", "--directory", self.package, "--seed", seed
-            )["public_key"]
+        self.package.rename(self.root / "other")
+        inputs = export_fixture(self.root, self.ui)
+        self.manifest = json.loads((self.package / "manifest.json").read_bytes())
+        self.candidate = acceptance.candidate_identity(
+            self.built, self.ui, self.package, "v1.2", "abcdef12" + "0" * 32
         )
-        (self.package / "manifest.json.sig").unlink()
+        self.prepare_evidence()
         receipt = self.built / "accepted.json"
-        receipt.write_text(json.dumps({"tag": "v1.2"}))
-        with (
-            mock.patch.object(release_assets, "PUBLIC_RENEW_UI", self.ui),
-            mock.patch.object(
-                release_assets, "renew_candidate", lambda *args: self.candidate
-            ),
-        ):
-            release_assets.collect(
-                self.root, self.root / "assets", reprise, seed, key, "1.2.0"
+        receipt.write_text(json.dumps({"candidate": self.candidate}))
+        output = self.root / "assets"
+        collect_fixture(self.root, self.ui, output, inputs)
+        self.assertTrue((output / "renewos-classic.zip").is_file())
+        output = self.root / "with-evidence"
+        with self.assertRaisesRegex(ValueError, "not part of the tagged build"):
+            collect_fixture(
+                self.root, self.ui, output, inputs, evidence=self.record_path
             )
-            self.assertTrue(
-                (self.root / "assets/renewos-classic.zip").is_file(),
-            )
-            receipt.write_text(
-                json.dumps(
-                    {"tag": "v1.2", "evidence_sha256": self.verify()},
-                )
-            )
-            with self.assertRaisesRegex(ValueError, "carries device evidence"):
-                release_assets.collect(
-                    self.root, self.root / "assets2", reprise, seed, key, "1.2.0"
-                )
-            release_assets.collect(
+        receipt.write_text(
+            json.dumps({"candidate": self.candidate, "evidence_sha256": self.verify()})
+        )
+        with self.assertRaisesRegex(ValueError, "carries device evidence"):
+            collect_fixture(self.root, self.ui, output, inputs)
+        collect_fixture(self.root, self.ui, output, inputs, evidence=self.record_path)
+        self.assertTrue((output / "renewos-classic.zip").is_file())
+        self.record_path.write_bytes(self.record_path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            collect_fixture(
                 self.root,
-                self.root / "assets3",
-                reprise,
-                seed,
-                key,
-                "1.2.0",
-                renew_device_evidence=self.record_path,
-            )
-            self.assertTrue(
-                (self.root / "assets3/renewos-classic.zip").is_file(),
+                self.ui,
+                self.root / "stale",
+                inputs,
+                evidence=self.record_path,
             )
 
 
@@ -713,12 +773,13 @@ class ReleaseArgumentsTests(unittest.TestCase):
             (
                 "release.py",
                 ["--renew-device-evidence", "unused.json"],
-                "requires --renew-ui-dir",
+                "requires --tag",
             ),
+            ("release.py", ["--tag", "v0.3.6"], "Expected a RenewOS"),
             (
                 "release.py",
-                ["--renew-ui-dir", "unused", "--renew-device-evidence", "unused.json"],
-                "requires --tag",
+                ["--private-apple-assets", "--tag", "v1.2"],
+                "require public assets",
             ),
             ("renew_release.py", ["--evidence", "unused.json"], "requires --publish"),
         ):

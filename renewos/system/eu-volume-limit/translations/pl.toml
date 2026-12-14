@@ -1,0 +1,11 @@
+title = "Zakres głośności w UE"
+range = "Po ponownym uruchomieniu"
+stock = "Limit Apple"
+extend = "Podnieś próg po wył. limitu UE"
+warning = "Ryzyko utraty słuchu"
+risk = "Wysoka głośność uszkadza słuch."
+user_limit = "Twój limit nadal obowiązuje."
+
+["@manifest"]
+name = "Limit głośności UE"
+description = "Domyślnie zachowuje zasady głośności Apple. Przy wyłączonym limicie UE możesz podnieść maksymalną głośność po ponownym uruchomieniu. Nie zmienia to limitów użytkownika, ostrzeżeń ani ochrony przed nadmiernym hałasem."

@@ -1,0 +1,23 @@
+custom_eq = "EQ personnalisé"
+edit_eq = "Modifier l’EQ"
+profile = "Profil d’EQ"
+earbuds = "Écouteurs boutons"
+in_ear = "Intra-auriculaires"
+over_ear = "Casque circum-aural"
+active = "Actif"
+adjust_your_sound = "Régler le son"
+gain = "Gain"
+frequency = "Fréquence"
+q = "Q"
+auto_precut = "Préatténuation auto"
+eq_response = "Courbe de réponse de l’EQ"
+
+[type]
+label = "Type"
+peaking = "Filtre en cloche"
+low_shelf = "Plateau des graves"
+high_shelf = "Plateau des aigus"
+
+["@manifest"]
+name = "Égaliseur"
+description = "Évite la distorsion due aux préréglages de l’EQ et ajoute un préréglage personnalisé à cinq bandes réglables."

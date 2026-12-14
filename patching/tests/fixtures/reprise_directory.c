@@ -126,8 +126,8 @@ static void release_child(struct directory_ref *ref)
 
 static void unmount(void *volume)
 {
-    assert(volume == parent.volume && changes_in_progress && !reprise.volume);
-    assert(find_name("Reprise") == &child && !reprise.volume);
+    assert(volume == parent.volume && changes_in_progress && !system_root.volume);
+    assert(find_name("RenewOS") == &child && !system_root.volume);
 }
 
 static int reload(void *database)
@@ -138,40 +138,41 @@ static int reload(void *database)
 
 int main(void)
 {
-    assert(find_name("Reprise") == &child);
-    assert(find_name("REPRISE") == &child && seeded == 1 && full == 1);
-    find_name("RepriseBackup");
-    parent.root = 0;
+    assert(find_name("RenewOS") == &child);
+    assert(find_name("RENEWOS") == &child && seeded == 1 && full == 1);
+    find_name("RenewOSBackup");
     find_name("Reprise");
+    parent.root = 0;
+    find_name("RenewOS");
     parent.root = 1;
-    assert(seeded == 1 && full == 3);
+    assert(seeded == 1 && full == 4);
 
     child.slot++;
-    assert(find_name("reprise") == &child && released == 1 && full == 4);
+    assert(find_name("renewos") == &child && released == 1 && full == 5);
     change_during_search = 1;
-    assert(find_name("reprise") == &child && released == 2 && !reprise.volume);
-    find_name("Reprise");
-    assert(reprise.volume == parent.volume && reprise.start == 91);
+    assert(find_name("renewos") == &child && released == 2 && !system_root.volume);
+    find_name("RenewOS");
+    assert(system_root.volume == parent.volume && system_root.start == 91);
 
     /* A moved entry fails the check after the seeded scan; a full scan finds it again. */
     entry.long_sector = 401;
     child.sector = 402;
     seeded_from = 0;
-    find_name("Reprise");
-    assert(seeded_from == 91 && released == 3 && reprise.start == 401);
+    find_name("RenewOS");
+    assert(seeded_from == 91 && released == 3 && system_root.start == 401);
     uint32_t epoch = cfw_reprise_generation();
     cfw_reprise_invalidate_volume(parent.volume);
-    assert(!reprise.volume && epoch != cfw_reprise_generation());
+    assert(!system_root.volume && epoch != cfw_reprise_generation());
     epoch = cfw_reprise_generation();
-    find_name("Reprise");
-    assert(cfw_reprise_reload_database(parent.volume) == 7 && !reprise.volume);
+    find_name("RenewOS");
+    assert(cfw_reprise_reload_database(parent.volume) == 7 && !system_root.volume);
     assert(epoch != cfw_reprise_generation());
 
     absent = 1;
-    assert(!find_name("Reprise") && !reprise.volume);
+    assert(!find_name("RenewOS") && !system_root.volume);
     absent = 0;
     entry.attributes = 0;
-    assert(find_name("Reprise") && !reprise.volume);
+    assert(find_name("RenewOS") && !system_root.volume);
 
     /* A directory found in a long listing, with LFN slots starting at the
      * end of sector 333 and the short entry across a cluster boundary. */

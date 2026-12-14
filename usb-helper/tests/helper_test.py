@@ -5,9 +5,11 @@
 import ctypes
 import hashlib
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -16,6 +18,7 @@ INVENTORY_ROWS = {
     "1 renamed.rvx homebrew",
     "1 damaged.rvx ",
     "2 legacy.RVX homebrew",
+    "4 current.rvx homebrew",
     "end=3",
 }
 
@@ -26,11 +29,76 @@ def inventory_files(data):
         ("/Reprise/Extensions/damaged.rvx", data[:-1] + bytes([data[-1] ^ 1])),
         ("/Reprise/Extensions/._ignored.rvx", data),
         ("/Revola/Extensions/legacy.RVX", data),
+        ("/RenewOS/Extensions/current.rvx", data),
+        ("/RenewOS/Firmware/migration-v1.done", b"RenewOS migration v1\n"),
         (
             "/Reprise/Firmware/core-extensions-v1.done",
             b"RepriseOS core extensions v1\n",
         ),
     ]
+
+
+def active_files():
+    # Exercise an index straddling a firmware read boundary and a service
+    # straddling two system reads. The helper hashes RSM bodies, not headers.
+    index = bytearray(struct.pack("<4sI", b"RSI1", 14))
+    services = bytearray()
+    for i in range(14):
+        body = bytes([i]) * (65568 if i == 13 else 64)
+        checksum = 2166136261
+        for byte in body:
+            checksum = ((checksum ^ byte) * 16777619) & 0xFFFFFFFF
+        service = struct.pack("<4sI16xI", b"RSM1", 1, checksum) + body
+        index += struct.pack(
+            "<32sIII",
+            f"service-{i}".encode(),
+            624 + len(services),
+            len(service),
+            checksum,
+        )
+        services += service
+    image = bytes(65532) + bytes(index) + b"working firmware"
+    loader = b"loader"
+    return {
+        "/RenewOS/Firmware/renewos.bin": image,
+        "/RenewOS/Firmware/loader.bin": loader,
+        "/RenewOS/System/system.rsi": bytes(index + services),
+        "/RenewOS/Themes/renew-dark.rvt": b"default theme",
+        "/RenewOS/Themes/renew-ui.ttf": b"private font",
+        "/RenewOS/Data/Theme.rnt": b"selected theme",
+        "/RenewOS/Firmware/active.bin": struct.pack(
+            "<IIII", len(image), zlib.crc32(image), len(loader), zlib.crc32(loader)
+        ),
+    }
+
+
+LEGACY_FILES = {
+    "/Reprise/Firmware/loader.bin": b"legacy loader",
+    "/Reprise/Firmware/reprise.bin": b"legacy firmware",
+    "/Reprise/Data/Extensions/renewos/.settings/wheel": b"speed",
+    "/Reprise/Data/Extensions/renewos/Styles/Custom.rnt": b"artwork",
+    "/Reprise/Data/Extensions/renewos/Theme.rnt": b"older selection",
+    "/Reprise/Data/Extensions/renewos/listening.bin": b"history" * 10000,
+    "/Reprise/Data/Extensions/equalizer/.settings/EQ": b"rock",
+    "/Reprise/Data/Extensions/other/state": b"user data",
+    "/Reprise/Themes/custom.rvt": b"custom theme",
+    "/Reprise/Extensions/renewos.rvx": b"obsolete",
+    "/Reprise/shared_catalog.idx": b"index",
+    "/Revola/Data/Extensions/other/state": b"stale",
+    "/Revola/Data/old/state": b"old",
+    "/iPod_Control/Music/song.m4a": b"music",
+    "/.rockbox/config.cfg": b"rockbox",
+}
+MIGRATED_FILES = {
+    "/RenewOS/Data/.settings/wheel": b"speed",
+    "/RenewOS/Data/Styles/Custom.rnt": b"artwork",
+    "/RenewOS/Data/listening.bin": b"history" * 10000,
+    "/RenewOS/Data/Extensions/equalizer/.settings/EQ": b"rock",
+    "/RenewOS/Data/Extensions/other/state": b"user data",
+    "/RenewOS/Themes/custom.rvt": b"custom theme",
+    "/RenewOS/shared_catalog.idx": b"index",
+    "/RenewOS/Data/old/state": b"old",
+}
 
 
 INVENTORY_PRINT = r"""
@@ -62,6 +130,11 @@ MOCK = r"""
 #include <assert.h>
 #include <strings.h>
 #include <dirent.h>
+#include <zlib.h>
+static inline uint32_t crc_32r(const void *data, uint32_t n, uint32_t crc)
+{
+    return ~(uint32_t)crc32(~crc, data, n);
+}
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define IF_MV(...)
@@ -135,7 +208,8 @@ unsigned fat_get_cluster_size(void) {return 16384;}
 void ata_sleepnow(void) {sleeps++;}
 int ata_flush(void) {return 0;}
 int hfs_upload_mount(uint64_t s, uint64_t *a, uint64_t *b, uint64_t *f) {(void)s;(void)a;(void)b;(void)f;abort();}
-int hfs_upload_list(const char *p,hfs_list_file c,void *a){(void)p;(void)c;(void)a;abort();}
+int hfs_upload_list(const char *p,bool packages,hfs_list_file c,void *a){(void)p;(void)packages;(void)c;(void)a;abort();}
+uint64_t hfs_upload_free_bytes(void) {abort();}
 int hfs_upload_fork_read(const uint8_t *f,uint32_t p,void *d,unsigned n){(void)f;(void)p;(void)d;(void)n;abort();}
 int hfs_upload_exists(const char *p) {(void)p;abort();}
 int hfs_upload_plan(const char *p, uint32_t s, bool o) {(void)p;(void)s;(void)o;abort();}
@@ -174,6 +248,11 @@ static void installation(void) {
     mkdirs("Reprise/Firmware");touch("Reprise/Firmware/loader.bin");touch("Reprise/Firmware/reprise.bin");
     touch("cfw-loader.bin");touch("osos-cfw.bin");
     touch(".reprise-00112233445566778899aabbccddeeff.part");
+    mkdirs("RenewOS/Firmware");touch("RenewOS/Firmware/loader.bin");touch("RenewOS/Firmware/renewos.bin");
+    touch("RenewOS/Firmware/active.bin");
+    mkdirs("RenewOS/System");touch("RenewOS/System/system.rsi");
+    mkdirs("RenewOS/Previous/Firmware");touch("RenewOS/Previous/Firmware/loader.bin");
+    touch(".renewos-00112233445566778899aabbccddeeff.part");
     mkdirs("Reprise/Extensions/eq");touch("Reprise/Extensions/eq/manifest.bin");touch("Reprise/Extensions/eq/main.rvx");
     mkdirs("Reprise/Data/Extensions/eq");touch("Reprise/Data/Extensions/eq/state.bin");
     mkdirs("Revola/Extensions/old");touch("Revola/Extensions/old/main.rvx");
@@ -202,6 +281,10 @@ static void removal(void) {
     }
     if(fault==19)assert(!present("Revola")&&!present("themes"));
     assert(!present(".reprise-00112233445566778899aabbccddeeff.part"));
+    if(fault!=14 && fault!=15 && fault!=18){
+        assert(present(".renewos-00112233445566778899aabbccddeeff.part"));
+        assert(present("RenewOS/Firmware/loader.bin") && present("RenewOS/Firmware/renewos.bin"));
+    }
     assert(present("iPod_Control/Music/song.m4a")&&present("unrelated-notes.part"));
     close_repeatedly();
 }
@@ -222,7 +305,7 @@ int main(int argc,char **argv)
     const char *second=argc==7 ? argv[6] : NULL;
     unsigned size=strtoul(argv[1],0,10); unsigned overwrite=atoi(argv[2]); bool exists=atoi(argv[3]);fault=atoi(argv[4]);
     if(exists){int f=open("os.bin",O_WRONLY|O_CREAT,0600);assert(write(f,"old",3)==3);close(f);}
-    if(overwrite==3)installation();
+    if(overwrite==REMOVE_LEGACY)installation();
     upload_config.size=size;upload_config.overwrite=overwrite;strcpy(upload_config.path,target);
     struct sha256 hash;sha256_init(&hash);
     for(unsigned off=0;off<size;){unsigned n=MIN(size-off,65536);pattern(off,n);sha256_update(&hash,test_buffer,n);off+=n;}
@@ -230,8 +313,15 @@ int main(int argc,char **argv)
     if(fault==7)upload_config.sha256[0]^=1;
     memset(test_result.nonce,7,16);
     upload_prepare(394224,1001390072,4096);
+    if(overwrite==REMOVE_LEGACY){removal();return 0;}
+    if(overwrite>=8 || fault==22 || overwrite==3){
+        printf("rc=%d existing=%u\n",test_result.rc,test_storage.existing_files);
+        assert(test_result.state==4);
+        assert(!upload_write_allowed(394224,1));
+        close_repeatedly();
+        return 0;
+    }
     if(fault>=9 && fault<=11){assert(test_result.rc==-303);assert(opens==0);assert(!upload_write_allowed(394224,1));upload_close();return 0;}
-    if(overwrite==3){removal();return 0;}
     if(fault==8){assert(test_result.rc==-322);assert(opens==0);upload_close();return 0;}
     if(overwrite==2 && fault==21){assert(!test_result.rc);
 """
@@ -352,6 +442,7 @@ class HelperTests(unittest.TestCase):
         (p / "mock.h").write_text(MOCK)
         for name in [
             "config.h",
+            "crc32.h",
             "system.h",
             "file.h",
             "dir.h",
@@ -380,10 +471,12 @@ extern struct storage_result test_storage;
                 "-Werror",
                 "-I" + str(p),
                 "-I" + str(HERE),
+                "-I" + str(HERE.parent / "payload"),
                 str(p / "harness.c"),
                 "-DUPLOAD_TEST_MEMORY",
                 str(HERE / "file.c"),
                 str(HERE / "sha256.c"),
+                "-lz",
                 "-o",
                 str(p / "file-test"),
             ],
@@ -443,6 +536,140 @@ extern struct storage_result test_storage;
                 check=True,
             )
 
+    def storage(self, root, mode, fault=22, target="/RenewOS"):
+        return subprocess.check_output(
+            [self.root / "file-test", "0", str(mode), "0", str(fault), target],
+            cwd=root,
+            text=True,
+        ).strip()
+
+    def put(self, root, files):
+        for path, data in files.items():
+            target = root / path.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+    def assert_files(self, root, files):
+        for path, data in files.items():
+            self.assertEqual((root / path.lstrip("/")).read_bytes(), data, path)
+
+    def test_prepare_resume_and_repair_preserve_originals(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            live = active_files()
+            self.put(root, LEGACY_FILES | live)
+            self.assertEqual(self.storage(root, 2), "rc=0 existing=207")
+            for fault in (2, 3, 4):
+                self.assertIn("rc=-359 ", self.storage(root, 8, fault))
+                self.assert_files(root, LEGACY_FILES | live)
+            self.assertEqual(self.storage(root, 8), "rc=0 existing=0")
+            self.assertFalse((root / "RenewOS/Firmware/active.bin").exists())
+            self.assertFalse((root / "RenewOS/Extensions/renewos.rvx").exists())
+            self.assertFalse((root / "RenewOS/Data/Extensions/renewos").exists())
+            self.assert_files(root, LEGACY_FILES | MIGRATED_FILES)
+            self.assertEqual(self.storage(root, 2), "rc=0 existing=335")
+            self.put(root, {"/RenewOS/Firmware/renewos.bin": b"interrupted"})
+            self.assertEqual(self.storage(root, 8), "rc=0 existing=0")
+            self.assertIn("rc=-359 ", self.storage(root, 9, 4))
+            self.assertFalse((root / "RenewOS/Firmware/active.bin").exists())
+            self.assertEqual(self.storage(root, 9), "rc=0 existing=0")
+            self.assert_files(root, live | LEGACY_FILES | MIGRATED_FILES)
+            self.assertIn("rc=-360 ", self.storage(root, 9))
+
+    def test_damaged_live_pair_does_not_replace_previous(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            live = active_files()
+            self.put(root, live)
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assertIn("rc=0 ", self.storage(root, 9))
+            self.put(root, {"/RenewOS/Firmware/loader.bin": b"broken"})
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assertIn("rc=0 ", self.storage(root, 9))
+            self.assert_files(root, live)
+
+    def test_system_corruption_cannot_overwrite_good_backup(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            live = active_files()
+            self.put(root, live)
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assertIn("rc=0 ", self.storage(root, 9))
+            image = "/RenewOS/System/system.rsi"
+            self.put(root, {image: live[image][:-1] + bytes([0])})
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assertIn("rc=0 ", self.storage(root, 9))
+            self.assert_files(root, live)
+
+    def test_fat_custom_names_and_unrecognized_receipts(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            receipt = root / "RenewOS/Firmware/migration-v1.done"
+            self.put(
+                root,
+                {
+                    "/Reprise/Themes/冬.rvt": b"winter",
+                    "/RenewOS/Firmware/migration-v1.done": b"partial",
+                },
+            )
+            self.assertEqual(self.storage(root, 2, 21), "end=0")
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assert_files(root, {"/RenewOS/Themes/冬.rvt": b"winter"})
+            self.assertEqual(receipt.read_bytes(), b"partial")
+            receipt.write_bytes(b"RenewOS migration v1\n")
+            self.assertEqual(self.storage(root, 2, 21), "end=3")
+
+    def test_repair_refuses_corrupt_system_before_overwriting(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            self.put(root, active_files())
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            interrupted = {"/RenewOS/Firmware/loader.bin": b"partially updated"}
+            self.put(
+                root, interrupted | {"/RenewOS/Previous/System/system.rsi": b"bad"}
+            )
+            self.assertIn("rc=-360 ", self.storage(root, 9))
+            self.assert_files(root, interrupted)
+            self.assertFalse((root / "RenewOS/Firmware/active.bin").exists())
+
+    def test_receipt_stops_stale_reimport_and_legacy_paths_are_read_only(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            self.put(
+                root,
+                LEGACY_FILES
+                | {"/RenewOS/Firmware/migration-v1.done": b"RenewOS migration v1\n"},
+            )
+            self.assertIn("rc=0 ", self.storage(root, 8))
+            self.assertFalse((root / "RenewOS/Data").exists())
+            for path in (
+                "/REPRISE/Firmware/reprise.bin",
+                "/Revola/Data/x",
+                "/cfw-loader.bin",
+                "/osos-cfw.bin",
+                "/RenewOS/Previous/x",
+                "/.renewos-test",
+                "/.reprise-test",
+                "/RenewOS/../Reprise/x",
+            ):
+                self.assertIn("rc=-302 ", self.storage(root, 1, target=path), path)
+            self.assert_files(root, LEGACY_FILES)
+
+    def test_active_pair_cannot_be_overwritten_before_backup(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            live = active_files()
+            self.put(root, live)
+            for path in (
+                "/RenewOS/Firmware/loader.bin",
+                "/RenewOS/System/system.rsi",
+                "/RenewOS/Firmware/renewos.bin",
+                "/RenewOS/Firmware/active.bin",
+            ):
+                self.assertIn("rc=-360 ", self.storage(root, 1, target=path), path)
+            self.assertIn("rc=-322 ", self.storage(root, 8, 15))
+            self.assert_files(root, live)
+
     def test_staged_file_cleanup(self):
         for mode in [1, 2, 3]:
             with (
@@ -450,7 +677,7 @@ extern struct storage_result test_storage;
                 tempfile.TemporaryDirectory(dir=self.root) as tmp,
             ):
                 root = Path(tmp)
-                stale = root / ".REPRISE-FF112233445566778899aabbccddeeff.PART"
+                stale = root / ".RENEWOS-FF112233445566778899aabbccddeeff.PART"
                 stale.touch()
                 keep = [
                     root / ".reprise-notes.part",
@@ -460,6 +687,8 @@ extern struct storage_result test_storage;
                 keep[0].touch()
                 keep[1].touch()
                 keep[2].mkdir()
+                keep.append(root / ".REPRISE-FF112233445566778899aabbccddeeff.PART")
+                keep[-1].touch()
                 subprocess.run(
                     [self.root / "file-test", "1", str(mode), "0", "0"],
                     cwd=root,
@@ -472,10 +701,10 @@ extern struct storage_result test_storage;
         self.run_file(65537, True, False, 0, "/themes/dark/theme.bin")
 
     @unittest.skipUnless(
-        os.environ.get("REPRISE_TEST_RVX"), "requires a local homebrew RVX"
+        os.environ.get("RENEWOS_TEST_RVX"), "requires a local homebrew RVX"
     )
     def test_inventory_recognizes_ids_and_preserves_unknown_files(self):
-        data = Path(os.environ["REPRISE_TEST_RVX"]).read_bytes()
+        data = Path(os.environ["RENEWOS_TEST_RVX"]).read_bytes()
         with tempfile.TemporaryDirectory(dir=self.root) as temporary:
             root = Path(temporary)
             for path, content in inventory_files(data):
@@ -490,10 +719,19 @@ extern struct storage_result test_storage;
     def test_storage_inspection_is_read_only(self):
         self.run_file(12000000, 2, True, 0)
 
-    def test_removal_deletes_only_the_installation(self):
+    def test_removal_is_scoped_even_when_repeated(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            self.put(root, LEGACY_FILES | active_files())
+            self.assertEqual(self.storage(root, 3), "rc=0 existing=7")
+            self.assertFalse((root / "RenewOS").exists())
+            self.assertEqual(self.storage(root, 3), "rc=0 existing=0")
+            self.assert_files(root, LEGACY_FILES)
+
+    def test_legacy_removal_deletes_only_the_legacy_installation(self):
         for fault in [0, 8, 14, 15, 17, 18, 19]:
             with self.subTest(fault=fault):
-                self.run_file(0, 3, False, fault)
+                self.run_file(0, 10, False, fault)
 
     def test_mount_must_match_validated_geometry_before_writes(self):
         for fault in [9, 10, 11]:
@@ -518,8 +756,8 @@ extern struct storage_result test_storage;
                     True,
                     False,
                     0,
-                    "/Reprise/Firmware/reprise.bin",
-                    second="/themes/dark/theme.bin",
+                    "/RenewOS/Firmware/renewos.bin",
+                    second="/RenewOS/Themes/renew-dark.rvt",
                 )
 
     def test_next_file_refuses_storage_inspection_and_failed_sessions(self):

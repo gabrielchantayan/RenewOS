@@ -1,0 +1,11 @@
+title = "Rozsah hlasitosti v EU"
+range = "Po restartu"
+stock = "Limit Apple"
+extend = "Zvýšit strop bez limitu EU"
+warning = "Riziko ztráty sluchu"
+risk = "Vysoká hlasitost poškozuje sluch."
+user_limit = "Váš vlastní limit stále platí."
+
+["@manifest"]
+name = "Limit hlasitosti EU"
+description = "Ve výchozím nastavení platí pravidla hlasitosti Apple. Při vypnutém limitu EU můžete po restartu zvýšit maximální hlasitost. Vlastní limity, varování i ochrana před nadměrnou hlukovou zátěží zůstanou beze změny."

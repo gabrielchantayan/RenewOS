@@ -1,0 +1,11 @@
+title = "Gama de volume da UE"
+range = "Após reiniciar"
+stock = "Limite da Apple"
+extend = "Aumentar máximo sem limite da UE"
+warning = "Risco de perda auditiva"
+risk = "O volume elevado prejudica a audição."
+user_limit = "O limite que definiu mantém-se."
+
+["@manifest"]
+name = "Limite de volume da UE"
+description = "Por predefinição, mantém as regras de volume da Apple. Com o limite da UE desativado, pode aumentar o volume máximo após reiniciar, sem alterar os limites pessoais, os avisos ou a proteção contra a exposição sonora."

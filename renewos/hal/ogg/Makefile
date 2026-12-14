@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 ROOT := $(abspath ../../..)
 OUT ?= build
-CODEC_DIR ?= $(ROOT)/build/renew-ui/Native-FLAC-Source/extensions/codec
+SDK ?= $(ROOT)/rvx-sdk
+CODEC_DIR ?= $(ROOT)/renewos/system/codec
 ROCK := $(ROOT)/vendor/rockbox
 RB := $(ROCK)/lib/rbcodec/codecs
 TLSF := $(ROCK)/lib/tlsf/src
@@ -49,7 +50,8 @@ else
 main_SOURCES := main.c framer.c
 main_ARM_SOURCES := decode.c $(opus) $(tremor)
 EXTRA_CFLAGS := $(COMMON)
-include $(or $(SDK),$(error set SDK to an unpacked RVX SDK))/rv.mk
+SYSTEM := 1
+include $(SDK)/rv.mk
 
 # The SDK is freestanding. Only the vendor objects see Rockbox's C headers.
 vendor_objs = $(addprefix $(OUT)/main-arm/,$(addsuffix .o,$(1)))

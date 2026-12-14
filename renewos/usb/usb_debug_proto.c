@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "usb_debug_proto.h"
+#include "debug_path.h"
 
 /* Nibble lookup table for reflected IEEE 802.3 CRC32 (poly 0xEDB88320).
  * 64 bytes of .rodata — 4x faster than bit-by-bit while staying tiny on ARM. */
@@ -84,37 +85,8 @@ uint32_t renew_dbg_crc32(const uint8_t *data, size_t len)
 
 bool renew_dbg_validate_path(const char *path, size_t len)
 {
-    if (!path || len == 0u || len > RENEW_DBG_MAX_DST_PATH)
-        return false;
-
-    /* Reject leading or trailing path separators. */
-    if (path[0] == '/' || path[0] == '\\' ||
-        path[len - 1u] == '/' || path[len - 1u] == '\\')
-        return false;
-
-    size_t seg_start = 0u;
-    for (size_t i = 0u; i <= len; i++) {
-        bool at_end = (i == len);
-        uint8_t ch = at_end ? 0u : (uint8_t)path[i];
-        bool is_sep = at_end || ch == '/' || ch == '\\';
-
-        if (!at_end) {
-            if (ch < 0x20u || ch == 0x7Fu || ch == ':')
-                return false;
-        }
-
-        if (is_sep) {
-            size_t seg_len = i - seg_start;
-            if (seg_len == 0u)
-                return false;
-            if (seg_len == 1u && path[seg_start] == '.')
-                return false;
-            if (seg_len == 2u && path[seg_start] == '.' && path[seg_start + 1u] == '.')
-                return false;
-            seg_start = i + 1u;
-        }
-    }
-    return true;
+    return path && len <= RENEW_DBG_MAX_DST_PATH &&
+           renew_debug_path((const uint8_t *)path, len, false);
 }
 
 void renew_dbg_init(struct renew_dbg_ctx *ctx, const struct renew_dbg_ops *ops,
