@@ -574,9 +574,11 @@ static enum rdb_status strpool_rehash(struct rdb_strpool *p,
         return RDB_ERR_OVERFLOW;
     }
     uint32_t new_cap = p->ht_cap * 2u;
-    if ((size_t)new_cap > SIZE_MAX / sizeof(uint32_t)) {
+#if SIZE_MAX <= UINT32_MAX
+    if (new_cap > SIZE_MAX / sizeof(uint32_t)) {
         return RDB_ERR_OVERFLOW;
     }
+#endif
     uint32_t *new_ht = (uint32_t *)rdb_alloc(alloc, (size_t)new_cap * sizeof(uint32_t));
     if (!new_ht) {
         return RDB_ERR_NOMEM;
