@@ -52,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-14
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             bundles: app,dmg
