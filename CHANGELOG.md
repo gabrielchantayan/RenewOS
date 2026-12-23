@@ -5,6 +5,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+## [4.0] - 2026-12-23
+
 ### Added
 
 - **Settings → Display & Motion → Screen Off on Lock** turns off the backlight immediately when you lock the iPod. It’s off by default.
@@ -12,8 +14,9 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 ### Changed
 
 - Settings now fits on one screen: Playback, Sound, Display & Motion, Appearance, Controls, Library and System. Find themes under **Appearance → Themes** and switch to Classic under **System → UI Mode**.
-- **Previous** and **Next** now navigate audiobook chapters like songs. Press Previous in the first three seconds to go back one chapter.
-- Faster audiobook and podcast playback matches the sound across joins to reduce robotic voices.
+- In audiobooks, **Next** skips to the next chapter. **Previous** restarts the current chapter, or goes back one if you press it in the first three seconds.
+- Audiobooks and podcasts use smoother transitions at speeds above 1× to reduce robotic-sounding speech.
+- Use the RenewOS Installer to upgrade the firmware and system image together. Existing backlight settings still apply when you unlock the iPod.
 
 ## [3.0] - 2026-12-14
 
@@ -110,7 +113,8 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 - RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces and **Use RenewOS** to return. At startup, hold Menu for the original Apple firmware or Play/Pause for Rockbox if installed.
 - When upgrading from RepriseOS, leave the standalone Appearance extension disabled. Use **Settings → Appearance** in RenewOS instead.
 
-[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v3.0...HEAD
+[Unreleased]: https://github.com/gabrielchantayan/RenewOS/compare/v4.0...HEAD
+[4.0]: https://github.com/gabrielchantayan/RenewOS/compare/v3.0...v4.0
 [3.0]: https://github.com/gabrielchantayan/RenewOS/compare/v2.0...v3.0
 [2.0]: https://github.com/gabrielchantayan/RenewOS/compare/v1.4...v2.0
 [1.4]: https://github.com/gabrielchantayan/RenewOS/compare/v1.3...v1.4
