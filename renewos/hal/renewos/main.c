@@ -102,9 +102,27 @@ static bool               g_art_suspended;
 static uint8_t            g_idle_suspended;
 static struct rv_timer   *g_launch;
 static const char *g_library_issue;
-static unsigned g_return_delay, g_schedule, g_manual_light;
+static unsigned g_manual_light;
+static uint8_t g_return_delay, g_schedule, g_screen_off_on_lock;
 static const unsigned return_seconds[] = {0, 15, 30, 60, 120};
 static const struct { uint8_t light, dark; } schedules[] = {{0, 0}, {7, 19}, {8, 20}, {9, 21}};
+static const char *const on_off[] = {"Off", "On"};
+static const char *const delays[] = {"Off", "15s", "30s", "1 min", "2 min"};
+static const char *const hours[] = {"Off", "07:00 – 19:00", "08:00 – 20:00", "09:00 – 21:00"};
+_Static_assert(RV_COUNT(delays) == RV_COUNT(return_seconds), "return delay labels");
+_Static_assert(RV_COUNT(hours) == RV_COUNT(schedules), "automatic mode labels");
+static const struct display_option {
+    const char *label;
+    const char *const *choices;
+    uint8_t *value;
+    uint16_t key;
+    uint8_t count;
+} display_options[] = {
+    {"Reduce Motion", on_off, &g_shell.settings.reduce_motion, KEY_REDUCE_MOTION, RV_COUNT(on_off)},
+    {"Return to Now Playing", delays, &g_return_delay, KEY_RETURN_DELAY, RV_COUNT(delays)},
+    {"Automatic Mode", hours, &g_schedule, KEY_SCHEDULE, RV_COUNT(hours)},
+    {"Screen Off on Lock", on_off, &g_screen_off_on_lock, KEY_SCREEN_OFF_ON_LOCK, RV_COUNT(on_off)}
+};
 static enum { STAY, SHOW_PLAYER, SHOW_ALBUM, SHOW_ARTIST } destination;
 static unsigned destination_id;
 static void notice(const char *text);
@@ -501,6 +519,14 @@ static RV_ARM void wheel_click(void)
     __asm__ volatile("" ::: "memory");
 }
 
+/* OSOS 2.0.5 Backlight_SetState(1) disables the light without changing
+ * brightness or timers. SystemUI_HandleHoldChange restores the native
+ * backlight policy on unlock before the canvas receives the event. */
+static RV_ARM void backlight_off(void)
+{
+    ((void (*)(uint32_t))0x0814ed14u)(1u);
+}
+
 static void wheel_changed(uint32_t now)
 {
     if (display_moved(&g_motion, now)) {
@@ -870,10 +896,11 @@ static void load_settings(void)
     unsigned bytes;
     int installed = theme_open(&g_shell);
     g_manual_light = g_shell.themes.options[g_shell.themes.active].menu_light;
-    g_return_delay = rv_setting_get_int(renew_shell->owner, KEY_RETURN_DELAY);
-    if (g_return_delay >= RV_COUNT(return_seconds)) g_return_delay = 0;
-    g_schedule = rv_setting_get_int(renew_shell->owner, KEY_SCHEDULE);
-    if (g_schedule >= RV_COUNT(schedules)) g_schedule = 0;
+    for (unsigned i = 0; i < RV_COUNT(display_options); ++i) {
+        const struct display_option *option = &display_options[i];
+        unsigned value = rv_setting_get_int(renew_shell->owner, option->key);
+        *option->value = value < option->count ? value : 0;
+    }
     if (installed) {
         if (g_schedule && rv_setting_set_int(renew_shell->owner, KEY_SCHEDULE, 0) == RV_OK) g_schedule = 0;
         style_reset();
@@ -881,7 +908,6 @@ static void load_settings(void)
     }
     g_shell.themes.automatic = g_schedule != 0;
     theme_prepare(&g_shell);
-    s->reduce_motion = rv_setting_get_int(renew_shell->owner, KEY_REDUCE_MOTION) == 1;
     uint8_t rate[2];
     s->spoken_quarters = rv_setting_read(renew_shell->owner, KEY_SPOKEN_RATE, rate, sizeof rate) == 1 &&
                          ui_rate_label(rate[0]) ? rate[0] : 4;
@@ -1283,27 +1309,22 @@ static void view_queue(int focus)
 
 static int panel_display(struct rv_panel *p, int event, int arg)
 {
-    static const char *const rows[] = {"Reduce Motion", "Return to Now Playing", "Automatic Mode"};
-    static const char *const delays[] = {"Off", "15s", "30s", "1 min", "2 min"};
-    static const char *const hours[] = {"Off", "07:00 – 19:00", "08:00 – 20:00", "09:00 – 21:00"};
     if (event == RV_PANEL_OPEN) {
-        *p = (struct rv_panel){.count = RV_COUNT(rows), .meter = -1};
+        *p = (struct rv_panel){.count = RV_COUNT(display_options), .meter = -1};
     } else if (event == RV_PANEL_BACK) {
         return RV_PANEL_CLOSE;
-    } else if (event == RV_PANEL_ROW) {
-        p->label = ui_tr(rows[arg]);
-        p->value = ui_tr(arg == 0 ? (g_shell.settings.reduce_motion ? "On" : "Off") :
-                         arg == 1 ? delays[g_return_delay] : hours[g_schedule]);
-    } else if (event == RV_PANEL_SELECT) {
-        unsigned key = arg == 0 ? KEY_REDUCE_MOTION : arg == 1 ? KEY_RETURN_DELAY : KEY_SCHEDULE;
-        unsigned next = arg == 0 ? !g_shell.settings.reduce_motion :
-                        arg == 1 ? (g_return_delay + 1) % RV_COUNT(return_seconds) :
-                                   (g_schedule + 1) % RV_COUNT(schedules);
-        if (rv_setting_set_int(renew_shell->owner, key, next) != RV_OK) return RV_PANEL_UNAVAILABLE;
-        if (!arg) g_shell.settings.reduce_motion = next;
-        else if (arg == 1) g_return_delay = next;
-        else {
-            g_schedule = next;
+    } else if (event == RV_PANEL_ROW || event == RV_PANEL_SELECT) {
+        const struct display_option *option = &display_options[arg];
+        if (event == RV_PANEL_ROW) {
+            p->label = ui_tr(option->label);
+            p->value = ui_tr(option->choices[*option->value]);
+            return RV_PANEL_OK;
+        }
+        unsigned next = (*option->value + 1) % option->count;
+        if (rv_setting_set_int(renew_shell->owner, option->key, next) != RV_OK)
+            return RV_PANEL_UNAVAILABLE;
+        *option->value = next;
+        if (option->key == KEY_SCHEDULE) {
             g_shell.themes.automatic = next != 0;
             g_shell.settings.appearance.light = scheduled_light(g_shell.status.hour);
         }
@@ -1616,6 +1637,8 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
     } else if (input->kind == RV_INPUT_HOLD) {
         g_shell.status.is_hold = input->delta != 0;
         g_button_down = 0;
+        if (g_shell.status.is_hold && g_screen_off_on_lock)
+            backlight_off();
     } else if (input->kind == RV_INPUT_PRESS) {
         /* OSOS ends a gesture with either release or long press. Deferring
          * taps prevents a held Play from starting a track or toggling it. */

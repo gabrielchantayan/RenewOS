@@ -93,7 +93,7 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 - **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
 - **Fast browsing:** Hold **Previous** or **Next** in Cover Flow or a music list to jump by letter, year or date, depending on sort order. Keep holding to accelerate. Custom button shortcuts take priority. Tap to move one album in Cover Flow.
 - **Display and clock:** Brightness, backlight timeout, date, time zone, 24-hour clock and time in the title bar.
-- **Display & Motion:** Reduce animation, set an idle delay for returning to Now Playing, or schedule light and dark modes. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
+- **Display & Motion:** Turn on **Screen Off on Lock** to switch the backlight off as soon as you slide Hold to lock. Unlocking uses your usual backlight setting. You can also reduce animation, set an idle delay for returning to Now Playing, or schedule light and dark modes. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
 
 ### Sound and device
 

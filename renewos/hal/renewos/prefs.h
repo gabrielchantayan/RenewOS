@@ -24,5 +24,6 @@ enum {
     KEY_STYLE = 18,
     KEY_SPOKEN_RATE = 19,
     KEY_BOOKS = 20,
-    KEY_THEMES = 21
+    KEY_THEMES = 21,
+    KEY_SCREEN_OFF_ON_LOCK = 22
 };

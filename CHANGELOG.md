@@ -5,6 +5,10 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Display & Motion → Screen Off on Lock** turns off the backlight immediately when you lock the iPod. It’s off by default.
+
 ### Changed
 
 - **Previous** and **Next** now navigate audiobook chapters like songs. Press Previous in the first three seconds to go back one chapter.
