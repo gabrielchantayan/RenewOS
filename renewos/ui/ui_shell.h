@@ -7,6 +7,7 @@
 #include "ui_theme.h"
 #include "rv_panel.h"
 #include "ui_figma_spec.h"
+#include "ui_settings.h"
 
 typedef enum {
     UI_KEY_NONE = 0,
@@ -41,7 +42,7 @@ typedef enum {
     UI_SCREEN_APPEARANCE,
     UI_SCREEN_CLICK_WHEEL,
     UI_SCREEN_CHOICE,
-    UI_SCREEN_SYSTEM,
+    UI_SCREEN_SETTING_GROUP,
     UI_SCREEN_PANEL,
     UI_SCREEN_BUTTON_SHORTCUTS,
     UI_SCREEN_MENU_EDITOR,
@@ -49,34 +50,27 @@ typedef enum {
     UI_SCREEN_EXPLORE
 } ui_screen_t;
 
-/* Shared with the HAL: these rows dispatch native settings and navigation. */
+/* Contiguous ranges, in the order shown within each group. Provider rows
+ * follow the built-ins and are resolved by the runtime at selection time. */
 typedef enum {
-    UI_SETTING_SHUFFLE,
-    UI_SETTING_REPEAT,
-    UI_SETTING_EQ,
-    UI_SETTING_BACKLIGHT,
-    UI_SETTING_CLICKER,
-    UI_SETTING_UI_MODE,
-    UI_SETTING_SCROBBLING,
-    UI_SETTING_APPEARANCE,
-    UI_SETTING_CLICK_WHEEL,
-    UI_SETTING_PLAY_MODE,
-    UI_SETTING_BUTTON_SHORTCUTS,
-    UI_SETTING_MAIN_MENU,
-    UI_SETTING_MUSIC_MENU,
-    UI_SETTING_BRIGHTNESS,
-    UI_SETTING_SPEED,
-    UI_SETTING_AUDIOBOOKS,
-    UI_SETTING_DATE_TIME,
-    UI_SETTING_LANGUAGE,
-    UI_SETTING_DEVICE,
-    UI_SETTING_SLEEP,
-    UI_SETTING_DISPLAY,
-    UI_SETTING_STYLE,
-    UI_SETTING_AUDIO,
-    UI_SETTING_HEALTH,
-    UI_SETTING_SYSTEM,
-    UI_SETTING_ABOUT,
+    UI_SETTING_SHUFFLE, UI_SETTING_REPEAT, UI_SETTING_PLAY_MODE,
+    UI_SETTING_SPEED, UI_SETTING_AUDIOBOOKS, UI_SETTING_SLEEP,
+
+    UI_SETTING_EQ, UI_SETTING_VOLUME, UI_SETTING_VOLUME_LIMIT, UI_SETTING_VOLUME_CURVE,
+    UI_SETTING_SOUND_CHECK, UI_SETTING_AUDIO,
+
+    UI_SETTING_BRIGHTNESS, UI_SETTING_BACKLIGHT, UI_SETTING_SCREEN_OFF_ON_LOCK,
+    UI_SETTING_REDUCE_MOTION, UI_SETTING_RETURN_DELAY,
+
+    UI_SETTING_THEMES, UI_SETTING_STYLE, UI_SETTING_SCHEDULE,
+    UI_SETTING_MAIN_MENU, UI_SETTING_MUSIC_MENU,
+
+    UI_SETTING_CLICK_WHEEL, UI_SETTING_CLICKER, UI_SETTING_BUTTON_SHORTCUTS,
+
+    UI_SETTING_HEALTH, UI_SETTING_SCROBBLING,
+
+    UI_SETTING_ABOUT, UI_SETTING_LANGUAGE, UI_SETTING_DATE_TIME, UI_SETTING_RADIO,
+    UI_SETTING_UI_MODE, UI_SETTING_LEGAL, UI_SETTING_RESET,
     UI_SETTING_COUNT
 } ui_setting_row_t;
 
@@ -239,8 +233,11 @@ typedef struct {
     ui_appearance_t appearance;
     ui_shortcuts_t shortcuts;
     ui_menus_t menus;
-    int system_count;
+    uint8_t hide_volume_limit, hide_radio;
+    int provider_count;
+    int (*provider_index)(int group, int row);
     const char *(*system_label)(uint32_t index);
+    const char *(*native_value)(int setting);
 } ui_settings_t;
 
 typedef enum {
@@ -387,6 +384,9 @@ ui_screen_t ui_shell_screen(const ui_shell_t *sh);
 
 /* Current selected row/item index on active screen. */
 int ui_shell_selected(const ui_shell_t *sh);
+/* On a setting group, resolve a visible row to a setting ID or
+ * UI_SETTING_COUNT + the native provider index. */
+int ui_setting_at(const ui_shell_t *sh, int row);
 
 /* Current top scroll index on active screen. */
 int ui_shell_scroll(const ui_shell_t *sh);

@@ -98,7 +98,7 @@ $(OUT)/host/ui_locale.inc: ui/gen_locale.py ui/native_strings.toml ../rvx-sdk/tr
 	PYTHONPATH=$(ROOT)/rvx-sdk $(PYTHON) -B $< --host > $@.new && mv $@.new $@
 
 SHELL_TARGETS := $(OUT)/host/test_integration $(OUT)/host/test_jump $(OUT)/host/sim_main
-$(SHELL_TARGETS) $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_wheel.h ui/ui_locale.h
+$(SHELL_TARGETS) $(OUT)/arm/ui_shell.o: ui/ui_symbols.h ui/ui_shell.h ui/ui_settings.h ui/ui_wheel.h ui/ui_locale.h
 $(OUT)/host/theme_data.inc: ../tools/theme_catalog.py ../showcase/themes/studio/catalog.js | $(OUT)/host
 	$(PYTHON) $< --header $@
 

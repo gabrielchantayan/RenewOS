@@ -247,6 +247,7 @@ u32 rvx_choice_of_row(const struct frame *, u32 row);
 int32_t rvx_row_of_choice(const struct frame *, int32_t value);
 const char *rvx_pane_caption(const struct pane *, Pkg *, const struct context *);
 const char *rvx_entry_label(const struct menu_entry *, Pkg *);
+int rvx_settings_provider(int group, int row);
 const void *rvx_frame_bitmap(struct frame *, const struct bitmap *, u32 *size);
 int rvx_is_pane_icon(const u32 *image, u32 bytes);
 int rvx_push(Pkg *, const char *, void *);

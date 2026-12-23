@@ -112,17 +112,33 @@ static const char *const hours[] = {"Off", "07:00 – 19:00", "08:00 – 20:00",
 _Static_assert(RV_COUNT(delays) == RV_COUNT(return_seconds), "return delay labels");
 _Static_assert(RV_COUNT(hours) == RV_COUNT(schedules), "automatic mode labels");
 static const struct display_option {
-    const char *label;
+    int setting;
     const char *const *choices;
     uint8_t *value;
     uint16_t key;
     uint8_t count;
 } display_options[] = {
-    {"Reduce Motion", on_off, &g_shell.settings.reduce_motion, KEY_REDUCE_MOTION, RV_COUNT(on_off)},
-    {"Return to Now Playing", delays, &g_return_delay, KEY_RETURN_DELAY, RV_COUNT(delays)},
-    {"Automatic Mode", hours, &g_schedule, KEY_SCHEDULE, RV_COUNT(hours)},
-    {"Screen Off on Lock", on_off, &g_screen_off_on_lock, KEY_SCREEN_OFF_ON_LOCK, RV_COUNT(on_off)}
+    {UI_SETTING_REDUCE_MOTION, on_off, &g_shell.settings.reduce_motion, KEY_REDUCE_MOTION, RV_COUNT(on_off)},
+    {UI_SETTING_RETURN_DELAY, delays, &g_return_delay, KEY_RETURN_DELAY, RV_COUNT(delays)},
+    {UI_SETTING_SCHEDULE, hours, &g_schedule, KEY_SCHEDULE, RV_COUNT(hours)},
+    {UI_SETTING_SCREEN_OFF_ON_LOCK, on_off, &g_screen_off_on_lock, KEY_SCREEN_OFF_ON_LOCK, RV_COUNT(on_off)}
 };
+
+const char *device_value(int setting);
+void toggle_sound_check(void);
+
+static const struct display_option *display_option(int setting)
+{
+    for (unsigned i = 0; i < RV_COUNT(display_options); ++i)
+        if (display_options[i].setting == setting) return &display_options[i];
+    return NULL;
+}
+
+static const char *native_value(int setting)
+{
+    const struct display_option *option = display_option(setting);
+    return option ? option->choices[*option->value] : device_value(setting);
+}
 static enum { STAY, SHOW_PLAYER, SHOW_ALBUM, SHOW_ARTIST } destination;
 static unsigned destination_id;
 static void notice(const char *text);
@@ -814,16 +830,6 @@ static int equalizer_panel(struct rv_panel *p, int event, int arg)
 /* Classic and the shell edit one sorting policy, owned by the library. */
 static struct rv_sort_choices sorting;
 
-unsigned panel_sort_value(unsigned list)
-{
-    return sorting.list[list];
-}
-
-int panel_sort_set(unsigned list, unsigned choice)
-{
-    return renew_shell->sorting->set(list, choice);
-}
-
 static void sync_sorting(void)
 {
     renew_shell->sorting->read(&sorting);
@@ -922,7 +928,9 @@ static void load_settings(void)
     bytes = rv_setting_read(renew_shell->owner, KEY_MENUS, menus, sizeof menus);
     ui_shell_load_menus(&g_shell, menus, bytes);
     s->continuous = rv_setting_get_int(renew_shell->owner, KEY_PLAY_MODE) == 1;
+    s->provider_index = renew_shell->settings_provider;
     s->system_label = rv_ui_settings_label;
+    s->native_value = native_value;
     clock_format();
     uint8_t modes[2];
     if (rv_setting_read(renew_shell->owner, KEY_MODES, modes, sizeof modes) == sizeof modes &&
@@ -1231,7 +1239,7 @@ static void panel_key(int event)
 {
     rv_panel_fn provider = g_shell.panel_fn;
     int result = ui_panel_event(&g_shell, event, g_shell.panel.selected);
-    if (event == RV_PANEL_SELECT && (provider == system_panel || provider == panel_device))
+    if (event == RV_PANEL_SELECT && provider == system_panel)
         sync_sorting();
     if (provider == panel_clock) {
         clock_format();
@@ -1307,29 +1315,19 @@ static void view_queue(int focus)
     }
 }
 
-static int panel_display(struct rv_panel *p, int event, int arg)
+static void change_display(const struct display_option *option)
 {
-    if (event == RV_PANEL_OPEN) {
-        *p = (struct rv_panel){.count = RV_COUNT(display_options), .meter = -1};
-    } else if (event == RV_PANEL_BACK) {
-        return RV_PANEL_CLOSE;
-    } else if (event == RV_PANEL_ROW || event == RV_PANEL_SELECT) {
-        const struct display_option *option = &display_options[arg];
-        if (event == RV_PANEL_ROW) {
-            p->label = ui_tr(option->label);
-            p->value = ui_tr(option->choices[*option->value]);
-            return RV_PANEL_OK;
-        }
-        unsigned next = (*option->value + 1) % option->count;
-        if (rv_setting_set_int(renew_shell->owner, option->key, next) != RV_OK)
-            return RV_PANEL_UNAVAILABLE;
-        *option->value = next;
-        if (option->key == KEY_SCHEDULE) {
-            g_shell.themes.automatic = next != 0;
-            g_shell.settings.appearance.light = scheduled_light(g_shell.status.hour);
-        }
+    unsigned next = (*option->value + 1) % option->count;
+    if (rv_setting_set_int(renew_shell->owner, option->key, next) != RV_OK) {
+        notice("Setting unavailable");
+        return;
     }
-    return RV_PANEL_OK;
+    *option->value = next;
+    if (option->key == KEY_SCHEDULE) {
+        g_shell.themes.automatic = next != 0;
+        g_shell.settings.appearance.light = scheduled_light(g_shell.status.hour);
+    }
+    redraw();
 }
 
 static void select_row(void)
@@ -1354,13 +1352,34 @@ static void select_row(void)
         else enter_panel(screens[row], row == UI_EXPLORE_PLAYLISTS ? -1 : g_shell.playback.track_index);
         return;
     }
-    if (screen == UI_SCREEN_SYSTEM) {
-        enter_panel(system_panel, row);
-        return;
-    }
     if (screen == UI_SCREEN_SETTINGS) {
+        if (row == UI_GROUP_SOUND) {
+            g_shell.settings.hide_volume_limit = !rv_ui_settings_visible(RV_SETTINGS_VOLUME_LIMIT);
+            sync_eq(PreferencesService_Get());
+        } else if (row == UI_GROUP_SYSTEM) {
+            g_shell.settings.hide_radio = !rv_ui_settings_visible(RV_SETTINGS_RADIO_REGIONS);
+        } else if (row == UI_GROUP_LIBRARY) {
+            sync_scrobbling(0);
+        }
+    }
+    if (screen == UI_SCREEN_SETTING_GROUP) {
+        int setting = ui_setting_at(&g_shell, row);
+        if (setting < 0) {
+            notice("Setting unavailable");
+            return;
+        }
+        if (setting >= UI_SETTING_COUNT) {
+            enter_panel(system_panel, setting - UI_SETTING_COUNT);
+            return;
+        }
+        row = setting;
+        const struct display_option *option = display_option(setting);
+        if (option) {
+            change_display(option);
+            return;
+        }
         static const rv_panel_fn screens[UI_SETTING_COUNT] = {
-            [UI_SETTING_SLEEP] = panel_sleep, [UI_SETTING_DISPLAY] = panel_display,
+            [UI_SETTING_SLEEP] = panel_sleep,
             [UI_SETTING_STYLE] = panel_style, [UI_SETTING_AUDIO] = panel_audio,
             [UI_SETTING_HEALTH] = panel_health, [UI_SETTING_SPEED] = panel_speed,
             [UI_SETTING_AUDIOBOOKS] = panel_book_settings
@@ -1370,23 +1389,37 @@ static void select_row(void)
             else enter_panel(screens[row], g_shell.playback.track_index);
             return;
         }
-        if (row >= UI_SETTING_BRIGHTNESS && row <= UI_SETTING_DEVICE) {
-            enter_panel(row == UI_SETTING_DATE_TIME ? panel_clock :
-                        row == UI_SETTING_DEVICE ? panel_device : panel_basics, row);
+        switch (row) {
+        case UI_SETTING_BRIGHTNESS:
+        case UI_SETTING_LANGUAGE:
+            enter_panel(panel_basics, row);
+            return;
+        case UI_SETTING_DATE_TIME:
+            enter_panel(panel_clock, row);
+            return;
+        case UI_SETTING_ABOUT:
+        case UI_SETTING_RADIO:
+        case UI_SETTING_LEGAL:
+        case UI_SETTING_RESET:
+            enter_panel(panel_device, row);
+            return;
+        case UI_SETTING_VOLUME:
+        case UI_SETTING_VOLUME_LIMIT:
+            enter_panel(panel_volume, row == UI_SETTING_VOLUME);
+            return;
+        case UI_SETTING_VOLUME_CURVE:
+            if (!player_volume_toggle_curve()) notice("Setting unavailable");
+            else redraw();
+            return;
+        case UI_SETTING_SOUND_CHECK:
+            toggle_sound_check();
+            redraw();
+            return;
+        case UI_SETTING_UI_MODE:
+            if (select_interface(1)) rv_ui_pop(renew_shell->owner);
+            else notice("Setting unavailable");
             return;
         }
-        if (row == UI_SETTING_EQ)
-            sync_eq(PreferencesService_Get());
-        if (row == UI_SETTING_SYSTEM) {
-            int n = 0;
-            while (rv_ui_settings_label(n)) ++n;
-            g_shell.settings.system_count = n;
-        }
-    }
-    if (screen == UI_SCREEN_SETTINGS && row == UI_SETTING_UI_MODE) {
-        if (select_interface(1)) rv_ui_pop(renew_shell->owner);
-        else notice("Setting unavailable");
-        return;
     }
     if (screen == UI_SCREEN_INSERT) {
         int ok = insert_selection(row, context);
@@ -1490,10 +1523,8 @@ static void select_row(void)
             notice("Could not save shortcuts");
     } else if (screen == UI_SCREEN_CHOICE)
         apply_setting(context);
-    else if (screen == UI_SCREEN_SETTINGS && ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
+    else if (screen == UI_SCREEN_SETTING_GROUP && ui_shell_screen(&g_shell) == UI_SCREEN_SETTING_GROUP)
         apply_setting(row);
-    else if (ui_shell_screen(&g_shell) == UI_SCREEN_SETTINGS)
-        sync_scrobbling(0);
     screen_changed();
 }
 
@@ -1501,9 +1532,9 @@ static void leave_settings(ui_screen_t screen)
 {
     if (screen == UI_SCREEN_APPEARANCE || screen == UI_SCREEN_CLICK_WHEEL ||
         screen == UI_SCREEN_BUTTON_SHORTCUTS || screen == UI_SCREEN_MENU_EDITOR ||
-        screen == UI_SCREEN_MENU_RESET || screen == UI_SCREEN_PANEL)
+        screen == UI_SCREEN_MENU_RESET || screen == UI_SCREEN_PANEL || screen == UI_SCREEN_SETTING_GROUP)
         rv_setting_flush();
-    if (screen == UI_SCREEN_SYSTEM || screen == UI_SCREEN_PANEL)
+    if (screen == UI_SCREEN_PANEL)
         sync_scrobbling(0);
 }
 
@@ -1819,7 +1850,8 @@ const struct rv_descriptor *renew_system_entry(struct renew_system_context *cont
 {
     /* A partial system must stay in the native UI, never expose a partially
      * functional Home or save independent copies of system preferences. */
-    if (!context || !context->owner || !context->equalizer || !context->equalizer->panel ||
+    if (!context || !context->owner || !context->settings_provider ||
+        !context->equalizer || !context->equalizer->panel ||
         !context->sorting || !context->sorting->read || !context->sorting->set ||
         !context->playback_log || !context->playback_log->scrobbling ||
         !context->playback_log->set_scrobbling)

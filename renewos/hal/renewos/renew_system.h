@@ -11,6 +11,8 @@ struct renew_system_context {
     const struct rv_equalizer *equalizer;
     const struct rv_library_sorting *sorting;
     const struct rv_playback_log *playback_log;
+    /* Visible provider index within a group, or its count for row -1. */
+    int (*settings_provider)(int group, int row);
 };
 
 /* Both the resident shell and its demand-loaded atlas use the system ABI.

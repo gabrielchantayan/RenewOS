@@ -46,9 +46,9 @@ desktop installer holds the keys.
 
 `renewos debug` talks to the built-in USB Debug service over vendor control
 requests in normal mode. `renewos debug --help` lists the commands.
-Turn on Debugging in Settings > USB Debug first. The iPod does not answer while
-it is off. While Debugging is on, its Disk Mode setting takes precedence over
-Settings > USB Mode. Disk Mode in Settings > USB Debug, or
+Turn on Debugging in Settings > System > USB Debug first (Settings > USB Debug in Classic).
+The iPod does not answer while it is off. While Debugging is on, its Disk Mode setting takes precedence over
+Settings > System > USB Mode. Disk Mode in USB Debug, or
 `renewos debug disk-mode on`, lets a computer mount the iPod. Turning it off
 does not eject a mounted disk; safely eject it on the computer.
 

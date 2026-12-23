@@ -3,6 +3,7 @@
 #include "runtime.h"
 #include "osos.h"
 #include "cfw.h"
+#include "../../renewos/ui/ui_settings.h"
 
 void *rvx_bank;
 
@@ -171,12 +172,41 @@ static const struct screen *settings_target(Pkg *pkg, const struct row *row);
 
 /* Only enumerate roots the canvas can present. Classic-only actions such
  * as Edit EQ launch a separate screen, not a settings descriptor. */
+static const struct screen *settings_screen(const struct installed *i)
+{
+    if (i->host || !(i->entry->menus & MENU_SETTINGS) || !setting_on(i))
+        return NULL;
+    return settings_target(i->pkg, &i->entry->row);
+}
+
+/* Classify by owner, never by the localized, potentially dynamic row text.
+ * Core USB/Info rows have no package. Keep other extensions in System. */
+static int settings_group(const Pkg *p)
+{
+    if (p && (cfw_string_equal(p->id, "library-sorting") || cfw_string_equal(p->id, "playback-log")))
+        return UI_GROUP_LIBRARY;
+    if (p && (cfw_string_equal(p->id, "equalizer") || cfw_string_equal(p->id, "eu-volume-limit")))
+        return UI_GROUP_SOUND;
+    return UI_GROUP_SYSTEM;
+}
+
+int rvx_settings_provider(int group, int row)
+{
+    if (group != UI_GROUP_LIBRARY && group != UI_GROUP_SOUND && group != UI_GROUP_SYSTEM)
+        return row < 0 ? 0 : -1;
+    int count = 0, index = 0;
+    for (const struct installed *i = installed; i; i = i->next) {
+        if (!settings_screen(i)) continue;
+        if (settings_group(i->pkg) == group && count++ == row) return index;
+        ++index;
+    }
+    return row < 0 ? count : -1;
+}
+
 static const struct installed *settings_entry(u32 index, const struct screen **target)
 {
     for (const struct installed *i = installed; i; i = i->next) {
-        if (i->host || !(i->entry->menus & MENU_SETTINGS) || !setting_on(i))
-            continue;
-        const struct screen *s = settings_target(i->pkg, &i->entry->row);
+        const struct screen *s = settings_screen(i);
         if (!s || index--)
             continue;
         if (target) *target = s;

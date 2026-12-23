@@ -3,8 +3,6 @@
 #include "osos-2.0.5.h"
 #include "rv_api.h"
 #include "rv_libc.h"
-#include "rv_menus.h"
-#include "rv_library_sorting.h"
 #include "player.h"
 #include "ui_locale.h"
 #include "ui_shell.h"
@@ -14,44 +12,16 @@ extern int panel_basics(struct rv_panel *, int event, int arg);
 extern void renew_language_close(void);
 extern unsigned panel_media_count(unsigned index);
 extern uint64_t panel_shared_bytes(void);
-extern unsigned panel_sort_value(unsigned list);
-extern int panel_sort_set(unsigned list, unsigned choice);
-
-enum item { ABOUT, VOLUME, CAP, CURVE, SOUND, RADIO, SORT, LEGAL, RESET };
-enum page { DEVICE, STORAGE, COUNTS, BASIC, ACCESSORY, LIBRARY, LIMIT, REGIONS,
-            NOTICES, CONFIRM, LANGUAGE, SORT_LISTS, SORT_CHOICES };
-
-static const char *const labels[] = {
-    "About", "Volume", "Volume Limit", "Volume Curve", "Sound Check", "Radio Regions",
-    "Sort By", "Legal", "Reset Settings"
-};
-enum { ITEM_COUNT = sizeof labels / sizeof labels[0] };
+enum page { STORAGE, COUNTS, BASIC, ACCESSORY, LIBRARY, REGIONS, NOTICES, CONFIRM, LANGUAGE };
 static void *model;
 static enum page page;
-static uint8_t items[ITEM_COUNT];
-static enum item parent_item;
 static int region;
 
-static int sort_list;
-static const char *const sort_labels[] = {"Cover Flow", "Albums", "Artist's Albums", "Songs"};
-static const char *const sort_values[RV_SORT_COUNT][5] = {
-    [RV_SORT_FLOW] = {"Album Artist", "Name", "Oldest", "Newest", "Last Added"},
-    [RV_SORT_ALBUMS] = {"Name", "Album Artist", "Oldest", "Newest", "Last Added"},
-    [RV_SORT_BY_ARTIST] = {"Name", "Oldest", "Newest", "Last Added"},
-    [RV_SORT_SONGS] = {"Name", "Artist", "Album", "Year", "Last Added"}
-};
-
-static void show_sort_lists(struct rv_panel *p, int selected)
-{
-    page = SORT_LISTS;
-    *p = (struct rv_panel){.count = RV_SORT_COUNT, .meter = -1, .selected = selected};
-}
-
 /* 2.0.5 SettingsModel method used by Settings_HandleAction. */
-static RV_ARM void toggle_sound(void)
+RV_ARM void toggle_sound_check(void)
 {
     typedef void (*toggle_fn)(void *);
-    ((toggle_fn)0x081e37e0u)(model);
+    ((toggle_fn)0x081e37e0u)(SettingsModel_GetInstance());
 }
 
 /* TCSettings_RadioRegions passes the list index, not the tuner region code,
@@ -75,50 +45,30 @@ static const char *display_region(int index)
     return ui_locale_custom() ? ui_tr(names[index]) : region_label(index);
 }
 
-static void device(struct rv_panel *p)
+const char *device_value(int setting)
 {
-    page = DEVICE;
-    int n = 0, selected = 0;
-    for (int i = 0; i < ITEM_COUNT; ++i) {
-        if (i == CAP && !rv_ui_settings_visible(RV_SETTINGS_VOLUME_LIMIT)) continue;
-        if (i == RADIO && !rv_ui_settings_visible(RV_SETTINGS_RADIO_REGIONS)) continue;
-        if (i == (int)parent_item) selected = n;
-        items[n++] = i;
-    }
-    *p = (struct rv_panel){.flags = RV_PANEL_DEVICE, .count = n, .meter = -1,
-                           .selected = selected};
-}
-
-static void device_row(struct rv_panel *p, enum item item)
-{
-    p->label = labels[item];
-    unsigned property;
-    switch (item) {
-    case VOLUME: {
+    switch (setting) {
+    case UI_SETTING_VOLUME: {
         static char value[5];
         rv_format(value, sizeof value, "%d%%", player_volume_percent());
-        p->value = value;
-        return;
+        return value;
     }
-    case CURVE:
-        p->value = ui_tr(player_volume_perceptual() ? "Perceptual" : "Native");
-        return;
-    case SOUND: property = 0x8910; break;
-    case RADIO: property = 0x890e; break;
-    default: return;
-    }
-    p->value = ResourceService_GetString(model, property);
-    if (ui_locale_custom() && p->value) {
-        if (item == RADIO) {
+    case UI_SETTING_VOLUME_CURVE:
+        return player_volume_perceptual() ? "Perceptual" : "Native";
+    case UI_SETTING_SOUND_CHECK:
+    case UI_SETTING_RADIO: {
+        int radio = setting == UI_SETTING_RADIO;
+        const char *value = ResourceService_GetString(SettingsModel_GetInstance(), radio ? 0x890e : 0x8910);
+        if (!ui_locale_custom() || !value) return value;
+        if (radio) {
             for (int i = 0; i < 5; ++i)
-                if (!strcmp(p->value, region_label(i))) {
-                    p->value = display_region(i);
-                    break;
-                }
-        } else {
-            const char *on = ResourceService_GetString(UI_GetResourceService(), RES_Settings_On_String);
-            p->value = ui_tr(!strcmp(p->value, on) ? "On" : "Off");
+                if (!strcmp(value, region_label(i))) return display_region(i);
+            return value;
         }
+        const char *on = ResourceService_GetString(UI_GetResourceService(), RES_Settings_On_String);
+        return !strcmp(value, on) ? "On" : "Off";
+    }
+    default: return NULL;
     }
 }
 
@@ -223,40 +173,41 @@ static const char *notice_row(int row)
     return ResourceService_GetString(UI_GetResourceService(), id);
 }
 
-static int child(struct rv_panel *p, int event, int arg)
-{
-    /* As on 08212820, after a confirmed reset language selection is mandatory. */
-    if (page == LANGUAGE && event == RV_PANEL_BACK) return RV_PANEL_OK;
-    int result = page == LIMIT ? panel_volume(p, event, arg) : panel_basics(p, event, arg);
-    if (page == LIMIT && result == RV_PANEL_UNAVAILABLE && event == RV_PANEL_OPEN) device(p);
-    if (result != RV_PANEL_CLOSE) return result;
-    device(p);
-    return RV_PANEL_OK;
-}
-
 int panel_device(struct rv_panel *p, int event, int arg)
 {
     if (event == RV_PANEL_OPEN) {
         model = SettingsModel_GetInstance();
-        parent_item = ABOUT;
-        device(p);
-    } else if (page == LIMIT || page == LANGUAGE) {
-        return child(p, event, arg);
+        switch (arg) {
+        case UI_SETTING_ABOUT:
+            about(p, STORAGE);
+            break;
+        case UI_SETTING_RADIO: {
+            const char *current = ResourceService_GetString(model, 0x890e);
+            page = REGIONS;
+            region = -1;
+            for (int i = 0; i < 5; ++i)
+                if (!strcmp(current, region_label(i))) region = i;
+            *p = (struct rv_panel){.count = 5, .selected = region < 0 ? 0 : region, .meter = -1};
+            break;
+        }
+        case UI_SETTING_LEGAL:
+            page = NOTICES;
+            *p = (struct rv_panel){.count = 67, .flags = RV_PANEL_TEXT, .meter = -1};
+            break;
+        case UI_SETTING_RESET:
+            page = CONFIRM;
+            *p = (struct rv_panel){.count = 2, .meter = -1};
+            break;
+        default: return RV_PANEL_UNAVAILABLE;
+        }
+    } else if (page == LANGUAGE) {
+        /* As on 08212820, language selection is mandatory after a reset. */
+        if (event == RV_PANEL_BACK) return RV_PANEL_OK;
+        return panel_basics(p, event, arg);
     } else if (event == RV_PANEL_BACK) {
-        if (page == DEVICE) return RV_PANEL_CLOSE;
-        if (page == SORT_CHOICES) show_sort_lists(p, sort_list);
-        else device(p);
+        return RV_PANEL_CLOSE;
     } else if (event == RV_PANEL_ROW) {
         switch (page) {
-        case DEVICE: device_row(p, items[arg]); break;
-        case SORT_LISTS:
-            p->label = ui_tr(sort_labels[arg]);
-            p->value = ui_tr(sort_values[arg][panel_sort_value(arg)]);
-            break;
-        case SORT_CHOICES:
-            p->label = ui_tr(sort_values[sort_list][arg]);
-            if (panel_sort_value(sort_list) == (unsigned)arg) p->value = "\xe2\x9c\x93";
-            break;
         case NOTICES: p->label = notice_row(arg); break;
         case CONFIRM: p->label = ui_tr(arg ? "Reset All Settings" : "Cancel"); break;
         case REGIONS:
@@ -266,64 +217,19 @@ int panel_device(struct rv_panel *p, int event, int arg)
         default: about_row(p, arg); break;
         }
     } else if (event == RV_PANEL_SELECT) {
-        if (page == DEVICE) {
-            parent_item = items[arg];
-            switch (parent_item) {
-            case ABOUT: about(p, STORAGE); break;
-            case VOLUME:
-            case CAP:
-                page = LIMIT;
-                return child(p, RV_PANEL_OPEN, parent_item == VOLUME);
-            case CURVE:
-                if (!player_volume_toggle_curve()) return RV_PANEL_UNAVAILABLE;
-                break;
-            case SOUND:
-                toggle_sound();
-                break;
-            case SORT:
-                show_sort_lists(p, 0);
-                break;
-            case RADIO: {
-                const char *current = ResourceService_GetString(model, 0x890e);
-                page = REGIONS;
-                region = -1;
-                for (int i = 0; i < 5; ++i)
-                    if (!strcmp(current, region_label(i))) region = i;
-                *p = (struct rv_panel){.count = 5, .selected = region < 0 ? 0 : region, .meter = -1};
-                break;
-            }
-            case LEGAL:
-                page = NOTICES;
-                *p = (struct rv_panel){.count = 67, .flags = RV_PANEL_TEXT, .meter = -1};
-                break;
-            case RESET:
-                page = CONFIRM;
-                *p = (struct rv_panel){.count = 2, .meter = -1};
-                break;
-            }
-        } else if (page == SORT_LISTS) {
-            page = SORT_CHOICES;
-            sort_list = arg;
-            *p = (struct rv_panel){.count = arg == RV_SORT_BY_ARTIST ? 4 : 5, .meter = -1,
-                                   .selected = panel_sort_value(arg)};
-        } else if (page == SORT_CHOICES) {
-            if (!panel_sort_set(sort_list, arg)) return RV_PANEL_UNAVAILABLE;
-            show_sort_lists(p, sort_list);
-        } else if (page == REGIONS) {
+        if (page == REGIONS) {
             set_region(arg);
-            device(p);
-        } else if (page == CONFIRM) {
-            if (arg == 1) {
-                if (rv_settings_reset_all() != RV_OK) return RV_PANEL_UNAVAILABLE;
-                renew_language_close();
-                page = LANGUAGE;
-                *p = (struct rv_panel){.meter = -1};
-                return child(p, RV_PANEL_OPEN, UI_SETTING_LANGUAGE);
-            }
-            device(p);
-        } else if (page >= STORAGE && page <= LIBRARY) {
-            about(p, page == LIBRARY ? STORAGE : page + 1);
+            return RV_PANEL_CLOSE;
         }
+        if (page == CONFIRM) {
+            if (!arg) return RV_PANEL_CLOSE;
+            if (rv_settings_reset_all() != RV_OK) return RV_PANEL_UNAVAILABLE;
+            renew_language_close();
+            page = LANGUAGE;
+            *p = (struct rv_panel){.meter = -1};
+            return panel_basics(p, RV_PANEL_OPEN, UI_SETTING_LANGUAGE);
+        }
+        if (page <= LIBRARY) about(p, page == LIBRARY ? STORAGE : page + 1);
     }
     return RV_PANEL_OK;
 }

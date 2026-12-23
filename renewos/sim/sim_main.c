@@ -372,7 +372,7 @@ static int render_themes(const char *dir, ui_shell_t *sh, ui_fb_t *fb) {
     } views[] = {
         {UI_SCREEN_HOME, 0, "home"},
         {UI_SCREEN_MUSIC, 1, "music"},
-        {UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, "settings"},
+        {UI_SCREEN_SETTINGS, UI_GROUP_APPEARANCE, "settings"},
         {UI_SCREEN_APPEARANCE, 0, "appearance"},
         {UI_SCREEN_NOW_PLAYING, 0, "now-playing"},
         {UI_SCREEN_COVER_FLOW, 1, "cover-flow"}
@@ -500,8 +500,8 @@ int main(int argc, char **argv) {
         int high_contrast;
         const char *name;
     } looks[] = {
-        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_APPEARANCE, 0, "settings_appearance"},
-        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_LANGUAGE, 0, "settings_language"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_GROUP_APPEARANCE, 0, "settings_appearance"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_GROUP_SYSTEM, 0, "settings_system"},
         {UI_PRESET_ORIGINAL, UI_SCREEN_APPEARANCE, 0, 0, "appearance_original"},
         {UI_PRESET_OCEAN, UI_SCREEN_APPEARANCE, UI_THEME_NIGHT, 0, "appearance_ocean"},
         {UI_PRESET_OCEAN, UI_SCREEN_NOW_PLAYING, 0, 0, "ocean_blur"},
@@ -513,9 +513,9 @@ int main(int argc, char **argv) {
         {UI_PRESET_OCEAN, UI_SCREEN_SONGS, 3, 1, "high_contrast_songs"},
         {UI_PRESET_DUSK, UI_SCREEN_HOME, 2, 0, "dusk_home"},
         {UI_PRESET_BLOSSOM, UI_SCREEN_MUSIC, 1, 0, "blossom_music"},
-        {UI_PRESET_GROVE, UI_SCREEN_SETTINGS, UI_SETTING_PLAY_MODE, 0, "grove_settings"},
+        {UI_PRESET_GROVE, UI_SCREEN_SETTINGS, UI_GROUP_PLAYBACK, 0, "grove_settings"},
         {UI_PRESET_GLACIER, UI_SCREEN_NOW_PLAYING, 0, 0, "glacier_now_playing"},
-        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_SETTING_DISPLAY, 0, "settings_display"},
+        {UI_PRESET_ORIGINAL, UI_SCREEN_SETTINGS, UI_GROUP_DISPLAY, 0, "settings_display"},
         {UI_PRESET_PAPER, UI_SCREEN_EXPLORE, UI_EXPLORE_TRACK, 0, "paper_explore"}
     };
     enum { STANDARD_SCENES = 10 + sizeof(extra) / sizeof(extra[0]),
@@ -556,18 +556,18 @@ int main(int argc, char **argv) {
     ui_shell_adjust(&sh, 8); /* Settings */
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
-    /* Navigate to UI Mode (row 5) and test Classic toggle */
-    for (int i = 0; i < UI_SETTING_UI_MODE; ++i) ui_shell_handle_key(&sh, UI_KEY_DOWN);
-    assert(ui_shell_selected(&sh) == UI_SETTING_UI_MODE);
+    ui_shell_adjust(&sh, UI_GROUP_SYSTEM);
+    assert(!ui_shell_scroll(&sh));
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    while (ui_setting_at(&sh, ui_shell_selected(&sh)) != UI_SETTING_UI_MODE)
+        assert(ui_shell_adjust(&sh, 1));
     assert(ui_shell_is_classic(&sh) == 0);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_is_classic(&sh) == 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_is_classic(&sh) == 0);
-    /* Move up to EQ (row 2) for nice screenshot */
-    ui_shell_handle_key(&sh, UI_KEY_UP);
-    ui_shell_handle_key(&sh, UI_KEY_UP);
-    ui_shell_handle_key(&sh, UI_KEY_UP);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    ui_shell_adjust(&sh, UI_GROUP_SOUND - UI_GROUP_SYSTEM);
     ui_shell_render(&sh, &fb);
     hashes[2] = fb_hash(&fb);
     snprintf(path, sizeof(path), "%s/03_settings.png", out_dir);

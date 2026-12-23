@@ -11,6 +11,7 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ### Changed
 
+- Settings now fits on one screen: Playback, Sound, Display & Motion, Appearance, Controls, Library and System. Find themes under **Appearance → Themes** and switch to Classic under **System → UI Mode**.
 - **Previous** and **Next** now navigate audiobook chapters like songs. Press Previous in the first three seconds to go back one chapter.
 - Faster audiobook and podcast playback matches the sound across joins to reduce robotic voices.
 

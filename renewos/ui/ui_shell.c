@@ -189,63 +189,81 @@ static int shuffle_selected(const ui_shell_t *sh, const ui_nav_frame_t *f) {
            menu_row(sh->settings.menus.hidden[0], f->selected) == HOME_SHUFFLE;
 }
 
-static const char *const k_settings_items[UI_SETTING_COUNT] = {
-    [UI_SETTING_SHUFFLE] = "Shuffle",
-    [UI_SETTING_REPEAT] = "Repeat",
-    [UI_SETTING_EQ] = "EQ",
-    [UI_SETTING_BACKLIGHT] = "Backlight",
-    [UI_SETTING_CLICKER] = "Clicker",
-    [UI_SETTING_UI_MODE] = "UI Mode",
-    [UI_SETTING_SCROBBLING] = "Last.fm Scrobbling",
-    [UI_SETTING_APPEARANCE] = "Appearance",
-    [UI_SETTING_CLICK_WHEEL] = "Click Wheel",
-    [UI_SETTING_PLAY_MODE] = "Play Mode",
-    [UI_SETTING_BUTTON_SHORTCUTS] = "Button Shortcuts",
-    [UI_SETTING_MAIN_MENU] = "Main Menu",
-    [UI_SETTING_MUSIC_MENU] = "Music Menu",
-    [UI_SETTING_BRIGHTNESS] = "Brightness",
-    [UI_SETTING_SPEED] = "Playback Speed",
-    [UI_SETTING_AUDIOBOOKS] = "Audiobooks",
-    [UI_SETTING_DATE_TIME] = "Date & Time",
-    [UI_SETTING_LANGUAGE] = "Language",
-    [UI_SETTING_DEVICE] = "Device",
-    [UI_SETTING_SLEEP] = "Sleep Timer",
-    [UI_SETTING_DISPLAY] = "Display & Motion",
-    [UI_SETTING_STYLE] = "Custom Style",
-    [UI_SETTING_AUDIO] = "Audio Processing",
-    [UI_SETTING_HEALTH] = "Library Health",
-    [UI_SETTING_SYSTEM] = "System",
-    [UI_SETTING_ABOUT] = "About"
+static const struct {
+    const char *label;
+    const struct ui_symbol *icon;
+    int first;
+} groups[UI_GROUP_COUNT + 1] = {
+    [UI_GROUP_PLAYBACK] = {"Playback", &sf_play, UI_SETTING_SHUFFLE},
+    [UI_GROUP_SOUND] = {"Sound", &sf_eq, UI_SETTING_EQ},
+    [UI_GROUP_DISPLAY] = {"Display & Motion", &sf_brightness, UI_SETTING_BRIGHTNESS},
+    [UI_GROUP_APPEARANCE] = {"Appearance", &sf_appearance, UI_SETTING_THEMES},
+    [UI_GROUP_CONTROLS] = {"Controls", &sf_wheel, UI_SETTING_CLICK_WHEEL},
+    [UI_GROUP_LIBRARY] = {"Library", &sf_music_menu, UI_SETTING_HEALTH},
+    [UI_GROUP_SYSTEM] = {"System", &sf_settings, UI_SETTING_ABOUT},
+    [UI_GROUP_COUNT] = {.first = UI_SETTING_COUNT}
 };
 
-static const struct ui_symbol *const setting_icons[UI_SETTING_COUNT] = {
-    [UI_SETTING_SHUFFLE] = &sf_menu_shuffle,
-    [UI_SETTING_REPEAT] = &sf_repeat,
-    [UI_SETTING_EQ] = &sf_eq,
-    [UI_SETTING_BACKLIGHT] = &sf_backlight,
-    [UI_SETTING_CLICKER] = &sf_clicker,
-    [UI_SETTING_UI_MODE] = &sf_mode,
-    [UI_SETTING_SCROBBLING] = &sf_scrobble,
-    [UI_SETTING_APPEARANCE] = &sf_appearance,
-    [UI_SETTING_CLICK_WHEEL] = &sf_wheel,
-    [UI_SETTING_PLAY_MODE] = &sf_play,
-    [UI_SETTING_BUTTON_SHORTCUTS] = &sf_wheel,
-    [UI_SETTING_MAIN_MENU] = &sf_home,
-    [UI_SETTING_MUSIC_MENU] = &sf_music_menu,
-    [UI_SETTING_BRIGHTNESS] = &sf_brightness,
-    [UI_SETTING_SPEED] = &sf_play,
-    [UI_SETTING_AUDIOBOOKS] = &sf_audiobooks,
-    [UI_SETTING_DATE_TIME] = &sf_date_time,
-    [UI_SETTING_LANGUAGE] = &sf_language,
-    [UI_SETTING_DEVICE] = &sf_settings,
-    [UI_SETTING_SLEEP] = &sf_date_time,
-    [UI_SETTING_DISPLAY] = &sf_brightness,
-    [UI_SETTING_STYLE] = &sf_appearance,
-    [UI_SETTING_AUDIO] = &sf_sound_check,
-    [UI_SETTING_HEALTH] = &sf_info,
-    [UI_SETTING_SYSTEM] = &sf_extensions,
-    [UI_SETTING_ABOUT] = &sf_info
+static const struct {
+    const char *label;
+    const struct ui_symbol *icon;
+} settings[UI_SETTING_COUNT] = {
+    [UI_SETTING_SHUFFLE] = {"Shuffle", &sf_menu_shuffle},
+    [UI_SETTING_REPEAT] = {"Repeat", &sf_repeat},
+    [UI_SETTING_PLAY_MODE] = {"Play Mode", &sf_play},
+    [UI_SETTING_SPEED] = {"Playback Speed", &sf_play},
+    [UI_SETTING_AUDIOBOOKS] = {"Audiobooks", &sf_audiobooks},
+    [UI_SETTING_SLEEP] = {"Sleep Timer", &sf_date_time},
+    [UI_SETTING_EQ] = {"EQ", &sf_eq},
+    [UI_SETTING_VOLUME] = {"Volume", &sf_volume_limit},
+    [UI_SETTING_VOLUME_LIMIT] = {"Volume Limit", &sf_volume_limit},
+    [UI_SETTING_VOLUME_CURVE] = {"Volume Curve", &sf_sound_check},
+    [UI_SETTING_SOUND_CHECK] = {"Sound Check", &sf_sound_check},
+    [UI_SETTING_AUDIO] = {"Audio Processing", &sf_sound_check},
+    [UI_SETTING_BRIGHTNESS] = {"Brightness", &sf_brightness},
+    [UI_SETTING_BACKLIGHT] = {"Backlight", &sf_backlight},
+    [UI_SETTING_SCREEN_OFF_ON_LOCK] = {"Screen Off on Lock", &sf_backlight},
+    [UI_SETTING_REDUCE_MOTION] = {"Reduce Motion", &sf_mode},
+    [UI_SETTING_RETURN_DELAY] = {"Return to Now Playing", &sf_now_playing},
+    [UI_SETTING_THEMES] = {"Themes", &sf_appearance},
+    [UI_SETTING_STYLE] = {"Custom Style", &sf_appearance},
+    [UI_SETTING_SCHEDULE] = {"Automatic Mode", &sf_date_time},
+    [UI_SETTING_MAIN_MENU] = {"Main Menu", &sf_home},
+    [UI_SETTING_MUSIC_MENU] = {"Music Menu", &sf_music_menu},
+    [UI_SETTING_CLICK_WHEEL] = {"Click Wheel", &sf_wheel},
+    [UI_SETTING_CLICKER] = {"Clicker", &sf_clicker},
+    [UI_SETTING_BUTTON_SHORTCUTS] = {"Button Shortcuts", &sf_wheel},
+    [UI_SETTING_HEALTH] = {"Library Health", &sf_info},
+    [UI_SETTING_SCROBBLING] = {"Last.fm Scrobbling", &sf_scrobble},
+    [UI_SETTING_ABOUT] = {"About", &sf_info},
+    [UI_SETTING_LANGUAGE] = {"Language", &sf_language},
+    [UI_SETTING_DATE_TIME] = {"Date & Time", &sf_date_time},
+    [UI_SETTING_RADIO] = {"Radio Regions", &sf_radio},
+    [UI_SETTING_UI_MODE] = {"UI Mode", &sf_mode},
+    [UI_SETTING_LEGAL] = {"Legal", &sf_legal},
+    [UI_SETTING_RESET] = {"Reset Settings", &sf_reset}
 };
+
+static int group_count(const ui_settings_t *s, int group) {
+    int n = groups[group + 1].first - groups[group].first;
+    if (group == UI_GROUP_SOUND) n -= s->hide_volume_limit;
+    if (group == UI_GROUP_SYSTEM) n -= s->hide_radio;
+    return n + s->provider_count;
+}
+
+int ui_setting_at(const ui_shell_t *sh, int row) {
+    const ui_settings_t *s = &sh->settings;
+    int group = sh->stack[sh->depth - 1].context_idx;
+    int id = groups[group].first + row;
+    if (group == UI_GROUP_SOUND && s->hide_volume_limit && id >= UI_SETTING_VOLUME_LIMIT) ++id;
+    if (group == UI_GROUP_SYSTEM && s->hide_radio && id >= UI_SETTING_RADIO) ++id;
+    /* Keep UI Mode, Legal and Reset below USB and extension entries. */
+    int insert = group == UI_GROUP_SYSTEM ? UI_SETTING_UI_MODE : groups[group + 1].first;
+    if (id < insert) return id;
+    if (id >= insert + s->provider_count) return id - s->provider_count;
+    int index = s->provider_index(group, id - insert);
+    return index < 0 ? -1 : UI_SETTING_COUNT + index;
+}
 
 static const char *const k_button_labels[UI_BUTTON_COUNT] = {
     "Hold Menu", "Hold Play", "Hold Center", "Hold Previous", "Hold Next"
@@ -451,12 +469,12 @@ static int entry_count(const ui_shell_t *sh, const ui_nav_frame_t *f) {
         case UI_SCREEN_ACTIONS:       return f->context_idx == UI_SCREEN_QUEUE ? 5 :
                                              4 + (!sh->target_albums && sh->target.count == 1);
         case UI_SCREEN_INSERT:        return 5;
-        case UI_SCREEN_SETTINGS:      return UI_SETTING_COUNT;
+        case UI_SCREEN_SETTINGS:      return UI_GROUP_COUNT;
+        case UI_SCREEN_SETTING_GROUP: return group_count(&sh->settings, f->context_idx);
         case UI_SCREEN_APPEARANCE:    return sh->themes.custom ? UI_THEME_ROWS : (int)ui_theme_count(&sh->themes);
         case UI_SCREEN_CLICK_WHEEL:   return UI_WHEEL_ROWS;
         case UI_SCREEN_BUTTON_SHORTCUTS: return UI_BUTTON_COUNT;
         case UI_SCREEN_CHOICE:        return choices[f->context_idx].count;
-        case UI_SCREEN_SYSTEM:        return sh->settings.system_count;
         case UI_SCREEN_PANEL:         return sh->panel.count;
         case UI_SCREEN_ARTISTS:       return sh->lib ? (int)sh->lib->artist_count : 0;
         case UI_SCREEN_ALBUM_ARTISTS: return sh->lib ? (int)sh->lib->album_artist_count : 0;
@@ -540,6 +558,12 @@ static void resume_screen(ui_shell_t *sh) {
     if (f->screen == UI_SCREEN_PLAYLIST_TRACKS && sh->lib && sh->lib->load_playlist &&
         f->context_idx >= 0 && f->context_idx < sh->lib->playlist_count)
         sh->lib->load_playlist((unsigned)f->context_idx);
+    if (f->screen == UI_SCREEN_SETTING_GROUP) {
+        ui_settings_t *s = &sh->settings;
+        s->provider_count = s->provider_index ? s->provider_index(f->context_idx, -1) : 0;
+        int count = group_count(s, f->context_idx);
+        if (f->selected >= count) f->selected = count - 1;
+    }
     /* A theme change can resize the viewport of every suspended list. */
     if ((f->selected || f->scroll) && f->screen != UI_SCREEN_COVER_FLOW &&
         f->screen != UI_SCREEN_APPEARANCE)
@@ -586,8 +610,11 @@ void ui_shell_init(ui_shell_t *sh, const ui_library_t *lib) {
     sh->settings.reduce_motion = 0;
     sh->settings.spoken_quarters = 4;
     ui_shell_load_books(sh, NULL, 0);
-    sh->settings.system_count = 0;
+    sh->settings.hide_volume_limit = sh->settings.hide_radio = 0;
+    sh->settings.provider_count = 0;
+    sh->settings.provider_index = NULL;
     sh->settings.system_label = NULL;
+    sh->settings.native_value = NULL;
     sh->settings.classic_mode = 0u;
     sh->settings.scrobbling = 0;
     ui_theme_defaults(sh);
@@ -753,6 +780,7 @@ int ui_panel_event(ui_shell_t *sh, int event, int arg) {
     if (event == RV_PANEL_DISPOSE || result == RV_PANEL_CLOSE) {
         sh->panel_fn = NULL;
         --sh->depth;
+        if (sh->depth && ui_shell_screen(sh) == UI_SCREEN_SETTING_GROUP) resume_screen(sh);
     } else if (result == RV_PANEL_OK) {
         ui_panel_position(sh);
     }
@@ -1003,32 +1031,34 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
                 if (count) push_screen(sh, UI_SCREEN_NOW_PLAYING, -1, 0);
                 break;
 
-            case UI_SCREEN_SETTINGS: {
+            case UI_SCREEN_SETTINGS:
+                push_screen(sh, UI_SCREEN_SETTING_GROUP, top->selected, 0);
+                break;
+            case UI_SCREEN_SETTING_GROUP: {
                 ui_settings_t *s = &sh->settings;
-                switch (top->selected) {
+                int row = ui_setting_at(sh, top->selected);
+                switch (row) {
                 case UI_SETTING_SHUFFLE: s->shuffle = (s->shuffle + 1u) % 3u; break;
                 case UI_SETTING_REPEAT: s->repeat = (s->repeat + 1u) % 3u; break;
                 case UI_SETTING_EQ:
                 case UI_SETTING_BACKLIGHT:
                 case UI_SETTING_CLICKER:
                 case UI_SETTING_PLAY_MODE: {
-                    int row = top->selected;
                     push_screen(sh, UI_SCREEN_CHOICE, row, 0u);
                     ui_shell_adjust(sh, *choice_value(s, row));
                     break;
                 }
                 case UI_SETTING_MAIN_MENU:
                 case UI_SETTING_MUSIC_MENU:
-                    push_screen(sh, UI_SCREEN_MENU_EDITOR, top->selected == UI_SETTING_MUSIC_MENU, 0);
+                    push_screen(sh, UI_SCREEN_MENU_EDITOR, row == UI_SETTING_MUSIC_MENU, 0);
                     break;
                 case UI_SETTING_CLICK_WHEEL: push_screen(sh, UI_SCREEN_CLICK_WHEEL, -1, 0u); break;
                 case UI_SETTING_BUTTON_SHORTCUTS: push_screen(sh, UI_SCREEN_BUTTON_SHORTCUTS, -1, 0u); break;
-                case UI_SETTING_SYSTEM: push_screen(sh, UI_SCREEN_SYSTEM, -1, 0u); break;
                 case UI_SETTING_UI_MODE: s->classic_mode ^= 1; break;
                 case UI_SETTING_SCROBBLING:
                     s->scrobbling = !s->scrobbling;
                     break;
-                case UI_SETTING_APPEARANCE: push_screen(sh, UI_SCREEN_APPEARANCE, -1, 0u); break;
+                case UI_SETTING_THEMES: push_screen(sh, UI_SCREEN_APPEARANCE, -1, 0u); break;
                 case UI_SETTING_ABOUT: push_screen(sh, UI_SCREEN_ABOUT, -1, 0u); break;
                 }
                 break;
@@ -1050,8 +1080,7 @@ void ui_shell_handle_key(ui_shell_t *sh, ui_key_t key) {
                 break;
 
             case UI_SCREEN_PANEL:
-            case UI_SCREEN_EXPLORE:
-            case UI_SCREEN_SYSTEM: /* Dispatched by the native host. */
+            case UI_SCREEN_EXPLORE: /* Dispatched by the native host. */
                 break;
 
             case UI_SCREEN_APPEARANCE: /* Handled before the generic Play/Menu paths. */
@@ -1277,10 +1306,9 @@ static const char *settings_value_text(const ui_shell_t *sh, int row) {
         case UI_SETTING_PLAY_MODE: return k_play_vals[sh->settings.continuous];
         case UI_SETTING_UI_MODE: return k_uimode_vals[sh->settings.classic_mode & 1u];
         case UI_SETTING_SCROBBLING: return k_onoff_vals[sh->settings.scrobbling];
-        case UI_SETTING_APPEARANCE: return ui_theme_get(&sh->themes, sh->themes.active)->name;
+        case UI_SETTING_THEMES: return ui_theme_get(&sh->themes, sh->themes.active)->name;
         case UI_SETTING_LANGUAGE: return ui_locale_name();
-        case UI_SETTING_ABOUT: return "RenewOS";
-        default: return "";
+        default: return sh->settings.native_value ? sh->settings.native_value(row) : NULL;
     }
 }
 
@@ -1438,20 +1466,14 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x - w - 10,
                                   ink.primary, ui_tr(item->label));
         }
-    } else if (f->screen == UI_SCREEN_CHOICE || f->screen == UI_SCREEN_SYSTEM) {
-        const char *label = f->screen == UI_SCREEN_CHOICE ? choices[f->context_idx].labels[idx]
-                                                          : sh->settings.system_label(idx);
-        if (!label) return;
-        int x = UI_TEXT_ROW_TEXT_X;
-        if (f->screen == UI_SCREEN_SYSTEM) {
-            const struct ui_symbol *icon = panel_icon(label);
-            x = draw_menu_icon(fb, icon, center, ink.accent);
-            if (icon != &sf_extensions) label = ui_tr(label);
-        } else {
-            label = ui_tr(label);
-        }
-        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, ink.primary, label);
-    } else if (f->screen == UI_SCREEN_SETTINGS ||
+    } else if (f->screen == UI_SCREEN_CHOICE) {
+        ui_font_draw_ellipsis(fb, UI_FONT_16, UI_TEXT_ROW_TEXT_X, ty, width,
+                              ink.primary, ui_tr(choices[f->context_idx].labels[idx]));
+    } else if (f->screen == UI_SCREEN_SETTINGS) {
+        int x = draw_menu_icon(fb, groups[idx].icon, center, ink.accent);
+        ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x,
+                              ink.primary, ui_tr(groups[idx].label));
+    } else if (f->screen == UI_SCREEN_SETTING_GROUP ||
                f->screen == UI_SCREEN_CLICK_WHEEL || f->screen == UI_SCREEN_BUTTON_SHORTCUTS) {
         const char *label, *val;
         int x = UI_TEXT_ROW_TEXT_X;
@@ -1462,17 +1484,28 @@ static void draw_text_row(const ui_shell_t *sh, const ui_nav_frame_t *f, ui_fb_t
             label = k_button_labels[idx];
             val = shortcuts[sh->settings.shortcuts.action[idx]].label;
         } else {
-            label = k_settings_items[idx];
+            idx = ui_setting_at(sh, idx);
+            if (idx < 0) return;
+            if (idx >= UI_SETTING_COUNT) {
+                label = sh->settings.system_label(idx - UI_SETTING_COUNT);
+                if (!label) return;
+                const struct ui_symbol *icon = panel_icon(label);
+                x = draw_menu_icon(fb, icon, center, ink.accent);
+                if (icon != &sf_extensions) label = ui_tr(label);
+                ui_font_draw_ellipsis(fb, UI_FONT_16, x, ty, UI_TEXT_ROW_VAL_RX - x, ink.primary, label);
+                return;
+            }
+            label = settings[idx].label;
             val = settings_value_text(sh, idx);
-            x = draw_menu_icon(fb, setting_icons[idx], center, ink.accent);
+            x = draw_menu_icon(fb, settings[idx].icon, center, ink.accent);
         }
         label = ui_tr(label);
         int available = UI_TEXT_ROW_VAL_RX - x;
-        if (*val) {
+        if (val && *val) {
             int label_w = ui_font_measure(UI_FONT_16, label);
             available -= 10;
             int budget = available - (label_w < 104 ? label_w : 104);
-            if (f->screen != UI_SCREEN_SETTINGS || idx != UI_SETTING_APPEARANCE ||
+            if (f->screen != UI_SCREEN_SETTING_GROUP || idx != UI_SETTING_THEMES ||
                 sh->themes.active < UI_THEME_LANDSCAPE)
                 val = ui_tr(val);
             int val_w = ui_font_draw_right(fb, UI_FONT_16, UI_TEXT_ROW_VAL_RX, ty, budget,
@@ -2208,7 +2241,7 @@ void ui_shell_render(const ui_shell_t *sh, ui_fb_t *fb) {
         case UI_SCREEN_CLICK_WHEEL:
         case UI_SCREEN_BUTTON_SHORTCUTS:
         case UI_SCREEN_CHOICE:
-        case UI_SCREEN_SYSTEM:
+        case UI_SCREEN_SETTING_GROUP:
         case UI_SCREEN_ARTISTS:
         case UI_SCREEN_ALBUM_ARTISTS:
         case UI_SCREEN_ALBUM_TRACKS:

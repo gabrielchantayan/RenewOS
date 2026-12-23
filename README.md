@@ -25,7 +25,7 @@
 
 RenewOS includes the interface, codecs, library, audio controls and USB tools. You can remove every optional extension and still use the player. Don't install the old RenewOS or Appearance extension.
 
-RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch interfaces. Select **Use RenewOS** to return.
+RenewOS opens by default. Choose **Settings → System → UI Mode → Classic** to switch interfaces. Select **Use RenewOS** to return.
 
 | Hold at startup | Boot into |
 | --- | --- |
@@ -54,12 +54,12 @@ RenewOS opens by default. Choose **Settings → UI Mode → Classic** to switch 
 On first boot or upgrade, RenewOS creates missing `/Music`, `/Audiobooks`, `/Podcasts`, `/Playlists` and `/Recordings` folders at the root. Existing folders and files stay in place. Rockbox scan paths and ignore markers still apply.
 
 - **Audiobooks:** Try `/Audiobooks/Author/Book/01.mp3` or an unprotected M4B. Choose a file or embedded chapter, or press **Play** on a book to continue.
-- **Settings → Audiobooks:** Browse by **Author** or choose **All Books** for one alphabetical list. **Show Completion** displays progress beside each book. If file lengths are missing, a partially played book shows **In Progress** instead of a percentage.
+- **Settings → Playback → Audiobooks:** Browse by **Author** or choose **All Books** for one alphabetical list. **Show Completion** displays progress beside each book. If file lengths are missing, a partially played book shows **In Progress** instead of a percentage.
 - **Now Playing:** **Progress Bar** switches the bar and both times between **Chapter** and **Book**. **Chapter Info** shows the current number and title when available. Files count as chapters in a multi-file book without chapter markers. A single file without markers keeps its usual progress bar. **Missing Cover** hides or shows the placeholder, not actual covers.
 - **Chapter navigation:** Tap **Next** to jump to the next chapter. **Previous** restarts the current chapter, or goes back one if you’re in the first three seconds. At the edges of a file, the usual track controls apply.
 - **Chapter list:** Hold **Center** in Now Playing, scroll to a chapter and press **Center** or **Play** to jump. **Menu** returns without seeking. If a book has both files and embedded chapters, **Book Files** switches to the file list. Set **Hold Center** to **Queue** to restore the queue shortcut. Custom Button Shortcuts take priority.
 - **Podcasts:** Put episodes in `/Podcasts/Show/`. Open a show to see episodes newest first when dates are available. Both libraries remember progress without listening history.
-- **Playback Speed:** Press **Center** twice in Now Playing, or open **Settings → Playback Speed**. Choose 0.5× to 2× in 0.25× steps. The choice applies to books and podcasts, not songs.
+- **Playback Speed:** Press **Center** twice in Now Playing, or open **Settings → Playback → Playback Speed**. Choose 0.5× to 2× in 0.25× steps. The choice applies to books and podcasts, not songs.
 
 ### Playback and queue
 
@@ -78,6 +78,10 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
 | Next, Last, Shuffled | Choose where to insert the selection. |
 | Replace | Replace upcoming tracks. |
 
+### Settings
+
+All seven categories fit on one screen. **Playback** includes shuffle, repeat, play mode, speed, audiobooks and the sleep timer. **Sound** groups EQ and volume controls. **Library** contains sorting, library health, scrobbling and the playback log. **System** includes About, language, date and time, USB, radio region, UI mode and reset.
+
 ### Appearance and controls
 
 <p align="center">
@@ -86,14 +90,15 @@ Hold **Center** on a song, album, artist, genre, playlist or Cover Flow card:
   <img src="showcase/simulator/ember-settings.png" width="32%" alt="Ember settings in the simulator">
 </p>
 
-- **Appearance:** Browse [18 landscapes and nine originals](showcase/themes/README.md). Center applies a theme. Press Play to customize, Center to change a setting, Play to preview, and Menu to go back. Landscapes can use different light and dark modes for menus and Now Playing. You can also create a theme with your own artwork in the installer.
+- **Appearance → Themes:** Browse [18 landscapes and nine originals](showcase/themes/README.md). Center applies a theme. Press Play to customize, Center to change a setting, Play to preview, and Menu to go back. Landscapes can use different light and dark modes for menus and Now Playing. You can also create a theme with your own artwork in the installer.
 - **Menus:** Customize or reset Home and Music separately. Settings stays on Home. Music keeps at least one item.
 - **Language:** Set both interfaces together. Armenian (Հայերեն) and Vietnamese (Tiếng Việt) change only RenewOS.
 - **Click Wheel:** Set sensitivity, acceleration and its starting speed. Enable paging or wraparound. Send clicks to the speaker, headphones, both or neither.
 - **Button Shortcuts:** Reassign long presses on all five buttons. Defaults: **Menu** for Home, **Play/Pause** for Now Playing and **Center** for actions.
 - **Fast browsing:** Hold **Previous** or **Next** in Cover Flow or a music list to jump by letter, year or date, depending on sort order. Keep holding to accelerate. Custom button shortcuts take priority. Tap to move one album in Cover Flow.
-- **Display and clock:** Brightness, backlight timeout, date, time zone, 24-hour clock and time in the title bar.
-- **Display & Motion:** Turn on **Screen Off on Lock** to switch the backlight off as soon as you slide Hold to lock. Unlocking uses your usual backlight setting. You can also reduce animation, set an idle delay for returning to Now Playing, or schedule light and dark modes. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
+- **Display & Motion:** Set brightness and backlight timeout, reduce animation or set an idle delay for returning to Now Playing. Turn on **Screen Off on Lock** to switch the backlight off as soon as you slide Hold to lock. Unlocking uses your usual backlight setting.
+- **Appearance:** Schedule light and dark modes with **Automatic Mode**. **Custom Style** lets you select a [palette or font](tools/build_renew_style.py) independently of the built-in themes.
+- **System → Date & Time:** Set the date, time zone, 24-hour clock and time in the title bar.
 
 ### Sound and device
 

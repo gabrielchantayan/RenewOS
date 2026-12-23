@@ -82,6 +82,73 @@ static void down(ui_shell_t *sh, unsigned rows)
     while (rows--) ui_shell_handle_key(sh, UI_KEY_DOWN);
 }
 
+static void highlight_setting(ui_shell_t *sh, int group, int setting)
+{
+    assert(ui_shell_screen(sh) == UI_SCREEN_SETTINGS);
+    ui_shell_adjust(sh, group - ui_shell_selected(sh));
+    ui_shell_handle_key(sh, UI_KEY_SELECT);
+    assert(ui_shell_screen(sh) == UI_SCREEN_SETTING_GROUP);
+    while (ui_setting_at(sh, ui_shell_selected(sh)) != setting)
+        assert(ui_shell_adjust(sh, 1));
+}
+
+static int provider_index(int group, int row)
+{
+    /* Providers interleaved in registry order, not display order. */
+    static const int system[] = {0, 2, 4};
+    if (group == UI_GROUP_SYSTEM) return row < 0 ? 3 : system[row];
+    if (group == UI_GROUP_LIBRARY) return row < 0 ? 2 : 1 + row * 2;
+    return row < 0 ? 0 : -1;
+}
+
+static const char *provider_label(uint32_t index)
+{
+    static const char *const labels[] = {"USB Mode", "Sorting", "USB Debug", "Playback Log", "RenewOS Info"};
+    return labels[index];
+}
+
+static void test_settings_groups(ui_fb_t *fb)
+{
+    ui_shell_t sh;
+    ui_shell_init(&sh, NULL);
+    sh.settings.provider_index = provider_index;
+    sh.settings.system_label = provider_label;
+    sh.settings.hide_volume_limit = sh.settings.hide_radio = 1;
+    ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+    ui_shell_adjust(&sh, INT32_MAX);
+    assert(ui_shell_selected(&sh) == UI_GROUP_SYSTEM && !ui_shell_scroll(&sh));
+    assert(UI_GROUP_COUNT <= ui_visible_rows(&sh, UI_SCREEN_SETTINGS));
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_render(&sh, fb);
+    /* With radio hidden, USB goes immediately below Date & Time. */
+    assert(ui_setting_at(&sh, 3) == UI_SETTING_COUNT);
+    assert(ui_setting_at(&sh, 4) == UI_SETTING_COUNT + 2);
+    assert(ui_setting_at(&sh, 5) == UI_SETTING_COUNT + 4);
+    ui_shell_adjust(&sh, INT32_MAX);
+    assert(ui_setting_at(&sh, ui_shell_selected(&sh)) == UI_SETTING_RESET);
+    assert(ui_shell_scroll(&sh) > 0);
+    ui_shell_render(&sh, fb);
+    ui_shell_adjust(&sh, -2);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(ui_shell_is_classic(&sh));
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    assert(ui_shell_selected(&sh) == UI_GROUP_SYSTEM && !ui_shell_scroll(&sh));
+    highlight_setting(&sh, UI_GROUP_SOUND, UI_SETTING_VOLUME_CURVE);
+    assert(ui_shell_selected(&sh) == 2);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    highlight_setting(&sh, UI_GROUP_LIBRARY, UI_SETTING_COUNT + 1);
+    assert(ui_shell_adjust(&sh, 1));
+    assert(ui_setting_at(&sh, ui_shell_selected(&sh)) == UI_SETTING_COUNT + 3);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    highlight_setting(&sh, UI_GROUP_DISPLAY, UI_SETTING_BACKLIGHT);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_adjust(&sh, INT32_MAX);
+    ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    assert(sh.settings.backlight_idx == UI_BACKLIGHT_COUNT - 1);
+    assert(ui_shell_adjust(&sh, 1));
+    assert(ui_setting_at(&sh, ui_shell_selected(&sh)) == UI_SETTING_SCREEN_OFF_ON_LOCK);
+}
+
 static int wheel_burst(const ui_wheel_prefs_t *prefs, unsigned interval)
 {
     ui_wheel_state_t wheel = {0};
@@ -140,7 +207,7 @@ static void test_click_wheel(ui_fb_t *fb)
     ui_shell_t sh;
     ui_shell_init(&sh, &library);
     ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
-    down(&sh, UI_SETTING_CLICK_WHEEL);
+    highlight_setting(&sh, UI_GROUP_CONTROLS, UI_SETTING_CLICK_WHEEL);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_CLICK_WHEEL);
     ui_shell_render(&sh, fb);
@@ -244,8 +311,7 @@ static void test_button_shortcuts(ui_library_t *lib)
 
     down(&sh, 8);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    down(&sh, UI_SETTING_PLAY_MODE + 1);
-    int scroll = ui_shell_scroll(&sh);
+    highlight_setting(&sh, UI_GROUP_CONTROLS, UI_SETTING_BUTTON_SHORTCUTS);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_BUTTON_SHORTCUTS);
     const uint8_t custom[] = {UI_SHORTCUT_SETTINGS, UI_SHORTCUT_MUSIC, UI_SHORTCUT_QUEUE,
@@ -267,7 +333,7 @@ static void test_button_shortcuts(ui_library_t *lib)
     assert(!memcmp(sh.settings.shortcuts.action, custom, sizeof custom));
     assert(ui_shell_shortcut(&sh, sh.settings.shortcuts.action[UI_BUTTON_MENU]));
     assert(sh.depth == 2 && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
-    assert(ui_shell_selected(&sh) == UI_SETTING_BUTTON_SHORTCUTS && ui_shell_scroll(&sh) == scroll);
+    assert(ui_shell_selected(&sh) == UI_GROUP_CONTROLS && !ui_shell_scroll(&sh));
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && !ui_shell_is_classic(&sh));
 
@@ -359,7 +425,7 @@ static void test_shortcut_navigation(ui_library_t *lib)
     assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && sh.depth == 1);
 
     assert(ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS));
-    down(&sh, UI_SETTING_PLAY_MODE);
+    highlight_setting(&sh, UI_GROUP_PLAYBACK, UI_SETTING_PLAY_MODE);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     down(&sh, 1);
     assert(ui_shell_shortcut(&sh, action[UI_BUTTON_MENU]));
@@ -382,13 +448,14 @@ static void test_menu_visibility(void)
     down(&sh, 6);
     assert(ui_home_spoken(&sh) == UI_SPOKEN_NONE);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    down(&sh, UI_SETTING_MAIN_MENU);
+    highlight_setting(&sh, UI_GROUP_APPEARANCE, UI_SETTING_MAIN_MENU);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_MENU_EDITOR);
     down(&sh, 3);
     ui_shell_handle_key(&sh, UI_KEY_SELECT); /* hide Playlists */
     down(&sh, 5);
     ui_shell_handle_key(&sh, UI_KEY_SELECT); /* cannot hide Settings */
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_HOME && ui_shell_selected(&sh) == 7);
@@ -406,7 +473,7 @@ static void test_menu_visibility(void)
     ui_shell_shortcut(&sh, UI_SHORTCUT_MUSIC);
     down(&sh, 6); /* Playlists, independent of Home */
     ui_shell_shortcut(&sh, UI_SHORTCUT_SETTINGS);
-    down(&sh, UI_SETTING_MUSIC_MENU);
+    highlight_setting(&sh, UI_GROUP_APPEARANCE, UI_SETTING_MUSIC_MENU);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     for (int i = 0; i < 8; ++i) {
         if (i != 6) ui_shell_handle_key(&sh, UI_KEY_SELECT);
@@ -414,6 +481,7 @@ static void test_menu_visibility(void)
     }
     ui_shell_handle_key(&sh, UI_KEY_SELECT); /* reset, then cancel */
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
     assert(ui_shell_screen(&sh) == UI_SCREEN_MUSIC && ui_shell_selected(&sh) == 0);
@@ -427,7 +495,7 @@ static void test_menu_visibility(void)
     down(&sh, 7);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
-    down(&sh, UI_SETTING_MUSIC_MENU);
+    highlight_setting(&sh, UI_GROUP_APPEARANCE, UI_SETTING_MUSIC_MENU);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     down(&sh, 8);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
@@ -470,7 +538,7 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
     for (unsigned i = 0; i < sizeof lists / sizeof *lists; ++i) {
         ui_shell_goto(&sh, lists[i], -1);
         ui_shell_render(&sh, fb);
-        assert(ui_shell_adjust(&sh, lists[i] == UI_SCREEN_SETTINGS ? UI_SETTING_SCROBBLING :
+        assert(ui_shell_adjust(&sh, lists[i] == UI_SCREEN_SETTINGS ? UI_GROUP_LIBRARY :
                                     lists[i] == UI_SCREEN_HOME ? 6 : INT32_MAX));
         int y, h;
         assert(ui_shell_redraw_selection(&sh, fb, 0, 0, &y, &h));
@@ -478,18 +546,22 @@ static void test_wheel_and_queue(ui_library_t *lib, ui_fb_t *fb)
         ui_shell_render(&sh, &expected);
         assert(!memcmp(full, fb->pixels, sizeof full));
         if (lists[i] == UI_SCREEN_SETTINGS) {
+            highlight_setting(&sh, UI_GROUP_LIBRARY, UI_SETTING_SCROBBLING);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(sh.settings.scrobbling == 1);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(sh.settings.scrobbling == 0);
-            assert(ui_shell_adjust(&sh, 1) && ui_shell_scroll(&sh) == 1);
+            ui_shell_handle_key(&sh, UI_KEY_MENU);
+            highlight_setting(&sh, UI_GROUP_APPEARANCE, UI_SETTING_THEMES);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(ui_shell_screen(&sh) == UI_SCREEN_APPEARANCE);
             ui_shell_handle_key(&sh, UI_KEY_MENU);
-            assert(ui_shell_selected(&sh) == UI_SETTING_APPEARANCE && ui_shell_scroll(&sh) == 1);
-            assert(ui_shell_adjust(&sh, INT32_MAX));
+            assert(ui_setting_at(&sh, ui_shell_selected(&sh)) == UI_SETTING_THEMES);
+            ui_shell_handle_key(&sh, UI_KEY_MENU);
+            highlight_setting(&sh, UI_GROUP_SYSTEM, UI_SETTING_ABOUT);
             ui_shell_handle_key(&sh, UI_KEY_SELECT);
             assert(ui_shell_screen(&sh) == UI_SCREEN_ABOUT);
+            ui_shell_handle_key(&sh, UI_KEY_MENU);
             ui_shell_handle_key(&sh, UI_KEY_MENU);
         } else {
             int mid = UI_LIST_TOP + ui_shell_selected(&sh) * UI_TEXT_ROW_PITCH + UI_TEXT_ROW_H / 2;
@@ -846,16 +918,16 @@ static void test_browse(ui_library_t *lib, ui_fb_t *fb)
         assert(!order && first == 2 && count == 2 && selected == 0);
     }
     ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
-    down(&sh, UI_SETTING_PLAY_MODE);
+    highlight_setting(&sh, UI_GROUP_PLAYBACK, UI_SETTING_PLAY_MODE);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_screen(&sh) == UI_SCREEN_CHOICE && !ui_shell_selected(&sh));
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_MENU);
-    assert(!sh.settings.continuous && ui_shell_selected(&sh) == UI_SETTING_PLAY_MODE);
+    assert(!sh.settings.continuous && ui_setting_at(&sh, ui_shell_selected(&sh)) == UI_SETTING_PLAY_MODE);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    assert(sh.settings.continuous && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+    assert(sh.settings.continuous && ui_shell_screen(&sh) == UI_SCREEN_SETTING_GROUP);
     ui_shell_goto(&sh, UI_SCREEN_ALBUM_ARTISTS, -1);
     down(&sh, 1);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
@@ -1138,10 +1210,11 @@ static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
     ui_shell_init(&sh, lib);
     ui_appearance_t original = sh.settings.appearance;
     ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
-    down(&sh, UI_SETTING_UI_MODE);
+    highlight_setting(&sh, UI_GROUP_SYSTEM, UI_SETTING_UI_MODE);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     assert(ui_shell_is_classic(&sh));
-    down(&sh, UI_SETTING_APPEARANCE - UI_SETTING_UI_MODE);
+    ui_shell_handle_key(&sh, UI_KEY_MENU);
+    highlight_setting(&sh, UI_GROUP_APPEARANCE, UI_SETTING_THEMES);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     ui_shell_render(&sh, fb);
     assert(fb->pixels[0] == UI_COL_BLACK);
@@ -1180,7 +1253,7 @@ static void test_appearance_preferences(ui_library_t *lib, ui_fb_t *fb)
     assert(sh.themes.layout == 1 && !sh.themes.custom);
     ui_shell_render(&sh, fb);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    assert(ui_shell_screen(&sh) == UI_SCREEN_SETTINGS && !strcmp(ui_theme_get(&sh.themes, sh.themes.active)->name, "Two Lights"));
+    assert(ui_shell_screen(&sh) == UI_SCREEN_SETTING_GROUP && !strcmp(ui_theme_get(&sh.themes, sh.themes.active)->name, "Two Lights"));
     ui_theme_record_t record;
     ui_theme_store(&sh, &record);
     ui_theme_defaults(&sh);
@@ -1476,7 +1549,7 @@ static void test_accent_surfaces(ui_library_t *lib, ui_fb_t *fb)
                 ui_shell_render(&sh, fb);
                 assert(fb->pixels[bar + UI_NP_PROG_W - 6] == unfilled[i]);
             }
-            ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
+            ui_shell_goto(&sh, UI_SCREEN_CHOICE, UI_SETTING_EQ);
             ui_shell_render(&sh, fb);
             rail[i] = fb->pixels[(UI_SCROLL_Y + UI_SCROLL_H - 6) * fb->w + UI_SCROLL_X + 1];
             thumb[i] = fb->pixels[(UI_SCROLL_Y + 5) * fb->w + UI_SCROLL_X + 1];
@@ -1569,7 +1642,7 @@ static void test_equalizer_choices(void)
     ui_shell_t sh;
     ui_shell_init(&sh, NULL);
     ui_shell_goto(&sh, UI_SCREEN_SETTINGS, -1);
-    down(&sh, UI_SETTING_EQ);
+    highlight_setting(&sh, UI_GROUP_SOUND, UI_SETTING_EQ);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     ui_shell_adjust(&sh, 100);
     /* Custom is part of the system, including before any optional packages load. */
@@ -1584,7 +1657,7 @@ static void test_equalizer_choices(void)
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
     ui_shell_adjust(&sh, -100);
     ui_shell_handle_key(&sh, UI_KEY_SELECT);
-    assert(!sh.settings.eq_preset && ui_shell_screen(&sh) == UI_SCREEN_SETTINGS);
+    assert(!sh.settings.eq_preset && ui_shell_screen(&sh) == UI_SCREEN_SETTING_GROUP);
 }
 
 static void test_playback_volume(void)
@@ -1911,6 +1984,7 @@ int main(void)
     test_button_shortcuts(&lib);
     test_shortcut_navigation(&lib);
     test_menu_visibility();
+    test_settings_groups(&fb);
     test_wheel_and_queue(&lib, &fb);
     test_playlists(&lib, &db);
     test_locale_switch(&fb);

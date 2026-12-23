@@ -914,6 +914,7 @@ int renew_system_start(void)
             if (!shell_context.equalizer || !shell_context.sorting || !shell_context.playback_log)
                 return 0;
             shell_context.owner = (renew_owner)p;
+            shell_context.settings_provider = rvx_settings_provider;
         }
         if (!start(p)) {
             rvx_boot_log_str("SYSTEM START FAILED:", p->id);
