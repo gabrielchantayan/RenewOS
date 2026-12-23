@@ -22,17 +22,17 @@ struct chapter {
         struct { uint32_t size, offset, chunk_count; } sample;
     };
 };
-static struct {
+static struct chapter_list {
     struct chapter *rows;
     unsigned count, capacity;
     uint32_t duration;
     int track, failed;
-} chapters;
+} chapters = {.track = -1};
 
 void release_chapters(void)
 {
     if (chapters.rows) rv_free(renew_shell->owner, chapters.rows);
-    memset(&chapters, 0, sizeof chapters);
+    chapters = (struct chapter_list){.track = -1};
 }
 
 static int reserve(unsigned count)
@@ -387,6 +387,42 @@ unsigned chapter_number(uint32_t elapsed_ms)
         else hi = mid;
     }
     return lo;
+}
+
+/* Use the same three-second restart rule as the native track buttons.
+ * Before the first marker and beyond the last, leave file steps to OSOS. */
+static int step_marker(int dir, uint32_t ms)
+{
+    unsigned number = chapter_number(ms);
+    if (dir > 0) {
+        if (number == chapters.count) return 0;
+    } else {
+        if (!number) return 0;
+        --number;
+        if (ms - chapters.rows[number].ms < 3000) {
+            if (!number) return 0;
+            --number;
+        }
+    }
+    return player_seek_to(chapters.track, chapters.rows[number].ms) ? 1 : -1;
+}
+
+int book_step(int dir)
+{
+    int id = music_shell()->playback.track_index;
+    const struct rdb_track *track = id >= 0 ? music_track(id) : NULL;
+    if (!track || !(track->flags & RDB_TRACK_FLAG_AUDIOBOOK)) return 0;
+    uint32_t ms = player_elapsed_ms();
+    if (chapters.track == id) return step_marker(dir, ms);
+
+    /* Outside Now Playing a shelf or picker may own another book's rows.
+     * Borrow the UI-task reader without freeing or replacing those rows. */
+    struct chapter_list saved = chapters;
+    chapters = (struct chapter_list){.track = -1};
+    int result = read_chapters(id) < 0 ? -1 : step_marker(dir, ms);
+    release_chapters();
+    chapters = saved;
+    return result;
 }
 
 const char *chapter_title(unsigned index)

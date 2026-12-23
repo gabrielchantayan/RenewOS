@@ -5,6 +5,11 @@ Releases use `VERSION.HOTFIX`: a new version starts at `.0`, and fixes for that 
 
 ## [Unreleased]
 
+### Changed
+
+- **Previous** and **Next** now navigate audiobook chapters like songs. Press Previous in the first three seconds to go back one chapter.
+- Faster audiobook and podcast playback matches the sound across joins to reduce robotic voices.
+
 ## [3.0] - 2026-12-14
 
 ### Added

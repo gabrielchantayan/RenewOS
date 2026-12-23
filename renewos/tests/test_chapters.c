@@ -168,6 +168,22 @@ static void now_playing(void)
     shell.settings.books.chapter_progress = 0;
     book_update(play, 1);
     assert(!play->book.duration_sec && play->book.number == 2 && play->elapsed_sec == 4501);
+    /* Buttons use the media clock even with whole-book progress selected. */
+    assert(book_step(-1) == 1 && sought == 3601234);
+    assert(!book_step(1)); /* last chapter: normal track step */
+    elapsed = 3601234 + 3000;
+    assert(book_step(-1) == 1 && sought == 3601234);
+    --elapsed;
+    assert(book_step(-1) == 1 && !sought);
+    elapsed = 0;
+    assert(!book_step(-1));
+    elapsed = 3601233;
+    assert(book_step(1) == 1 && sought == 3601234);
+    ++elapsed;
+    assert(book_step(-1) == 1 && !sought);
+    live = 8;
+    assert(book_step(-1) < 0); /* a failed seek must not skip the new file */
+    live = 7;
     assert(opens == before + 1); /* neither playback polls nor the picker reread tags */
     assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK);
     assert(panel.count == 2 && panel.selected == 1);
@@ -192,6 +208,7 @@ static void now_playing(void)
     elapsed = 300000;
     book_update(play, 1);
     assert(play->book.elapsed_sec == 3900 && play->book.duration_sec == 10800);
+    assert(book_step(1) == 1 && sought == 3601234);
     assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK && panel.selected == 1);
     assert(panel_book_chapters(&panel, RV_PANEL_SELECT, 0) == RV_PANEL_OK && panel.count == 2);
     assert(panel_book_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_OK && panel.count == 3);
@@ -204,6 +221,7 @@ static void no_tags(void)
     ui_playback_t *play = &shell.playback;
     book_update(play, 1);
     assert(play->book.active && !play->book.number && !play->book.duration_sec);
+    assert(!book_step(1) && !book_step(-1));
     assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK);
     assert(panel_book_chapters(&panel, RV_PANEL_ROW, 0) == RV_PANEL_OK);
     assert(!strcmp(panel.label, "No Chapters") && panel.flags == RV_PANEL_READONLY);
@@ -213,6 +231,7 @@ static void no_tags(void)
     shell.settings.books.chapter_progress = 1;
     book_update(play, 1);
     assert(play->book.number == 2 && play->book.count == 2 && !play->book.duration_sec);
+    assert(!book_step(1) && !book_step(-1));
     assert(!strcmp(play->book.title, "Second part"));
     assert(panel_book_chapters(&panel, RV_PANEL_OPEN, 7) == RV_PANEL_OK && panel.selected == 1);
     assert(panel_book_chapters(&panel, RV_PANEL_ROW, 0) == RV_PANEL_OK);
@@ -223,6 +242,10 @@ static void no_tags(void)
     play->track_index = 8;
     book_update(play, 1);
     assert(!play->book.active && !play->book.title && !allocations);
+    assert(!book_step(1) && !book_step(-1));
+    tracks[2].flags = 0;
+    assert(!book_step(1) && !book_step(-1));
+    tracks[2].flags = RDB_TRACK_FLAG_PODCAST;
     album.track_count = 1;
 }
 
@@ -324,6 +347,9 @@ static void quicktime(void)
     assert(chapter_row(&panel, 1) == 1501 && !strcmp(panel.label, "B"));
     assert(chapter_row(&panel, 2) == 3002 && !strcmp(panel.label, "End"));
     release_chapters();
+    shell.playback.track_index = live = 7;
+    elapsed = 1501;
+    assert(book_step(1) == 1 && sought == 3002 && !allocations);
     open_book(3002, 3, 2);
     assert(panel_chapters(&panel, RV_PANEL_SELECT, 2) == RV_PANEL_CLOSE && sought == 3002);
     /* Invalid sample boundaries, chunk maps or a different reference must
@@ -384,6 +410,11 @@ static void flac(void)
     source[546] = 1;
     be(550, 240000, 8);
     source[558] = 170; /* lead-out */
+    be(442, 48000, 8); /* one-second intro before the first marker */
+    open_book(0, 2, 0);
+    assert(book_step(1) == 1 && sought == 1000 && !book_step(-1));
+    assert(panel_chapters(&panel, RV_PANEL_BACK, 0) == RV_PANEL_CLOSE);
+    be(442, 0, 8);
     open_book(1500, 2, 1);
     expect(1, "Chapter 2", "0:01");
     assert(panel_chapters(&panel, RV_PANEL_SELECT, 1) == RV_PANEL_CLOSE);

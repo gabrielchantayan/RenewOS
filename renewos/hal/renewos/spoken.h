@@ -14,6 +14,8 @@ int spoken_play_from(unsigned id);
 uint16_t *book_files(unsigned id, unsigned *count, unsigned *selected);
 void book_update(ui_playback_t *playback, int allow_read);
 void book_close(void);
+/* After player_sync: 1 sought, 0 use native track step, -1 seek unavailable. */
+int book_step(int dir);
 int panel_book_chapters(struct rv_panel *, int event, int arg);
 
 /* Either Now Playing or the active panel owns the chapter list. Read by global track ID; a

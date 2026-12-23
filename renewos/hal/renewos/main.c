@@ -1685,9 +1685,16 @@ static int on_input(const struct rv_context *ctx, const struct rv_input *input)
             if (screen == UI_SCREEN_COVER_FLOW) {
                 if (ui_shell_adjust(&g_shell, dir))
                     wheel_changed(Clock_GetMicroseconds());
-            } else {
-                player_step(dir);
+            } else if (cfw_disk_idle()) {
+                /* Refresh before choosing a marker: the native clock or file
+                 * may already have crossed a boundary since the last tick. */
                 refresh_player(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 0);
+                int step = book_step(dir);
+                if (step < 0) notice("Seek unavailable");
+                else if (!step) {
+                    player_step(dir);
+                    refresh_player(Clock_GetMicroseconds(), UI_OVERLAY_NONE, 0);
+                }
             }
             return 1;
         }

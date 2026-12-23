@@ -68,8 +68,8 @@ void Audio_RequestSpeed(uint8_t effect, int16_t value)
     native_rate = 1000;
 }
 
-enum { INPUT = 4096 + 3 };
-static int16_t original[2 * INPUT], emitted[4 * INPUT];
+enum { INPUT = 4096 + 3, VOICE = 24000 };
+static int16_t original[2 * INPUT], emitted[2 * VOICE];
 static unsigned produced, writable, waited, cancel, first, last;
 int AudioOutputQueue_GetFreeBytes(void *queue, uint32_t *bytes)
 {
@@ -87,7 +87,7 @@ int AudioOutputQueue_Write(void *queue, uint32_t unused, const int16_t *pcm,
                            uint32_t n, uint32_t reserved, uint32_t stamp, uint32_t flags)
 {
     assert(queue == emitted && !unused && reserved == 321 && stamp == 123456);
-    assert(!player_locked && !irq && !last && writable > n * 4 && produced + n <= 2 * INPUT);
+    assert(!player_locked && !irq && !last && writable > n * 4 && produced + n <= VOICE);
     if (flags & AudioPCMFlags_First) { assert(!produced); ++first; }
     if (flags & AudioPCMFlags_End) ++last;
     memcpy(emitted + 2 * produced, pcm, n * 4);
@@ -374,10 +374,15 @@ static void playback(void)
     audio_close();
 }
 
-static void submit(unsigned id, unsigned frames, unsigned flags)
+static void submit_pcm(unsigned id, const int16_t *pcm, unsigned frames, unsigned flags)
 {
     uint32_t next[] = {0, flags};
-    assert(!rate_write(emitted, id, original, frames, next, 321, 123456));
+    assert(!rate_write(emitted, id, pcm, frames, next, 321, 123456));
+}
+
+static void submit(unsigned id, unsigned frames, unsigned flags)
+{
+    submit_pcm(id, original, frames, flags);
 }
 
 static void start_capture(void)
@@ -391,6 +396,67 @@ static void check_passthrough(unsigned id)
     start_capture();
     submit(id, INPUT, AudioPCMFlags_First);
     assert(produced == INPUT && !memcmp(emitted, original, sizeof original));
+}
+
+/* A voiced harmonic signal near 194 Hz at 44.1 kHz. The period does not
+ * divide the packet size or any speed's nominal skip. Fixed cuts introduce
+ * phase jumps and amplitude dips even if a zero-crossing pitch test passes. */
+static int triangle(unsigned i)
+{
+    return 2 * abs((int)(i % 227) - 113) - 113;
+}
+
+static void voiced(void)
+{
+    static int16_t voice[2 * VOICE], reference[2 * VOICE];
+    for (unsigned i = 0; i < VOICE; ++i) {
+        int sample = 140 * triangle(i) + 60 * triangle(3 * i) + 30 * triangle(7 * i);
+        voice[2 * i] = sample;
+        voice[2 * i + 1] = -sample;
+    }
+    for (unsigned q = 5; q <= 8; ++q) {
+        spoken_rate(q);
+        start_capture();
+        submit_pcm(9, voice, VOICE, AudioPCMFlags_First | AudioPCMFlags_End);
+        unsigned expected = (4 * VOICE + q / 2) / q;
+        assert(produced == expected && first == 1 && last == 1);
+        unsigned difference = 0, energy = 0;
+        for (unsigned i = 227; i < produced; ++i) {
+            difference += abs(emitted[2 * i] - emitted[2 * (i - 227)]);
+            energy += abs(emitted[2 * i]);
+        }
+        assert(difference < energy / 20);
+        memcpy(reference, emitted, produced * 4);
+
+        /* Identical speech through uneven packets and a separate end marker. */
+        start_capture();
+        for (unsigned at = 0; at < VOICE;) {
+            unsigned n = 1 + at % 997;
+            if (n > VOICE - at) n = VOICE - at;
+            submit_pcm(9, voice + 2 * at, n, at ? 0 : AudioPCMFlags_First);
+            at += n;
+        }
+        submit(9, 0, AudioPCMFlags_End);
+        assert(first == 1 && last == 1 && produced == expected);
+        assert(!memcmp(emitted, reference, produced * 4));
+    }
+
+    /* Never leak a pre-seek partial packet. A live speed change, unlike
+     * a seek, must finish the old packet before passing through 1x PCM. */
+    start_capture();
+    submit(9, 333, AudioPCMFlags_First);
+    submit_pcm(9, voice, 400, AudioPCMFlags_First);
+    spoken_rate(4);
+    writable = 512 * 4 + 1; /* reserved for 1x, not the pending speech as well */
+    submit(9, 512, AudioPCMFlags_End);
+    assert(waited == 1 && first == 1 && last == 1 && produced == 712);
+    assert(!memcmp(emitted + 400, original, 512 * 4));
+    spoken_rate(8);
+    start_capture();
+    writable = 64;
+    cancel = 1;
+    submit(9, INPUT, AudioPCMFlags_First);
+    assert(waited == 1 && !produced);
 }
 
 static void speeds(void)
@@ -425,6 +491,7 @@ static void speeds(void)
         }
         assert(rises * 32 + 128 >= produced && rises * 32 <= produced + 128);
     }
+    voiced();
     stream_opened(10, NULL, MediaKind_Music);
     check_passthrough(10); /* upcoming song not yet reflected by the player */
     stream_opened(9, NULL, MediaKind_Music);
@@ -460,10 +527,12 @@ static void speeds(void)
         for (unsigned i = 1; i <= 89; ++i) {
             submit(9, i, n ? 0 : AudioPCMFlags_First);
             n += i;
-            assert(produced == (4 * n + q / 2) / q);
+            unsigned due = (4 * n + q / 2) / q;
+            if (q > 4) assert(produced <= due && due - produced <= 640);
+            else assert(produced == due);
         }
         submit(9, 0, AudioPCMFlags_End);
-        assert(first == 1 && last == 1);
+        assert(first == 1 && last == 1 && produced == (4 * n + q / 2) / q);
     }
     audio_close();
     assert(native_rate == classic_rate && !player_locked);
